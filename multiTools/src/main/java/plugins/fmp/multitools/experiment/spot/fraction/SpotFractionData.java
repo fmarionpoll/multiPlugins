@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.*;
 import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.experiment.spots.Spots;
+import plugins.fmp.multitools.experiment.spots.SpotConsumptionEventsCsv;
 import plugins.fmp.multitools.experiment.spot.measurement.*;
 
 /** Lightweight batch input: descriptions and saved primary series only, no camera or kymograph images. */
@@ -19,6 +20,8 @@ public final class SpotFractionData {
         Spots spots = new Spots();
         if (!method.isKymographDerived()) measurementsDirectory = descriptionsDirectory;
         spots.getPersistence().loadDescriptions(spots, descriptionsDirectory.toString());
+        // Surface a malformed annotation section rather than silently dropping a biological decision.
+        SpotConsumptionEventsCsv.load(spots, descriptionsDirectory.resolve("SpotsDescription.csv"));
         Map<String, Map<SpotMeasurementMethod, SpotMethodResult>> primary = SpotMeasurementCsv.read(
                 measurementsDirectory.resolve(method.fileName()));
         // Trial captures stay in their own file. They fill a missing vertical color integral in memory only.

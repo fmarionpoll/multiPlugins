@@ -1,5 +1,126 @@
 # Calculate spot fractions
 
+## No consumption observed — verified by user
+
+The **Situation** selector also offers **No consumption observed — verified by
+user**. Select **Whole recording**, or clear it and enter the first and last
+camera viewer T indices (zero-based, both endpoints included). **Use current
+image** copies the first index. Add a comment and **Validate consumption
+observation**, then Save on **Load/save**.
+
+The declared scope has **consumed = 0, remaining = 1**, including occluded and
+missing measurements. It is labelled as a user declaration on charts and marks
+the spot reviewed. Its hmax classification and raw measurements are unchanged.
+The whole-recording declaration closes reference/gap review because the fractions
+are explicitly assigned. A bounded interval retains usable calculated fractions
+outside it; otherwise those fractions remain unknown and required review remains.
+The declaration contributes to aggregate timelines even without its own primary
+series. **Remove consumption observation** restores normal calculation in memory;
+Save persists the removal. **Reset observation fields** discards field drafts.
+
+There is currently **one consumption declaration per spot**. Validation replaces
+its previous full-consumption or no-consumption declaration. An existing
+fully-consumed-before-first-image tag or failed-deposit exclusion must be resolved
+first. The declaration is shared by all methods and bins, and is stored once in
+the `CONSUMPTION_EVENTS` section of `results/SpotsDescription.csv`. Section version
+2 adds `last_image` and `last_time_seconds`; `-1` and an empty end-time field mean
+the end of the recording. Version 1 full-consumption declarations remain readable.
+No-consumption uses event `NO_CONSUMPTION`. A whole-recording declaration starts
+at time zero and uses image identity `WHOLE_RECORDING`.
+
+### Evaluation on cam96_A02 / spot_001_000_005
+
+Read-only inspection used the 369 entries in `FrameTimeScale.csv`, the saved
+filter primary measurements, the saved ellipse (centre 1133,112; radii 16,16),
+and the original camera JPEGs in
+`F:\2026_Charline\Multispot\data_final\2026_06_30\cam96_A02\grabs`.
+The acquisition timeline excludes the extra image preceding its first entry;
+lexically numbering all JPEGs would give an incorrect camera-index offset.
+
+The saved occlusion flags reject 213/369 samples. All 369 samples have some fly
+evidence (28–330 pixels). The hmax estimator currently requires **exactly zero**
+fly pixels, a stricter condition than the saved occupancy gate, so none can supply
+an automatic initial reference for this spot.
+
+An exploratory presence check compared cyan contrast `min(G,B)-R` inside the ROI
+with an annulus 20–26 pixels from its centre, excluding pixels with B<50 using the
+experiment's existing dark-fly threshold. The foreground's 75th-percentile contrast
+exceeded the background's 95th percentile in **369/369 frames**. The neighbouring
+spot `spot_001_000_004` also passed in all frames. For the previously consumed
+spot `spot_000_001_004`, that comparison passed in only 3/369 frames. These are
+within-recording exploratory checks, not validated general classifier thresholds;
+the integer ellipse sampling differs slightly from Icy's raster mask.
+
+Food presence therefore looks recoverable automatically for this example, despite
+the conservative ROI-level gate. Zero consumption throughout is a stronger claim:
+visible food area/intensity changes with overlap, so presence alone cannot rule
+out partial consumption. A next implementation should compare a spot-specific
+food mask with insect overlap, estimate background from uncontaminated annulus
+pixels, and compare adequately exposed food shape/area and corrected signal over
+time. It should propose an estimated stable-food outcome with explicit evidence,
+and leave insufficiently exposed cases unresolved. Other spots can support
+illumination checks but should not impose an identical initial deposit amount.
+Automatic classification was evaluated, not enabled or used to change these data.
+
+The saved X-line analysis already provides local background for this spot:
+`XLineBackground.csv` contains **369/369 PATCHES background estimates**. Its
+`signal_fraction` and `visible_signal_fraction` each accept only **22/369** frames;
+the accepted values range from about **0.485 to 0.545** (mean 0.517). These are
+that method's native signals, not an independently validated amount remaining.
+Thus background measurement already exists in another method, but its present
+occlusion gate still prevents broad recovery. Reusing the clean-background
+selection and testing overlap with the actual food-bearing support is a more
+direct next step than simply lowering the fly-occupancy threshold or treating
+presence as proof of zero consumption.
+
+## Full consumption identified after an obscured beginning
+
+In **Find hmax**, the former **At the start** selector is now **Situation**.
+Choose **Initially obscured; full consumption identified later** when image
+inspection establishes that a spot was fully consumed at a known camera image,
+although the measurements could not establish its initial amount.
+
+1. Select the first fully consumed image in the camera viewer and click **Use
+   current image**, or enter its viewer **T index (starting at 0)**. This is the
+   original camera index, not a method sample number or a kymograph bin index.
+   The panel displays its acquisition time and filename.
+2. Optionally add a comment. Select **Accept unavailable earlier fractions as
+   unknown** only after inspecting that interval. Otherwise an unresolved initial
+   reference continues to require review.
+3. **Validate consumption observation** updates the working calculation. Save on
+   **Load/save** persists it. Unvalidated field edits must be validated or reset
+   before saving; navigating between spots retains those drafts.
+
+At and after the declared timestamp, consumed is **1** and remaining is **0**,
+including occluded or missing samples. Before it, usable calculated fractions are
+retained and unavailable fractions remain missing. The declaration marks the spot
+reviewed by the user but does **not** define hmax or invent zero consumption for
+the beginning. Accepting an unknown beginning closes its required reference
+review, while aggregate coverage remains incomplete at those earlier times.
+Aggregates use the declaration on their shared timeline even if this method has
+no individual series for that spot. The earlier fully-consumed-before-first-image
+tag takes precedence. A failed-deposit exclusion must be resolved before adding
+a consumption observation.
+
+The single authoritative record is the optional **CONSUMPTION_EVENTS** section at
+the end of **results/SpotsDescription.csv**. Its columns are `spotid`, `event`,
+`first_image`, `image_name`, `time_seconds`, `index_convention`,
+`accept_earlier_unknown`, and `comment`. The event is `FULLY_CONSUMED_FROM` and the
+index convention is `CAMERA_T_ZERO_BASED`. Comments support CSV quoting and
+multiple lines. The interval ends implicitly at the recording's end. All methods
+and vertical bins apply this record by acquisition time; there is no duplicate
+annotation in SpotFractionSettings.xml. Definition saves preserve the annotation.
+Primary measurement files remain unchanged.
+
+**Remove consumption observation** removes the working declaration; Save persists
+that removal. **Reset observation fields** discards unvalidated field edits.
+Save/Discard/Cancel applies to validated observations and pending field edits.
+
+Regression tests cover native-clock boundaries, unknown-prefix handling,
+aggregate coverage, CSV round trips, spot-definition saves, and workspace
+save/reload/removal/discard. They have not been run or compiled for this change,
+as requested; Eclipse verification and a live camera-viewer check remain to do.
+
 ## Reference classification agreed and implemented — 30 November 2026
 
 Each spot/method/quantity has two independent descriptors:

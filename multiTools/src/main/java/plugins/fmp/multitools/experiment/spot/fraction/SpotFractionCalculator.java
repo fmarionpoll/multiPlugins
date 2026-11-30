@@ -30,7 +30,8 @@ public final class SpotFractionCalculator {
             name = source.name; stimulus = source.stimulus; concentration = source.concentration;
             cage = source.cage; preconsumed = source.preconsumed; result = source.result; consumptionEvent = event;
         }
-        public boolean acceptsUnknownPrefix() { return !preconsumed && consumptionEvent != null && consumptionEvent.acceptEarlierUnknown; }
+        public boolean acceptsUnknownPrefix() { return !preconsumed && consumptionEvent != null && (consumptionEvent.entireRecording()
+                || consumptionEvent.kind == SpotConsumptionEvent.Kind.FULLY_CONSUMED_FROM && (consumptionEvent.acceptEarlierUnknown || consumptionEvent.firstImage == 0)); }
     }
 
     public static final class Row {
@@ -63,7 +64,7 @@ public final class SpotFractionCalculator {
             if (fractions != null && !excluded && referenceStatus != ReferenceStatus.NOT_DEFINED) a = fractions.getValues();
             if (!excluded && input.consumptionEvent != null) {
                 double[] times = input.result.getTimesSeconds();
-                for (int i = 0; i < a.length; i++) if (input.consumptionEvent.applies(times[i])) a[i] = 0;
+                for (int i = 0; i < a.length; i++) if (input.consumptionEvent.applies(times[i])) a[i] = input.consumptionEvent.remaining();
             }
             return a;
         }
@@ -111,7 +112,7 @@ public final class SpotFractionCalculator {
                 int[] flags = in.result.getQuantity(selection.quantity).getEffectiveFlags();
                 if (settings.referenceEstimation == ReferenceEstimation.INITIAL_OBSERVATION) {
                     int first = firstClearPositive(raw, flags, in.result.getFlyEvidence());
-                    if (first >= 0) {
+                    if (first >= 0 && (in.consumptionEvent == null || in.consumptionEvent.kind == SpotConsumptionEvent.Kind.NO_CONSUMPTION || in.result.getTimesSeconds()[first] < in.consumptionEvent.timeSeconds)) {
                         boolean usable = first == 0 || initiallyOccluded(flags, in.result.getFlyEvidence(), first);
                         plan.references.put(key, reference(in, selection.quantity, first == 0 ? ReferenceKind.INITIAL : ReferenceKind.DELAYED,
                                 raw[first], in.result.getTimesSeconds()[first], first == 0 ? "Initial valid observation"
@@ -122,7 +123,8 @@ public final class SpotFractionCalculator {
                 } else if (settings.referenceEstimation == ReferenceEstimation.OBSERVED_MAXIMUM) {
                     int peak = -1;
                     for (int i = 0; i < raw.length; i++)
-                        if (flags[i] == 0 && Double.isFinite(raw[i]) && raw[i] > 0 && (peak < 0 || raw[i] > raw[peak])) peak = i;
+                        if (flags[i] == 0 && Double.isFinite(raw[i]) && raw[i] > 0 && (peak < 0 || raw[i] > raw[peak])
+                                && (in.consumptionEvent == null || in.consumptionEvent.kind == SpotConsumptionEvent.Kind.NO_CONSUMPTION || in.result.getTimesSeconds()[i] < in.consumptionEvent.timeSeconds)) peak = i;
                     if (peak >= 0) plan.references.put(key, reference(in, selection.quantity, ReferenceKind.OBSERVED_MAXIMUM,
                             raw[peak], in.result.getTimesSeconds()[peak], "Maximum valid observation; not an estimate of the original deposit",
                             true, Collections.emptyList(), byName, false));
@@ -162,7 +164,8 @@ public final class SpotFractionCalculator {
             Reference ref = plan.references.get(key);
             List<String> issues = new ArrayList<>();
             boolean excluded = ref != null && ref.kind == ReferenceKind.FAILED_DEPOSIT;
-            if (ref != null && ref.kind == ReferenceKind.FULLY_CONSUMED) {
+            if (ref != null && ref.kind == ReferenceKind.FULLY_CONSUMED
+                    || !excluded && in.consumptionEvent != null && in.consumptionEvent.entireRecording()) {
                 double[] raw = in.result.getQuantity(selection.quantity).getRawValues(), factors = new double[raw.length];
                 Arrays.fill(factors, 1);
                 rows.add(new Row(in, key, ref, null, raw, factors, new int[raw.length], Collections.emptyList(), false, 0));
@@ -237,7 +240,7 @@ public final class SpotFractionCalculator {
                     for (SpotDerivedSeries.Gap gap : derived.getGaps()) {
                         if (gap.kind == SpotDerivedSeries.GapKind.INTERNAL && !gap.connectableForDisplay) changes++;
                         if (gap.kind == SpotDerivedSeries.GapKind.TRAILING && settings.tail == SpotProcessingSettings.TailPolicy.REVIEW
-                                && (in.consumptionEvent == null || gapStartsBeforeEvent(in, gap)))
+                                && (in.consumptionEvent == null || !in.acceptsUnknownPrefix() && gapHasUncoveredSamples(in, gap)))
                             issues.add("Final occlusion: choose missing values or an explicit held estimate");
                     }
                 }
@@ -248,9 +251,10 @@ public final class SpotFractionCalculator {
         return rows;
     }
 
-    private static boolean gapStartsBeforeEvent(Input in, SpotDerivedSeries.Gap gap) {
-        // A declaration resolves only the portion at/after its timestamp.
-        return in.result.getTimesSeconds()[gap.first] < in.consumptionEvent.timeSeconds;
+    private static boolean gapHasUncoveredSamples(Input in, SpotDerivedSeries.Gap gap) {
+        double[] times = in.result.getTimesSeconds();
+        for (int i = gap.firstMissing; i <= gap.lastMissing; i++) if (!in.consumptionEvent.applies(times[i])) return true;
+        return false;
     }
 
     public static Reference reference(Input input, String quantity, ReferenceKind kind, double value, double time,

@@ -50,6 +50,96 @@ import plugins.fmp.multitools.experiment.spot.measurement.SpotProcessingSettings
 import plugins.fmp.multitools.experiment.spot.measurement.SpotSampleFlags;
 
 public class CalculateSpotFractionsPanelTest {
+	@Test public void noConsumptionWholeRecordingCanBeValidatedSavedAndRemovedWithoutACameraOrHmax() throws Exception {
+		Path root = folder.newFolder("no-consumption").toPath();
+		Files.write(root.resolve("SpotsDescription.csv"), "#;version;2.0\n".getBytes(java.nio.charset.Charset.defaultCharset()));
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false, new double[] {999, 999}, 1, 1)));
+			click(panel, "Preview calculation");
+			panel.referenceSituation.setSelectedItem(_DlgCalculateFractions_.ReferenceSituation.NO_CONSUMPTION);
+			panel.consumptionComment.setText("Reviewed whole recording");
+			click(panel, "Validate consumption observation");
+			assertArrayEquals(new double[2], panel.testingRow("A").consumed(), 0);
+			assertEquals(0, panel.spots.getRowCount()); assertTrue(panel.testingRow("A").reviewedByUser);
+			assertNull(panel.testingRow("A").reference);
+			click(panel, "Save fraction settings and references"); assertFalse(panel.testingUnsaved());
+			click(panel, "Restore saved fraction settings and references");
+			assertTrue(panel.testingRow("A").input.consumptionEvent.entireRecording());
+			assertEquals("Reviewed whole recording", panel.consumptionComment.getText());
+			click(panel, "Remove consumption observation");
+			assertTrue(Double.isNaN(panel.testingRow("A").consumed()[0]));
+			assertFalse(panel.testingRow("A").issues.isEmpty());
+		});
+		assertTrue(plugins.fmp.multitools.experiment.spots.SpotConsumptionEventsCsv.read(root.resolve("SpotsDescription.csv")).get("A").entireRecording());
+	}
+	@Test public void noConsumptionIntervalScopeAndFieldsSurviveNavigationAndReload() throws Exception {
+		Path root = folder.newFolder("no-consumption-range").toPath();
+		Files.write(root.resolve("SpotsDescription.csv"), "#;version;2.0\n".getBytes(java.nio.charset.Charset.defaultCharset()));
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false, new double[] {100, 60, 30}), spot("B", 1, false, new double[] {100, 80, 50})));
+			click(panel, "Preview calculation"); panel.spotFilter.setSelectedItem("All spots"); panel.spotPicker.setSelectedItem("A");
+			panel.referenceSituation.setSelectedItem(_DlgCalculateFractions_.ReferenceSituation.NO_CONSUMPTION);
+			panel.applyConsumption(new plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent(
+					plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent.Kind.NO_CONSUMPTION, 1, "first.jpg", 1, 1, 1, false, "One frame"));
+			assertArrayEquals(new double[] {0, 0, .7}, panel.testingRow("A").consumed(), 1e-12);
+			click(panel, "Save fraction settings and references");
+			panel.spotPicker.setSelectedItem("B"); panel.spotPicker.setSelectedItem("A");
+			assertFalse(panel.consumptionWholeRecording.isSelected()); assertEquals(1, panel.consumptionLastImage.getValue());
+			click(panel, "Restore saved fraction settings and references");
+			assertArrayEquals(new double[] {0, 0, .7}, panel.testingRow("A").consumed(), 1e-12);
+		});
+	}
+	@Test public void consumptionObservationPreviewsSavesReloadsAndCanBeRemovedWithoutEditingPrimaryData() throws Exception {
+		Path root = folder.newFolder("consumption-event").toPath();
+		byte[] primary = primary(root, SpotMeasurementMethod.FILTER, 100, 80);
+		Files.write(root.resolve("SpotsDescription.csv"), "#;version;2.0\n".getBytes(java.nio.charset.Charset.defaultCharset()));
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "bin_20", inputs(spot("A", 1, false,
+					new double[] {999, 999, 999}, 1, 1, 1)));
+			click(panel, "Preview calculation");
+			assertEquals(1, panel.spots.getRowCount());
+			panel.referenceSituation.setSelectedItem(_DlgCalculateFractions_.ReferenceSituation.CONSUMED_LATER);
+			panel.applyConsumption(new plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent(26, "frame26.jpg", 1, true, "First fully consumed frame"));
+			assertArrayEquals(new double[] {Double.NaN, 1, 1}, panel.testingRow("A").consumed(), 0);
+			assertTrue(panel.testingRow("A").reviewedByUser);
+			assertEquals(0, panel.spots.getRowCount());
+			assertTrue(panel.testingUnsaved());
+			click(panel, "Save fraction settings and references");
+			assertFalse(panel.testingUnsaved());
+			click(panel, "Restore saved fraction settings and references");
+			assertArrayEquals(new double[] {Double.NaN, 1, 1}, panel.testingRow("A").consumed(), 0);
+			assertEquals(26, panel.consumptionImage.getValue());
+			click(panel, "Remove consumption observation");
+			assertNull(panel.testingRow("A").input.consumptionEvent);
+			assertFalse(panel.testingRow("A").issues.isEmpty());
+			click(panel, "Save fraction settings and references");
+		});
+		assertTrue(plugins.fmp.multitools.experiment.spots.SpotConsumptionEventsCsv.read(root.resolve("SpotsDescription.csv")).isEmpty());
+		assertArrayEquals(primary, Files.readAllBytes(root.resolve(SpotMeasurementMethod.FILTER.fileName())));
+		assertFalse(Files.exists(root.resolve("SpotsFractionMeasurements.csv")));
+	}
+
+	@Test public void consumptionDraftSurvivesNavigationAndDiscardDoesNotPersistAValidatedObservation() throws Exception {
+		Path root = folder.newFolder("consumption-draft").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false, new double[] {100, 80}),
+					spot("B", 1, false, new double[] {100, 70})));
+			click(panel, "Preview calculation");
+			panel.spotFilter.setSelectedItem("All spots");
+			panel.spotPicker.setSelectedItem("A");
+			panel.referenceSituation.setSelectedItem(_DlgCalculateFractions_.ReferenceSituation.CONSUMED_LATER);
+			panel.consumptionImage.setValue(26); panel.consumptionComment.setText("Inspect this frame");
+			panel.spotPicker.setSelectedItem("B"); panel.spotPicker.setSelectedItem("A");
+			assertEquals(26, panel.consumptionImage.getValue());
+			assertEquals("Inspect this frame", panel.consumptionComment.getText());
+			panel.applyConsumption(new plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent(26, "frame26.jpg", 1, true, "Checked"));
+			panel.unsavedChoiceForTest = _DlgCalculateFractions_.UnsavedChoice.DISCARD;
+			click(panel, "Restore saved fraction settings and references");
+			assertNull(panel.testingRow("A").input.consumptionEvent);
+			assertArrayEquals(new double[] {0, .2}, panel.testingRow("A").consumed(), 1e-12);
+		});
+		assertFalse(Files.exists(root.resolve("SpotsDescription.csv")));
+	}
 	private static final Key KEY = new Key(SpotMeasurementMethod.FILTER, "signal", "");
 	@Rule
 	public TemporaryFolder folder = new TemporaryFolder();

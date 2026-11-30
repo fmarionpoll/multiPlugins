@@ -13,6 +13,73 @@ import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionCalculator.*;
 import plugins.fmp.multitools.experiment.spot.measurement.*;
 
 public class ReferenceStatusTest {
+	@Test public void noConsumptionWholeRecordingOverridesOcclusionsAcrossEveryMethodWithoutInventingHmax() {
+		for (SpotMeasurementMethod method : SpotMeasurementMethod.values()) {
+			Spot spot = source("A", method, new double[] {999, 999, 999}, new double[] {0, 20, 100}, new double[] {1, 1, 1}, new int[] {1, 1, 1});
+			spot.getProperties().setConsumptionEvent(plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent.noConsumptionEntireRecording("Inspected"));
+			SpotFractionPlan plan = new SpotFractionPlan(); Key key = new Key(method, "signal", "");
+			Row row = SpotFractionCalculator.calculate(Collections.singletonList(new Input(spot, method)), key, plan).get(0);
+			assertArrayEquals(new double[3], row.consumed(), 0); assertArrayEquals(new double[] {1, 1, 1}, row.remaining(), 0);
+			assertTrue(row.reviewedByUser); assertEquals(ReferenceStatus.NOT_DEFINED, row.referenceStatus); assertTrue(plan.review.isEmpty());
+			assertArrayEquals(new double[] {999, 999, 999}, spot.getMethodMeasurements().get(method).getQuantity("signal").getRawValues(), 0);
+		}
+	}
+	@Test public void boundedNoConsumptionKeepsUnknownValuesAndRequiredReviewOutsideItsInclusiveScope() {
+		Spot spot = source("A", KEY.method, new double[] {999, 999, 999, 999}, new double[] {0, 10, 20, 40}, new double[] {1, 1, 1, 1}, new int[] {1, 1, 1, 1});
+		spot.getProperties().setConsumptionEvent(new plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent(
+				plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent.Kind.NO_CONSUMPTION, 1, "first.jpg", 10, 2, 20, false, "Visible unchanged"));
+		SpotFractionPlan plan = new SpotFractionPlan(); Row row = calculate(plan, spot);
+		assertArrayEquals(new double[] {Double.NaN, 0, 0, Double.NaN}, row.consumed(), 0); assertFalse(plan.review.isEmpty());
+	}
+	@Test public void noConsumptionWithoutPrimaryDataContributesOneRemainingOnTheGroupTimeline() {
+		Spot measured = source(new double[] {100, 50}, new double[2], new int[2]);
+		Spot unchanged = new Spot(); unchanged.getProperties().setName("unchanged"); unchanged.getProperties().setCageID(1);
+		unchanged.getProperties().setConsumptionEvent(plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent.noConsumptionEntireRecording("Inspected"));
+		List<Input> inputs = Arrays.asList(new Input(measured, KEY.method), new Input(unchanged, KEY.method)); SpotFractionPlan plan = new SpotFractionPlan();
+		List<Row> rows = SpotFractionCalculator.calculate(inputs, KEY, plan);
+		SpotFractionAggregation.Group group = SpotFractionAggregation.build(inputs, rows, KEY, plan).get(0);
+		assertArrayEquals(new int[] {2, 2}, group.availableSpots());
+		assertArrayEquals(new double[] {0, .5}, group.values(SpotFractionAggregation.Measure.SUM_CONSUMED), 0);
+		assertTrue(plan.review.isEmpty());
+	}
+	@Test public void fullConsumptionBoundaryUsesTimeAcrossMethodsAndKeepsUnknownPrefix() {
+		for (SpotMeasurementMethod method : SpotMeasurementMethod.values()) {
+			Spot spot = source("A", method, new double[] {999, 999, 999, 999}, new double[] {0, 20, 45, 75},
+					new double[] {1, 1, 1, 1}, new int[] {1, 1, 1, 1});
+			spot.getProperties().setConsumptionEvent(new plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent(26, "frame26.jpg", 45, true, "Visual inspection"));
+			Key key = new Key(method, "signal", ""); SpotFractionPlan plan = new SpotFractionPlan();
+			Row row = SpotFractionCalculator.calculate(Collections.singletonList(new Input(spot, method)), key, plan).get(0);
+			assertArrayEquals(new double[] {Double.NaN, Double.NaN, 1, 1}, row.consumed(), 0);
+			assertEquals(ReferenceStatus.NOT_DEFINED, row.referenceStatus); assertTrue(row.reviewedByUser);
+			assertTrue(plan.review.isEmpty()); assertFalse(row.fullyConsumed);
+			assertArrayEquals(new double[] {999, 999, 999, 999}, spot.getMethodMeasurements().get(method).getQuantity("signal").getRawValues(), 0);
+		}
+	}
+	@Test public void unacceptedUnknownBeginningStillRequiresReviewButTailIsKnown() {
+		Spot spot = source(new double[] {999, 999, 999}, new double[] {1, 1, 1}, new int[] {1, 1, 1});
+		spot.getProperties().setConsumptionEvent(new plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent(26, "frame26.jpg", 1.5, false, ""));
+		SpotFractionPlan plan = new SpotFractionPlan(); Row row = calculate(plan, spot);
+		assertFalse(plan.review.isEmpty()); assertTrue(row.reviewedByUser);
+		assertArrayEquals(new double[] {Double.NaN, Double.NaN, 1}, row.consumed(), 0);
+	}
+	@Test public void consumptionDeclarationRetainsEarlierUsableFractions() {
+		Spot spot = source(new double[] {100, 75, 12}, new double[3], new int[3]);
+		spot.getProperties().setConsumptionEvent(new plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent(26, "frame26.jpg", 2, true, ""));
+		Row row = calculate(new SpotFractionPlan(), spot);
+		assertArrayEquals(new double[] {0, .25, 1}, row.consumed(), 0);
+		assertEquals(ReferenceStatus.DEFINED, row.referenceStatus);
+	}
+	@Test public void aggregateUsesDeclaredTailWithoutInventingCoverageForTheBeginning() {
+		Spot measured = source(new double[] {100, 75, 50}, new double[3], new int[3]);
+		Spot hidden = new Spot(); hidden.getProperties().setName("hidden"); hidden.getProperties().setCageID(1);
+		hidden.getProperties().setConsumptionEvent(new plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent(26, "frame26.jpg", 1.5, true, ""));
+		List<Input> inputs = Arrays.asList(new Input(measured, KEY.method), new Input(hidden, KEY.method));
+		SpotFractionPlan plan = new SpotFractionPlan(); List<Row> rows = SpotFractionCalculator.calculate(inputs, KEY, plan);
+		SpotFractionAggregation.Group group = SpotFractionAggregation.build(inputs, rows, KEY, plan).get(0);
+		assertArrayEquals(new int[] {1, 1, 2}, group.availableSpots());
+		assertArrayEquals(new double[] {Double.NaN, Double.NaN, 1.5}, group.values(SpotFractionAggregation.Measure.SUM_CONSUMED), 0);
+		assertTrue(plan.review.isEmpty());
+	}
     private static final Key KEY = new Key(SpotMeasurementMethod.FILTER, "signal", "");
     @Rule public TemporaryFolder folder = new TemporaryFolder();
     private Spot source(String name, SpotMeasurementMethod method, double[] values, double[] times, double[] fly, int[] flags) {

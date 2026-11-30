@@ -60,6 +60,26 @@ public final class SpotFractionAggregation {
                     continue;
                 }
                 Row row = byName.get(in.name);
+                if (in.consumptionEvent != null) {
+                    // The declared tail is known even without a reference or this method's own timeline.
+                    double[] known = new double[times.length]; Arrays.fill(known, Double.NaN);
+                    boolean[] assigned = new boolean[times.length];
+                    double[] nativeTimes = row == null ? new double[0] : in.result.getTimesSeconds();
+                    double[] nativeValues = row == null ? new double[0] : row.remaining();
+                    boolean[] nativeEstimates = row == null || row.fractions == null ? new boolean[nativeTimes.length] : row.fractions.getEstimatedSamples();
+                    for (int t = 0; t < times.length; t++) {
+                        if (in.consumptionEvent.applies(times[t])) { known[t] = in.consumptionEvent.remaining(); assigned[t] = true; }
+                        else {
+                            int sample = Arrays.binarySearch(nativeTimes, times[t]);
+                            if (sample >= 0) {
+                                known[t] = nativeValues[sample];
+                                assigned[t] = nativeEstimates[sample] || row.referenceStatus == ReferenceStatus.ESTIMATED;
+                            }
+                        }
+                    }
+                    clocks.put(in.name, times); values.put(in.name, known); estimates.put(in.name, assigned);
+                    continue;
+                }
                 if (row == null || row.fractions == null || row.fractions.reviewRequired || row.excluded) continue;
                 clocks.put(in.name, in.result.getTimesSeconds()); values.put(in.name, row.remaining());
                 boolean[] flags = row.fractions.getEstimatedSamples();

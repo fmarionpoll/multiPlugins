@@ -46,19 +46,25 @@ public final class SpotFractionChart {
         boolean fraction = view == View.FRACTION_REMAINING || view == View.FRACTION_CONSUMED;
         boolean[] estimated = fraction && row.fractions != null ? row.fractions.getEstimatedSamples() : new boolean[values.length];
         if (fraction && row.fullyConsumed) java.util.Arrays.fill(estimated, true);
+        if (fraction && row.input.consumptionEvent != null) {
+            double[] times = row.input.result.getTimesSeconds();
+            for (int i = 0; i < estimated.length; i++) if (row.input.consumptionEvent.applies(times[i])) estimated[i] = true;
+        }
         double[] visual = values.clone();
         if (fraction && connectSimilar && row.fractions != null) {
             double[] times = row.input.result.getTimesSeconds();
             for (SpotDerivedSeries.Gap gap : row.fractions.getGaps()) {
                 if (!gap.connectableForDisplay) continue;
                 int left = gap.firstMissing - 1, right = gap.lastMissing + 1;
+                if (row.input.consumptionEvent != null && times[right] >= row.input.consumptionEvent.timeSeconds
+                        && times[left] <= row.input.consumptionEvent.lastTimeSeconds) continue;
                 for (int i = gap.firstMissing; i <= gap.lastMissing; i++) if (!Double.isFinite(visual[i])) {
                     visual[i] = values[left] + (values[right] - values[left]) * (times[i] - times[left]) / (times[right] - times[left]);
                     estimated[i] = true; // Display metadata only; the calculation's NaNs remain unchanged.
                 }
             }
         }
-        XYSeries observed = new XYSeries("Observations", false), filled = new XYSeries(row.fullyConsumed ? "User-declared fully consumed" : "Estimated / visual connection", false);
+        XYSeries observed = new XYSeries("Observations", false), filled = new XYSeries(row.fullyConsumed || row.input.consumptionEvent != null ? "User declaration / estimates" : "Estimated / visual connection", false);
         double[] times = row.input.result.getTimesSeconds();
         for (int i = 0; i < values.length; i++) {
             observed.add(times[i] / 60, estimated[i] || !Double.isFinite(values[i]) ? null : Double.valueOf(values[i]));
@@ -73,18 +79,21 @@ public final class SpotFractionChart {
                 : view == View.FRACTION_REMAINING ? "Fraction remaining (signal/reference)"
                 : view == View.ILLUMINATION_FACTOR ? "Estimated multiplicative drift factor"
                 : "Supporting spots (count)";
-        if (row.fullyConsumed && (view == View.FRACTION_CONSUMED || view == View.FRACTION_REMAINING))
+        if ((row.fullyConsumed || row.input.consumptionEvent != null) && (view == View.FRACTION_CONSUMED || view == View.FRACTION_REMAINING))
             label = view == View.FRACTION_CONSUMED ? "Fraction consumed (user assigned)" : "Fraction remaining (user assigned)";
         XYLineAndShapeRenderer renderer = new XYLineAndShapeRenderer(true, false);
         renderer.setSeriesPaint(0, new Color(40, 80, 120)); renderer.setSeriesPaint(1, new Color(160, 95, 30));
         renderer.setSeriesStroke(1, new BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[] { 5, 4 }, 0));
         int[] flags = row.input.result.getQuantity(row.key.quantity).getEffectiveFlags();
         renderer.setDefaultToolTipGenerator((dataset, series, item) -> "Time " + dataset.getXValue(series, item)
-                + " min; value " + dataset.getY(series, item) + "; " + validity(flags[item])
-                + (series == 1 ? "; estimated or display-only connection" : ""));
+                + " min; value " + dataset.getY(series, item) + "; "
+                + (row.input.consumptionEvent != null && row.input.consumptionEvent.applies(row.input.result.getTimesSeconds()[item])
+                        && (view == View.FRACTION_CONSUMED || view == View.FRACTION_REMAINING)
+                        ? row.input.consumptionEvent.describe() : validity(flags[item]) + (series == 1 ? "; estimated or display-only connection" : "")));
         XYPlot measures = new XYPlot(data(row, view, connectSimilar), new NumberAxis("Elapsed time (minutes)"), new NumberAxis(label), renderer);
         String status = row.excluded ? " — excluded deposit" : !row.issues.isEmpty() ? " — review required" : "";
         if (row.fullyConsumed) status = " — user declared fully consumed before first image";
+        else if (row.input.consumptionEvent != null) status += " — " + row.input.consumptionEvent.describe();
         if (row.reference != null && !row.excluded) {
             if (row.reference.kind == plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.ReferenceKind.DELAYED)
                 status += " — delayed reference at " + row.reference.timeSeconds + " s";

@@ -553,8 +553,8 @@ public class SpotsPersistence {
 				return SpotsPersistenceLegacy.loadDescriptionWithFallback(spotsArray, resultsDirectory);
 			}
 
-			// Version validated - proceed with new format parser
-			try (BufferedReader reader = new BufferedReader(new FileReader(csvPath.toFile()))) {
+			// Event comments use quoted CSV, so the legacy description parser reads only its own sections.
+			try (BufferedReader reader = new BufferedReader(new java.io.StringReader(SpotConsumptionEventsCsv.descriptionsOnly(csvPath)))) {
 				String line;
 				String sep = ";";
 				boolean descriptionLoaded = false;
