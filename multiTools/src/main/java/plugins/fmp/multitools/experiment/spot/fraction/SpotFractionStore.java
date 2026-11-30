@@ -77,7 +77,7 @@ public final class SpotFractionStore {
             String prefix = "reference." + i++ + "."; putKey(p, prefix, entry.getKey()); Reference r = entry.getValue();
             put(p, prefix + "kind", r.kind); put(p, prefix + "value", r.value); put(p, prefix + "timeSeconds", r.timeSeconds);
             put(p, prefix + "source", r.source); put(p, prefix + "approved", r.approved); put(p, prefix + "fingerprint", r.fingerprint);
-            put(p, prefix + "status", r.status); put(p, prefix + "reviewedByUser", r.reviewedByUser);
+            put(p, prefix + "status", r.status.name()); put(p, prefix + "reviewedByUser", r.reviewedByUser);
             put(p, prefix + "donors", r.donors.size()); for (int j = 0; j < r.donors.size(); j++) put(p, prefix + "donor." + j, r.donors.get(j));
         }
         p.setProperty("reviews", Integer.toString(plan.review.size())); i = 0;

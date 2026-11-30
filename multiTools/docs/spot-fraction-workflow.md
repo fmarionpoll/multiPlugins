@@ -1,5 +1,62 @@
 # Calculate spot fractions
 
+## Reference classification agreed and implemented — 30 November 2026
+
+Each spot/method/quantity has two independent descriptors:
+
+- **Reviewed by user: yes/no.** Automatic processing never sets this to yes.
+  Approving a reference, choosing donors, or explicitly using **Mark reviewed**
+  records a user decision. A reviewed estimate stays estimated.
+- **Reference status: Defined / Reasonably estimated / Not defined.** A clear
+  positive initial observation gives Defined. A later clear observation after an
+  initially occluded view, a donor reference, or a selected alternative estimator
+  gives Reasonably estimated. An absent, ambiguous, rejected or invalidated
+  reference is Not defined. A positive candidate value does not by itself make
+  the reference usable.
+
+The automatic initial-reference rule follows observation validity and fly evidence,
+not a fixed waiting period, sample count, duration or percentage-spread threshold.
+It uses the first valid positive observation with known zero fly evidence. If only
+occlusion evidence precedes it, the reference is usable as an estimate, retaining
+its actual time and the warning that earlier consumption is unknown. Missing
+images, manual rejections or unknown evidence before that observation require
+review. A clear non-positive first observation is not replaced by a later deposit.
+No automatic plateau-threshold estimator is included. Existing user-selected gap
+duration/tolerance controls and optional baseline-period calculations are separate.
+
+**Required review** contains undefined references and other unresolved processing
+problems. **Optional estimates** contains usable estimated references that have
+not been reviewed by a user. **All spots** is informational and shows both flags,
+source, next action and hmax. Automatic defined results need no manual approval.
+Marking an undefined reference reviewed does not define it or remove the required
+decision. Changes to source values, fly evidence, flags, times, acquisition
+parameters, relevant metadata or donors invalidate the prior reference/review.
+
+### Fully consumed before first image
+
+The existing user-set `consumedBeforeRecording` spot tag now explicitly means
+**Fully consumed before first image**, not partial consumption. It takes precedence
+over reference estimation: **Reviewed by user = yes**, consumed fraction **1**,
+remaining fraction **0** at every existing timestamp, even for occluded or missing
+observations. No hmax or donor is needed. Its reference status is Not defined with
+the explicit reason **reference not required**; it is exempt from reference review
+and remains included in aggregate consumption. Failed deposits remain a distinct,
+excluded outcome. Partial consumption uses an estimated reference instead of this
+tag. Set/clear the tag in Define spots; clearing it restores ordinary calculation.
+
+The constant curve is labelled user-assigned, not observed. Original measurements
+are never rewritten, and no synthetic full point is inserted at t0. If the method
+has no recorded timeline, no individual curve/timestamps are invented; the declared
+fully-consumed member can still contribute to its group's existing native timeline.
+This biological declaration persists through measurement changes while the tag
+remains set. The compatibility depletion and X/rim ratio paths likewise no longer
+insert an artificial unconsumed first point.
+
+Reference statuses and review flags are saved in `SpotFractionSettings.xml`
+version 3. Versions 1 and 2 remain readable; automatic initial/maximum/median
+references are not inferred to have been reviewed by a user. Fraction-result CSV
+persistence remains future work.
+
 ## Frozen design decisions — 26 November 2026
 
 This section records the agreed target workflow and persistence responsibilities.
@@ -178,8 +235,8 @@ tools. Calculation rules, approval semantics and file formats are unchanged.
 ### Local review queue
 
 After preview, the top part of Calculate fractions is a **Local review** queue
-for the selected experiment, method and quantity. **Needs review only** is the
-default filter. Counts distinguish unresolved, ready and excluded spots; **All
+for the selected experiment, method and quantity. **Required review** is the
+default filter. **Optional estimates** selects usable unreviewed estimates. Counts distinguish required decisions, estimates, defined references and explicit outcomes; **All
 spots** exposes the informational list, including references and their sources.
 When nothing needs review, the queue explicitly says so rather than presenting
 an unexplained empty table. Missing primary data for defined spots remain visible
@@ -191,11 +248,11 @@ with the reason and next action displayed. Reference issues take priority when
 a spot has several kinds of issue. Review fractions lists the individual issues;
 **Review selected issue** opens the panel appropriate to that specific reason.
 
-**Next unresolved spot** follows the displayed sort order and wraps to the start.
+**Next review item** follows the displayed sort order in the chosen review queue and wraps to the start.
 It preserves drafts and never approves or excludes a spot automatically. After
 an approval, exclusion or recalculation resolves a case, it disappears from the
 filtered queue. The just-reviewed spot remains selected in the header and editor
-so its result can be checked, saved, or followed by Next unresolved spot. A ready
+so its result can be checked, saved, or followed by Next review item. A ready
 or excluded spot needs no further review action and remains accessible through
 All spots or the header's spot selector. Queue filtering/navigation does not
 change the scientific calculations or save anything to disk.
@@ -302,17 +359,18 @@ quantities retain separate references and settings.
 
 - A positive valid first observation establishes a fixed initial reference. A
   global maximum never replaces it, and smoothing never changes it.
-- When the first usable view occurs later, the proposed reference is delayed and
-  requires approval. Its actual time and source remain visible even after
-  approval. Consumption before that reference is not recovered.
+- When the first clear positive view follows only occlusion evidence, its
+  reference is reasonably estimated and usable without claiming user review.
+  Other unavailable/rejected evidence requires review. Its actual time and source
+  remain visible; consumption before that reference is not recovered.
 - If the first clear view shows zero or a negative value, a later positive
   deposit does not become the automatic baseline. This case stays on the review
   list until explained.
-- An existing pre-consumed flag authorizes an estimated reference from the median
-  of valid, approved initial observations of comparable spots in the same cage,
-  stimulus and concentration. Donor names are saved. Without suitable donors or
-  a known cage, review is required. The legacy untyped grey reference is not
-  reused across quantities with different units.
+- The existing consumed-before-recording tag declares full consumption: all
+  consumed fractions are 1, user reviewed is yes, and a reference is not required.
+  It no longer triggers donor borrowing. Partial consumption can use manually
+  selected comparable donors, with donor identities retained. The legacy untyped
+  grey reference is not reused across quantities with different units.
 - Manual borrowing shows donor references and conditions before selection.
   Failed deposits are excluded, not converted to apparent consumption.
 - Source fingerprints include primary values, validity, timestamps, acquisition

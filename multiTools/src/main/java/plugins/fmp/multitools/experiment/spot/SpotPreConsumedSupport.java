@@ -41,11 +41,8 @@ public final class SpotPreConsumedSupport {
 		if (exp == null || spot == null || !spot.isConsumedBeforeRecording()) {
 			return;
 		}
-		double ref = resolveReferenceT0(exp, spot);
-		if (Double.isFinite(ref) && ref > 0.0) {
-			spot.setConsumedReferenceT0(ref);
-			applyReferenceAtT0(spot, ref);
-		}
+		// The flag is a user-declared outcome. Never invent a deposit or overwrite measurements at t0.
+		spot.setConsumedReferenceT0(Double.NaN);
 	}
 
 	public static void markPreConsumed(Experiment exp, List<Spot> spots) {
@@ -278,16 +275,13 @@ public final class SpotPreConsumedSupport {
 	}
 
 	/**
-	 * Baseline max for depletion charts / aggregates. Pre-consumed spots use the
-	 * synthetic t0 reference.
+	 * Baseline max for legacy depletion charts / aggregates. Fully consumed tags
+	 * bypass normalization, so their nominal denominator is unused.
 	 */
 	public static double computeBaselineMaxValue(Experiment exp, Spot spot, SpotMeasure m, double[] camTimeMin,
 			ResultsOptions o) {
 		if (spot != null && spot.isConsumedBeforeRecording()) {
-			double ref = resolveReferenceT0(exp, spot);
-			if (Double.isFinite(ref) && ref > 0.0) {
-				return ref;
-			}
+			return 1.0;
 		}
 		return computeBaselineMaxFromMeasure(m, camTimeMin, o);
 	}
@@ -388,14 +382,12 @@ public final class SpotPreConsumedSupport {
 	}
 
 	/**
-	 * Normalized depletion: 0 = full, 1 = empty. Pre-consumed: bin 0 forced to 0.
+	 * Normalized depletion: 0 = full, 1 = empty. Fully consumed user tag overrides every bin.
 	 */
 	public static double computeDepletionValue(Spot spot, Experiment exp, int binIndex, double raw,
 			double baselineMax) {
+		if (spot != null && spot.isConsumedBeforeRecording()) return 1.0;
 		if (baselineMax <= 0.0 || !Double.isFinite(baselineMax)) {
-			return 0.0;
-		}
-		if (spot != null && spot.isConsumedBeforeRecording() && binIndex == 0) {
 			return 0.0;
 		}
 		if (!Double.isFinite(raw)) {
@@ -414,10 +406,7 @@ public final class SpotPreConsumedSupport {
 	public static double computeBaselineMaxForResampled(Experiment exp, Spot spot, List<Double> values,
 			long excelDeltaMs, ResultsOptions options) {
 		if (spot != null && spot.isConsumedBeforeRecording()) {
-			double ref = resolveReferenceT0(exp, spot);
-			if (Double.isFinite(ref) && ref > 0.0) {
-				return ref;
-			}
+			return 1.0;
 		}
 		return computeBaselineMaxFromResampled(values, excelDeltaMs, options);
 	}

@@ -101,6 +101,12 @@ public final class SpotFractionPlan {
             this.reviewedByUser = reviewedByUser;
             if (status != ReferenceStatus.NOT_DEFINED && (!approved || !Double.isFinite(value) || value <= 0))
                 throw new IllegalArgumentException("A usable reference needs a positive accepted value");
+            boolean outcome = kind == ReferenceKind.FULLY_CONSUMED || kind == ReferenceKind.FAILED_DEPOSIT;
+            if (!outcome && approved != (status != ReferenceStatus.NOT_DEFINED)
+                    || kind == ReferenceKind.UNDEFINED && status != ReferenceStatus.NOT_DEFINED)
+                throw new IllegalArgumentException("Reference usability and status disagree");
+            if (kind == ReferenceKind.FULLY_CONSUMED && !reviewedByUser)
+                throw new IllegalArgumentException("Fully consumed is an explicit user declaration");
         }
         public static ReferenceStatus statusFor(ReferenceKind kind, boolean usable) {
             if (!usable || kind == ReferenceKind.FAILED_DEPOSIT || kind == ReferenceKind.FULLY_CONSUMED || kind == ReferenceKind.UNDEFINED)

@@ -28,10 +28,6 @@ public final class SpotChartRoiFocus {
 		}
 
 		Viewer v = seq.getFirstViewer();
-		if (v != null && spot.getSpotCamDataT() >= 0) {
-			v.setPositionT(spot.getSpotCamDataT());
-		}
-
 		ROI2D seqRoi = findSpotRoiOnSequence(seq, spot);
 		if (seqRoi == null) {
 			return;
@@ -41,6 +37,11 @@ public final class SpotChartRoiFocus {
 		seqRoi.setSelected(true);
 		seq.setFocusedROI(seqRoi);
 		seq.setSelectedROI(seqRoi);
+		if (v != null) {
+			if (spot.getSpotCamDataT() >= 0)
+				v.setPositionT(spot.getSpotCamDataT());
+			v.toFront();
+		}
 		seqCam.centerDisplayOnRoi(seqRoi);
 	}
 

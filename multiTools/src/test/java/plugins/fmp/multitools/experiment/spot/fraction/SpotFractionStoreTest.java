@@ -39,7 +39,9 @@ public class SpotFractionStoreTest {
         plan.settings.put(KEY, Settings.DEFAULT); SpotFractionStore.write(first, plan);
         SpotFractionPlan loaded = SpotFractionStore.read(first);
         assertEquals(8, loaded.settingsFor(KEY).tolerance, 0); assertEquals(600, loaded.settingsFor(KEY).maximumGapSeconds, 0);
-        assertFalse(loaded.references.get(KEY.forSpot("A<&é")).approved); assertEquals(1, loaded.review.size());
+        assertTrue(loaded.references.get(KEY.forSpot("A<&é")).approved); assertEquals(0, loaded.review.size());
+        assertEquals(ReferenceStatus.ESTIMATED, loaded.references.get(KEY.forSpot("A<&é")).status);
+        assertFalse(loaded.references.get(KEY.forSpot("A<&é")).reviewedByUser);
         assertEquals(plan.references.get(KEY.forSpot("A<&é")).fingerprint, loaded.references.get(KEY.forSpot("A<&é")).fingerprint);
         assertTrue(SpotFractionStore.read(second).references.isEmpty()); assertFalse(Files.exists(second.resolve(SpotFractionStore.FILENAME)));
         loaded.references.clear(); SpotFractionStore.write(first, loaded); assertTrue(SpotFractionStore.read(first).references.isEmpty());

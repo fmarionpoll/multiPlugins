@@ -100,7 +100,7 @@ final class FractionSession {
 
 	private static String describe(Reference reference) {
 		return reference.kind + "|" + reference.value + "|" + reference.timeSeconds + "|" + reference.source + "|"
-				+ reference.approved + "|" + reference.fingerprint + "|" + reference.donors;
+				+ reference.approved + "|" + reference.status + "|" + reference.reviewedByUser + "|" + reference.fingerprint + "|" + reference.donors;
 	}
 
 	static final class ChartPick {
@@ -122,7 +122,7 @@ final class FractionSession {
 	 * consumed, corrected and visually connected values are not references.
 	 */
 	static ChartPick chartPick(Row row, int sample) {
-		if (row == null || row.input == null || row.input.result == null || sample < 0)
+		if (row == null || row.fullyConsumed || row.input == null || row.input.result == null || sample < 0)
 			return null;
 		SpotMeasuredQuantity quantity = row.input.result.getQuantity(row.key.quantity);
 		double[] raw = quantity.getRawValues();
@@ -130,7 +130,7 @@ final class FractionSession {
 		if (sample >= raw.length || flags[sample] != 0 || !Double.isFinite(raw[sample]) || raw[sample] <= 0)
 			return null;
 		double[] times = row.input.result.getTimesSeconds();
-		return new ChartPick(raw[sample], times[sample], "User-selected valid observation at sample " + sample, sample);
+		return new ChartPick(raw[sample], times[sample], "User-selected valid observation at sample " + (sample + 1), sample);
 	}
 
 	static boolean occlusionIssue(String reason) {

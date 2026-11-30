@@ -49,6 +49,7 @@ import javax.swing.ListSelectionModel;
 import javax.swing.KeyStroke;
 import javax.swing.RowFilter;
 import javax.swing.SpinnerNumberModel;
+import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.WindowConstants;
 import javax.swing.event.DocumentEvent;
@@ -82,6 +83,7 @@ import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.Key;
 import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.Reference;
 import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.ReferenceEstimation;
 import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.ReferenceKind;
+import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.ReferenceStatus;
 import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.Review;
 import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.Settings;
 import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.Tolerance;
@@ -90,6 +92,7 @@ import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasurementMethod;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotProcessingSettings.GapPolicy;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotProcessingSettings.TailPolicy;
+import plugins.fmp.multitools.tools.chart.interaction.SpotChartRoiFocus;
 
 /**
  * Fraction workspace. Preview and reference actions update one in-memory plan;
@@ -103,7 +106,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
 
 	enum ReferenceSituation {
 		INITIAL("Visible and intact at the start"), HIDDEN("Hidden at the start"),
-		PRECONSUMED("Already partly consumed"), FAILED("Failed deposit"), OTHER("Choose another / external reference");
+		PRECONSUMED("Already partly consumed"), FAILED("Failed deposit"), OTHER("Choose another / external reference"),
+		FULLY_CONSUMED("Fully consumed before first image (user tag)");
 		private final String label;
 		ReferenceSituation(String label) { this.label = label; }
 		@Override public String toString() { return label; }
@@ -150,7 +154,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 	final JTable spots;
 	final JTable reviews;
 	final JTable issues;
-	final JComboBox<String> spotFilter = new JComboBox<>(new String[] { "Needs review only", "All spots" });
+	final JComboBox<String> spotFilter = new JComboBox<>(new String[] { "Required review", "Optional estimates", "All spots" });
 	final JLabel reviewSummary = new JLabel("Preview calculation to find spots needing review.");
 	private final JTextArea reviewTask = note(2);
 	private final List<JButton> actionButtons = new ArrayList<>();
@@ -175,10 +179,10 @@ public final class _DlgCalculateFractions_ extends JPanel {
 	private final JTextArea inputStatus = note(2);
 	private final JTextArea spotStatus = note(2);
 	private final JTextArea status = note(2);
-	private final JLabel referenceStatus = new JLabel(" ");
+	private final JTextArea referenceStatus = note(2);
 	private final JTextArea context = note(2);
 	private final JTextArea report = new JTextArea(6, 40);
-	private final DefaultTableModel spotModel = tableModel("Spot", "Cage", "State", "Reason", "Next step", "hmax");
+	private final DefaultTableModel spotModel = tableModel("Spot", "Cage", "Reference status", "Reason / source", "Next step", "hmax", "Reviewed by user");
 	private final TableRowSorter<DefaultTableModel> spotSorter = new TableRowSorter<>(spotModel);
 	private final DefaultTableModel reviewModel = tableModel("Experiment", "Spot", "Method", "Quantity", "Reason");
 	private final DefaultTableModel issueModel = tableModel("Spot", "Issue");
@@ -191,12 +195,13 @@ public final class _DlgCalculateFractions_ extends JPanel {
 	private final JPanel advancedOcclusion = new JPanel();
 	private final JButton previewButton = button("Preview calculation", this::preview);
 	private final JButton reviewSpotButton = button("Review selected spot", this::reviewSelectedSpot);
-	private final JButton nextSpotButton = button("Next unresolved spot", this::nextUnresolvedSpot);
+	private final JButton nextSpotButton = button("Next review item", this::nextUnresolvedSpot);
+	private final JButton markReviewedButton = button("Mark reviewed", this::markReviewed);
 	private final JButton reviewIssueButton = button("Review selected issue", this::reviewSelectedIssue);
 	private final JButton backButton = button("Back to the three steps", () -> showStep(Step.OVERVIEW));
 	private final JButton approveButton = button("Approve reference", this::approveReference);
 	private final JButton borrowButton = button("Borrow initial reference", () -> borrow(false));
-	private final JButton preconsumedButton = button("Mark pre-consumed", () -> borrow(true));
+	private final JButton preconsumedButton = button("Estimate from comparable spots", () -> borrow(false));
 	private final JButton excludeButton = button("Exclude failed deposit", this::excludeDeposit);
 	private final JButton removeOverrideButton = button("Remove spot override", this::removeOverride);
 	private final JButton restoreButton = button("Restore saved fraction settings and references", this::restoreSaved);
@@ -220,6 +225,10 @@ public final class _DlgCalculateFractions_ extends JPanel {
 	private boolean busy;
 	private boolean updating;
 	private boolean refreshing;
+	/** Preview restores the selected row without opening the acquisition chart. */
+	private boolean suppressSpotPresentation;
+	/** True after this selection already opened the acquisition chart, so the same click does not open it twice. */
+	private boolean spotChartFollowsSelection;
 	private volatile boolean cancelRequested;
 	private boolean suppressClose;
 	private String reviewSpotToSelect;
@@ -378,7 +387,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		queue.add(column(reviewSummary, row(new JLabel("Show"), spotFilter, reviewSpotButton, nextSpotButton)), BorderLayout.NORTH);
 		queue.add(spotScroll, BorderLayout.CENTER);
 		queue.add(new JLabel("Select a spot needing review and Review, double-click its row, or press Enter."), BorderLayout.SOUTH);
-		int[] widths = { 95, 45, 105, 370, 135, 70 };
+		int[] widths = { 90, 40, 150, 295, 140, 65, 100 };
 		for (int i = 0; i < widths.length; i++) spots.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
 		JPanel center = new JPanel(new BorderLayout());
 		center.add(column(context, reviewTask), BorderLayout.NORTH);
@@ -438,6 +447,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		panel.add(referenceStatus);
 		panel.add(section("Proposed reference", referenceProposal, referenceAdvice));
 		panel.add(row(approveButton, inspectReferenceButton, borrowButton, preconsumedButton, excludeButton));
+		panel.add(row(markReviewedButton));
 		referenceFields.add(column(row(new JLabel("Reference value"), referenceValue, new JLabel("Time (seconds)"), referenceTime),
 				row(new JLabel("Source / justification"), referenceSource)));
 		panel.add(editReferenceFields);
@@ -606,8 +616,12 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		});
 		spots.addMouseListener(new MouseAdapter() {
 			@Override public void mouseClicked(MouseEvent e) {
-				if (e.getClickCount() == 2 && e.getButton() == MouseEvent.BUTTON1 && spots.rowAtPoint(e.getPoint()) >= 0)
+				if (e.getButton() != MouseEvent.BUTTON1 || spots.rowAtPoint(e.getPoint()) < 0)
+					return;
+				if (e.getClickCount() == 2)
 					reviewSelectedSpot();
+				else if (spotFilter.getSelectedIndex() == 0 && !spotChartFollowsSelection)
+					presentSelectedSpot();
 			}
 		});
 		spots.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke("ENTER"), "reviewSpot");
@@ -752,6 +766,10 @@ public final class _DlgCalculateFractions_ extends JPanel {
 				Row row = selectedRow();
 				if (row == null || busy || !(event.getEntity() instanceof XYItemEntity))
 					return;
+				if (row.fullyConsumed) {
+					status.setText("This spot is declared fully consumed. No hmax is needed; clear the tag in Define spots if the declaration is incorrect.");
+					return;
+				}
 				int sample = ((XYItemEntity) event.getEntity()).getItem();
 				if (!fillReferenceFromSample(row, sample))
 					status.setText(
@@ -1041,8 +1059,10 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		Key key = selection();
 		Computed computed = compute(key, targetForSelection());
 		pendingSettings.clear();
-		show(computed.state);
-		status.setText("Preview updated the working calculation. Nothing was written to disk.");
+		runOnEdt(() -> {
+			show(computed.state);
+			status.setText("Preview updated the working calculation. Nothing was written to disk.");
+		});
 	}
 
 	private void saveNow(Key key, Target target) throws Exception {
@@ -1053,8 +1073,10 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		pendingSettings.clear();
 		referenceDrafts.clear();
 		formBaseline = computed.plan.settingsFor(key);
-		show(computed.state);
-		status.setText("Saved fraction settings and references. Primary measurements were not modified.");
+		runOnEdt(() -> {
+			show(computed.state);
+			status.setText("Saved fraction settings and references. Primary measurements were not modified.");
+		});
 	}
 
 	private Computed compute(Key key, Target target) throws Exception {
@@ -1122,10 +1144,13 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		referenceDrafts.clear();
 		pendingChartPick = null;
 		formBaseline = plan.settingsFor(key);
-		show(new State(target, key, plan, loaded, rows));
-		status.setText(isUnsaved()
-				? "Restored the file. The working calculation still differs from it until you save."
-				: "Restored saved fraction settings and references.");
+		State restored = new State(target, key, plan, loaded, rows);
+		runOnEdt(() -> {
+			show(restored);
+			status.setText(isUnsaved()
+					? "Restored the file. The working calculation still differs from it until you save."
+					: "Restored saved fraction settings and references.");
+		});
 	}
 
 	private List<Target> range(SpotMeasurementMethod selected) {
@@ -1350,27 +1375,44 @@ public final class _DlgCalculateFractions_ extends JPanel {
 
 	private Step reviewDestination(String name) {
 		if (rowByName(name) == null) return Step.REVIEW;
+		if (optionalEstimate(name)) return Step.REFERENCE;
 		for (String reason : localReasons(name)) if (!FractionSession.occlusionIssue(reason)) return Step.REFERENCE;
 		return Step.OCCLUSION;
 	}
 
 	private void filterSpotRows() {
-		spotSorter.setRowFilter(spotFilter.getSelectedIndex() == 0 ? new RowFilter<DefaultTableModel, Integer>() {
+		spotSorter.setRowFilter(spotFilter.getSelectedIndex() != 2 ? new RowFilter<DefaultTableModel, Integer>() {
 			@Override public boolean include(Entry<? extends DefaultTableModel, ? extends Integer> entry) {
-				return "Needs review".equals(entry.getStringValue(2));
+				String name = entry.getStringValue(0);
+				return spotFilter.getSelectedIndex() == 0 ? !localReasons(name).isEmpty() : optionalEstimate(name);
 			}
 		} : null);
-		int pending = 0, ready = 0, excluded = 0;
+		int pending = 0, defined = 0, estimates = 0, optional = 0, excluded = 0, full = 0;
 		for (int i = 0; i < spotModel.getRowCount(); i++) {
-			String state = String.valueOf(spotModel.getValueAt(i, 2));
-			if ("Needs review".equals(state)) pending++;
-			else if ("Excluded deposit".equals(state)) excluded++;
-			else ready++;
+			String name = String.valueOf(spotModel.getValueAt(i, 0));
+			Reference ref = decision(name);
+			if (!localReasons(name).isEmpty()) pending++;
+			if (ref != null && ref.kind == ReferenceKind.FULLY_CONSUMED) full++;
+			else if (ref != null && ref.kind == ReferenceKind.FAILED_DEPOSIT) excluded++;
+			else if (ref != null && ref.status == ReferenceStatus.DEFINED) defined++;
+			else if (ref != null && ref.status == ReferenceStatus.ESTIMATED) estimates++;
+			if (optionalEstimate(name)) optional++;
 		}
 		reviewSummary.setText(current == null ? "Preview calculation to find spots needing review."
 				: spotModel.getRowCount() == 0 ? "No spots available for review. Check the selected primary measurements and spot definitions."
-				: (pending == 0 ? "No spots need review" : pending + (pending == 1 ? " spot needs review" : " spots need review")) + " · " + ready
-				+ " ready · " + excluded + " excluded" + (pending == 0 && spotFilter.getSelectedIndex() == 0 ? " — choose All spots to inspect results." : ""));
+				: pending + " required · " + optional + " optional estimates · " + defined + " defined · " + estimates + " estimated · " + full + " fully consumed · " + excluded + " excluded");
+		reviewSummary.setToolTipText("Required: undefined references or other processing problems. Optional: usable estimates not yet examined by a user. Automatic results remain unreviewed.");
+	}
+
+	private Reference decision(String name) { return current == null ? null : current.plan.references.get(current.selection.forSpot(name == null ? "" : name)); }
+	private boolean optionalEstimate(String name) {
+		Reference ref = decision(name);
+		return ref != null && ref.status == ReferenceStatus.ESTIMATED && !ref.reviewedByUser && localReasons(name).isEmpty();
+	}
+	private boolean reviewable(String name) { return !localReasons(name).isEmpty() || optionalEstimate(name); }
+	private boolean inActiveQueue(String name) {
+		return spotFilter.getSelectedIndex() == 0 ? !localReasons(name).isEmpty()
+				: spotFilter.getSelectedIndex() == 1 ? optionalEstimate(name) : reviewable(name);
 	}
 
 	private void applySpotFilter() {
@@ -1379,7 +1421,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		updating = true;
 		filterSpotRows();
 		updating = was;
-		if (spotFilter.getSelectedIndex() == 0 && localReasons(keep).isEmpty()) {
+		if (!inActiveQueue(keep)) {
 			String first = firstUnresolved(null);
 			if (first != null) keep = first;
 		}
@@ -1394,7 +1436,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		for (int offset = 1; offset <= count; offset++) {
 			int i = (start + offset) % count;
 			String name = String.valueOf(spots.getValueAt(i, 0));
-			if (!name.equals(after) && "Needs review".equals(spots.getValueAt(i, 2))) return name;
+			if (!name.equals(after) && inActiveQueue(name)) return name;
 		}
 		return null;
 	}
@@ -1402,7 +1444,10 @@ public final class _DlgCalculateFractions_ extends JPanel {
 	private void reviewSelectedSpot() {
 		if (busy || current == null) return;
 		String name = selectedSpotName();
-		if (name == null || localReasons(name).isEmpty()) return;
+		if (name == null) return;
+		if (!spotChartFollowsSelection)
+			presentSelectedSpot();
+		if (!reviewable(name)) return;
 		mainTabs.setSelectedIndex(0);
 		showStep(reviewDestination(name));
 		if (localReasons(name).stream().anyMatch(reason -> reason.toLowerCase(Locale.ROOT).contains("illumination")
@@ -1422,23 +1467,30 @@ public final class _DlgCalculateFractions_ extends JPanel {
 
 	private void showReviewTask(String name) {
 		List<String> reasons = localReasons(name);
+		if (optionalEstimate(name)) reasons = Collections.singletonList("Usable estimated reference: " + decision(name).source);
 		reviewTask.setVisible(!reasons.isEmpty());
 		if (!reasons.isEmpty()) {
 			Step destination = reviewDestination(name);
 			String action = destination == Step.REVIEW ? "Collect the missing measurements in their collection subsection, then preview again."
+					: optionalEstimate(name) ? "Inspect the observations. If satisfactory, Mark reviewed; the reference remains estimated. Otherwise choose or justify another reference."
 					: destination == Step.REFERENCE ? "Inspect the proposed initial reference and choose the appropriate situation. Approve a justified reference or identify a failed deposit."
 					: "Inspect the gaps or correction diagnostics. Adjust the relevant settings, then Preview calculation.";
-			reviewTask.setText("Needs review — " + name + ": " + reasons.get(0)
+			reviewTask.setText((optionalEstimate(name) ? "Optional review — " : "Required review — ") + name + ": " + reasons.get(0)
 					+ (reasons.size() > 1 ? " (" + (reasons.size() - 1) + " more issues in Review fractions)" : "") + "\n" + action);
 			reviewTask.setToolTipText(String.join("; ", reasons));
 		}
 	}
 
 	private void show(State state) {
+		if (!SwingUtilities.isEventDispatchThread()) {
+			runOnEdt(() -> show(state));
+			return;
+		}
 		String keep = reviewSpotToSelect != null ? reviewSpotToSelect : referenceSpot;
 		reviewSpotToSelect = null;
 		updating = true;
 		current = state;
+		spots.clearSelection();
 		spotModel.setRowCount(0);
 		issueModel.setRowCount(0);
 		context.setText("Experiment " + (state.target.index + 1) + " | " + label(state.selection.method) + " | "
@@ -1447,13 +1499,14 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		for (Input input : state.inputs) {
 			Row row = rowByName(input.name);
 			Reference ref = state.plan.references.get(state.selection.forSpot(input.name));
+			if (ref != null && ref.kind == ReferenceKind.FULLY_CONSUMED) referenceDrafts.remove(input.name);
 			List<String> reasons = localReasons(input.name);
 			boolean excluded = ref != null && ref.kind == ReferenceKind.FAILED_DEPOSIT;
-			spotModel.addRow(new Object[] { input.name, input.cage,
-					excluded ? "Excluded deposit" : reasons.isEmpty() ? "Ready" : "Needs review",
+			spotModel.addRow(new Object[] { input.name, input.cage, ref == null ? ReferenceStatus.NOT_DEFINED : ref.status,
 					reasons.isEmpty() ? ref == null ? "No measurements" : ref.source : String.join("; ", reasons),
-					reasons.isEmpty() ? "Informational" : row == null ? "Collect measurements" : reviewDestination(input.name) == Step.REFERENCE ? "Review reference" : "Review occlusions",
-					ref == null || excluded ? null : ref.value });
+					reasons.isEmpty() ? optionalEstimate(input.name) ? "Optional reference review" : "Informational"
+							: row == null ? "Collect measurements" : reviewDestination(input.name) == Step.REFERENCE ? "Review reference" : "Review occlusions",
+					ref == null || !Double.isFinite(ref.value) || excluded ? null : ref.value, ref != null && ref.reviewedByUser ? "Yes" : "No" });
 			for (String reason : reasons) issueModel.addRow(new Object[] { input.name, reason });
 		}
 		spotPicker.removeAllItems();
@@ -1469,17 +1522,22 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		}
 		updating = false;
 		updateAggregateChart();
-		if (chosen != null) {
-			selectSpotByName(chosen);
-		} else {
-			referenceSpot = null;
-			refreshGaps(null);
-			updateReferenceGuidance();
-			individualChart.setChart(null);
-			diagnosticsChart.setChart(null);
-			referenceStatus.setText("No primary measurements for this selection. Collect them before calculating.");
-			spotStatus.setText("No spot selected");
-			refreshActionStates();
+		suppressSpotPresentation = true;
+		try {
+			if (chosen != null) {
+				selectSpotByName(chosen);
+			} else {
+				referenceSpot = null;
+				refreshGaps(null);
+				updateReferenceGuidance();
+				individualChart.setChart(null);
+				diagnosticsChart.setChart(null);
+				referenceStatus.setText("No primary measurements for this selection. Collect them before calculating.");
+				spotStatus.setText("No spot selected");
+				refreshActionStates();
+			}
+		} finally {
+			suppressSpotPresentation = false;
 		}
 		refreshInputStatus();
 	}
@@ -1493,7 +1551,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		referenceSpot = name;
 		retargetSettings(activeSettingsKey());
 		loadReferenceFields(row);
-		if (differentSpot) referenceSituation.setSelectedItem(situationFor(row));
+		if (differentSpot) referenceSituation.setSelectedItem(row == null && decision(name) != null
+				&& decision(name).kind == ReferenceKind.FULLY_CONSUMED ? ReferenceSituation.FULLY_CONSUMED : situationFor(row));
 		boolean was = updating;
 		updating = true;
 		spotPicker.setSelectedItem(name);
@@ -1504,12 +1563,18 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		updateReferenceGuidance();
 		refreshGaps(row);
 		refreshActionStates();
+		spotChartFollowsSelection = false;
+		if (spotFilter.getSelectedIndex() == 0)
+			presentSelectedSpot();
 	}
 
 	private void describeSelection(Row row) {
 		if (row == null) {
-			spotStatus.setText(selectedSpotName() == null ? "No spot selected" : selectedSpotName() + " | Primary measurements unavailable");
-			referenceStatus.setText(" ");
+			Reference ref = decision(selectedSpotName());
+			boolean full = ref != null && ref.kind == ReferenceKind.FULLY_CONSUMED;
+			spotStatus.setText(full ? selectedSpotName() + " | Fully consumed (user tag); no recorded timeline for this method"
+					: selectedSpotName() == null ? "No spot selected" : selectedSpotName() + " | Primary measurements unavailable");
+			referenceStatus.setText(full ? "User reviewed: yes. Reference not required." : " ");
 			return;
 		}
 		String state = spotState(row);
@@ -1520,26 +1585,29 @@ public final class _DlgCalculateFractions_ extends JPanel {
 	}
 
 	private static String spotState(Row row) {
+		if (row.fullyConsumed) return "Fully consumed before first image — user reviewed; reference not required";
 		if (row.excluded)
 			return "Excluded deposit";
 		if (!row.issues.isEmpty())
 			return "Needs review";
-		return "Ready";
+		return row.referenceStatus + " | User reviewed: " + (row.reviewedByUser ? "yes" : "no");
 	}
 
 	private static String describeReference(Row row) {
 		Reference ref = row.reference;
 		if (row.excluded)
 			return "Excluded - failed deposit. It is omitted from aggregates and is not consumption.";
+		if (row.fullyConsumed) return "User declared fully consumed before first image: consumed = 1, remaining = 0. Reference not required.";
 		if (ref == null)
 			return "Unresolved - no initial reference yet.";
-		String approval = ref.approved ? "approved" : "not approved";
+		if (ref.status == ReferenceStatus.NOT_DEFINED) return "Reference not defined | User reviewed: " + (ref.reviewedByUser ? "yes" : "no") + ". A candidate value alone is not a usable reference.";
+		String approval = ref.reviewedByUser ? "reviewed by user" : "not reviewed by user";
 		switch (ref.kind) {
 		case INITIAL:
 			return "Initial reference, " + approval + ". The first sample is the unconsumed deposit.";
 		case DELAYED:
-			return "Delayed reference at " + ref.timeSeconds + " s, " + approval
-					+ ". Approving it does not recover consumption before that time.";
+			return "Reasonably estimated from first clear view at " + ref.timeSeconds + " s, " + approval
+					+ ". Earlier consumption is unknown; user review is optional.";
 		case BORROWED:
 			return "Borrowed reference, " + approval + ". Donors: " + ref.donors + ".";
 		case PRECONSUMED:
@@ -1563,7 +1631,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 			referenceValue.setText(draft.value);
 			referenceTime.setText(draft.time);
 			referenceSource.setText(draft.source);
-		} else if (row == null || row.reference == null || row.reference.kind == ReferenceKind.FAILED_DEPOSIT) {
+		} else if (row == null || row.reference == null || !Double.isFinite(row.reference.value) || row.reference.kind == ReferenceKind.FAILED_DEPOSIT) {
 			referenceValue.setText("");
 			referenceTime.setText(row == null || row.reference == null ? "0" : Double.toString(row.reference.timeSeconds));
 			referenceSource.setText(row == null || row.reference == null ? "" : row.reference.source);
@@ -1590,8 +1658,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 
 	private void updateChart() {
 		Row row = selectedRow();
-		if (row == null)
-			return;
+		if (row == null) { individualChart.setChart(null); diagnosticsChart.setChart(null); return; }
 		individualChart.setChart(rawMeasurements.isSelected() ? SpotFractionChart.createRaw(row)
 				: SpotFractionChart.create(row, (SpotFractionChart.View) view.getSelectedItem(), connectSimilar.isSelected()));
 		diagnosticsChart.setChart(
@@ -1614,7 +1681,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 
 	private void approveReference() {
 		Row row = selectedRow();
-		if (row == null || current == null)
+		if (row == null || current == null || row.fullyConsumed)
 			return;
 		try {
 			double value = Double.parseDouble(referenceValue.getText().trim());
@@ -1632,12 +1699,32 @@ public final class _DlgCalculateFractions_ extends JPanel {
 			List<String> donors = row.reference != null
 					&& (kind == ReferenceKind.BORROWED || kind == ReferenceKind.PRECONSUMED) ? row.reference.donors
 							: Collections.emptyList();
-			current.plan.references.put(row.key, SpotFractionCalculator.reference(row.input, row.key.quantity, kind, value,
-					time, referenceSource.getText().trim(), true, donors, inputMap()));
+			Reference updated = SpotFractionCalculator.reference(row.input, row.key.quantity, kind, value,
+					time, referenceSource.getText().trim(), true, donors, inputMap());
+			int selectedSample = Arrays.binarySearch(row.input.result.getTimesSeconds(), time);
+			boolean pickedLater = selectedSample > 0 && row.input.result.getQuantity(row.key.quantity).getRawValues()[selectedSample] == value
+					&& referenceSource.getText().startsWith("User-selected valid observation at sample ");
+			if ((row.reference != null && row.reference.status == ReferenceStatus.ESTIMATED
+					&& value == row.reference.value && time == row.reference.timeSeconds)
+					|| pickedLater)
+				updated = new Reference(updated.kind, updated.value, updated.timeSeconds, updated.source, true,
+						updated.fingerprint, updated.donors, ReferenceStatus.ESTIMATED, true);
+			current.plan.references.put(row.key, updated);
 			referenceDrafts.remove(row.input.name);
 			recalculateStaged("Reference validated in the working calculation. Save on Load/save to write it.");
 		} catch (RuntimeException ex) {
 			error(ex);
+		}
+	}
+
+	private void markReviewed() {
+		if (busy || current == null) return;
+		String name = selectedSpotName();
+		for (Input input : current.inputs) if (input.name.equals(name)) {
+			current.plan.references.put(current.selection.forSpot(name), SpotFractionCalculator.markReviewed(input,
+					current.selection.quantity, decision(name), inputMap()));
+			recalculateStaged("Reference marked reviewed by user. Its defined/estimated/not-defined status is unchanged. Save to retain this decision.");
+			return;
 		}
 	}
 
@@ -1712,7 +1799,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 
 	private void recalculateStaged(String message) {
 		State staged = current;
-		String name = selectedRow() == null ? "" : selectedRow().input.name;
+		String name = selectedSpotName();
 		run(new Task() {
 			@Override
 			State execute() {
@@ -1763,6 +1850,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 
 	private static ReferenceSituation situationFor(Row row) {
 		if (row == null) return ReferenceSituation.INITIAL;
+		if (row.fullyConsumed) return ReferenceSituation.FULLY_CONSUMED;
 		if (row.excluded) return ReferenceSituation.FAILED;
 		if (row.input.preconsumed || row.reference != null && row.reference.kind == ReferenceKind.PRECONSUMED)
 			return ReferenceSituation.PRECONSUMED;
@@ -1775,20 +1863,26 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		ReferenceSituation situation = (ReferenceSituation) referenceSituation.getSelectedItem();
 		if (situation == null) return;
 		boolean donor = situation == ReferenceSituation.PRECONSUMED, failed = situation == ReferenceSituation.FAILED;
-		approveButton.setVisible(!donor && !failed);
-		inspectReferenceButton.setVisible(!donor && !failed);
+		boolean full = situation == ReferenceSituation.FULLY_CONSUMED || selectedRow() != null && selectedRow().fullyConsumed;
+		approveButton.setVisible(!donor && !failed && !full);
+		inspectReferenceButton.setVisible(!donor && !failed && !full);
 		borrowButton.setVisible(situation == ReferenceSituation.HIDDEN || situation == ReferenceSituation.OTHER);
-		preconsumedButton.setVisible(donor);
-		excludeButton.setVisible(failed);
+		preconsumedButton.setVisible(donor && !full);
+		excludeButton.setVisible(failed && !full);
+		borrowButton.setVisible(!full && (situation == ReferenceSituation.HIDDEN || situation == ReferenceSituation.OTHER));
 		switch (situation) {
 		case INITIAL: referenceAdvice.setText("Check the proposed measurement, then approve. Choose another observation if it does not represent the intact deposit."); break;
 		case HIDDEN: referenceAdvice.setText("Check the first clear view, or estimate from other spots. A delayed reference cannot recover earlier consumption."); break;
-		case PRECONSUMED: referenceAdvice.setText("Estimate the original deposit from comparable donors. Selecting this situation alone changes nothing; use Mark pre-consumed to choose donors."); break;
+		case PRECONSUMED: referenceAdvice.setText("For partial consumption, estimate a reference from comparable donors. This is different from the fully-consumed-before-first-image tag."); break;
+		case FULLY_CONSUMED: referenceAdvice.setText("The user tag fixes consumed = 1 at every timestamp, independently of occlusions. Set or clear this spot-level tag in Define spots; no hmax or donors are needed."); break;
 		case FAILED: referenceAdvice.setText("Exclude only a failed deposit. It will be omitted from aggregates, not counted as fully consumed. Confirm with Exclude failed deposit."); break;
 		default: referenceAdvice.setText("Choose a valid observation on the chart, or enter a positive value, time and justification below. Approve to use it."); break;
 		}
 		Row row = selectedRow();
-		if (row == null) referenceProposal.setText("Select an experiment and Preview calculation to inspect its spots.");
+		if (row == null && decision(selectedSpotName()) != null && decision(selectedSpotName()).kind == ReferenceKind.FULLY_CONSUMED)
+			referenceProposal.setText("Fully consumed by user declaration. No hmax required; no individual curve is invented when the method has no recorded timeline.");
+		else if (row == null) referenceProposal.setText("Select an experiment and Preview calculation to inspect its spots.");
+		else if (row.fullyConsumed) referenceProposal.setText("No reference required. Fully consumed is an explicit user-assigned outcome, not a measured zero.");
 		else if (!referenceValue.getText().trim().isEmpty()) {
 			double[] times = row.input.result.getTimesSeconds();
 			int sample = -1;
@@ -1804,7 +1898,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		DefaultTableModel model = (DefaultTableModel) gaps.getModel();
 		model.setRowCount(0);
 		for (Object[] gap : FractionGapReview.rows(row)) model.addRow(gap);
-		gapStatus.setText(row == null ? "Preview calculation to inspect gaps." : row.fractions == null
+		gapStatus.setText(row == null ? "Preview calculation to inspect gaps." : row.fullyConsumed ? "User-declared consumed fraction is 1 at all timestamps; gap filling is not needed." : row.fractions == null
 				? "Resolve the initial reference and preview to inspect gaps." : model.getRowCount() + " gaps. Endpoint values use measurement units, before normalization.");
 	}
 
@@ -1882,14 +1976,64 @@ public final class _DlgCalculateFractions_ extends JPanel {
 	}
 
 	private void locateSpot() {
-		Row row = selectedRow();
-		if (row == null || parent == null || current == null)
+		presentSelectedSpot();
+	}
+
+	/** Open the acquisition chart for this method in selected-spot mode and zoom the camera onto that ROI. */
+	private void presentSelectedSpot() {
+		if (suppressSpotPresentation || busy || parent == null || current == null)
 			return;
-		Spot spot = current.target.experiment.getSpots().findSpotByName(row.input.name);
-		if (spot != null)
-			parent.dlgSpots.onMeasureChartSpotClicked(spot);
-		else
-			status.setText("Open the experiment camera viewer to inspect this spot.");
+		String name = selectedSpotName();
+		if (name == null)
+			return;
+		spotChartFollowsSelection = true;
+		Experiment exp = current.target.experiment;
+		if (exp == null || exp.getSpots() == null) {
+			status.setText("Open an experiment to show this spot.");
+			return;
+		}
+		Spot spot = exp.getSpots().findSpotByName(name);
+		if (spot == null) {
+			status.setText(name + " is not on the open experiment, so the camera cannot zoom to it.");
+			return;
+		}
+		SpotMeasurementMethod method = current.selection.method;
+		if (method == null)
+			return;
+		String quantity = current.selection.quantity;
+		Row row = selectedRow();
+		if (row != null && row.input.result != null && row.input.result.getMethod() == method
+				&& spot.getMethodMeasurements().get(method) == null)
+			spot.getMethodMeasurements().put(row.input.result);
+		boolean shown = false;
+		switch (method) {
+		case FILTER:
+			if (parent.dlgMeasure != null && parent.dlgMeasure.chartsPanel != null) {
+				parent.dlgMeasure.chartsPanel.showSpot(exp, method, quantity, spot);
+				shown = true;
+			}
+			break;
+		case COLOR:
+			if (parent.dlgMeasureColor != null && parent.dlgMeasureColor.chartsColorPanel != null) {
+				parent.dlgMeasureColor.chartsColorPanel.showSpot(exp, method, quantity, spot);
+				shown = true;
+			}
+			break;
+		default:
+			if (parent.dlgKymos != null && parent.dlgKymos.tabKymoGraph != null) {
+				parent.dlgKymos.tabKymoGraph.showSpot(exp, method, quantity, spot);
+				shown = true;
+			}
+			break;
+		}
+		if (!shown) {
+			SpotChartRoiFocus.moveViewerToSpotTAndSelectRoi(exp.getSeqCamData(), spot);
+			if (parent.dlgSpots != null)
+				parent.dlgSpots.onMeasureChartSpotClicked(spot);
+		}
+		if (exp.getSeqCamData() == null || exp.getSeqCamData().getSequence() == null
+				|| exp.getSeqCamData().getSequence().getFirstViewer() == null)
+			status.setText("Measurement chart opened. Open the experiment camera viewer to zoom on this spot.");
 	}
 
 	private Key activeSettingsKey() {
@@ -2065,7 +2209,15 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		try {
 			boolean experimentReady = parent != null && parent.expListComboLazy.getSelectedIndex() >= 0 || testTarget != null;
 			boolean rowReady = selectedRow() != null;
-			boolean pending = !localReasons(selectedSpotName()).isEmpty();
+			boolean pending = reviewable(selectedSpotName());
+			Reference selectedDecision = decision(selectedSpotName());
+			boolean exempt = selectedDecision != null && (selectedDecision.kind == ReferenceKind.FULLY_CONSUMED || selectedDecision.kind == ReferenceKind.FAILED_DEPOSIT);
+			boolean draft = rowReady && !new Draft(referenceValue.getText(), referenceTime.getText(), referenceSource.getText()).matches(selectedRow());
+			setAction(markReviewedButton, !busy && hasLocalSpot(selectedSpotName() == null ? "" : selectedSpotName()) && !exempt
+					&& (selectedDecision == null || !selectedDecision.reviewedByUser) && !draft,
+					"Record that you examined the current reference without changing its status. An estimate remains estimated; undefined references still require a decision.",
+					"Select an unreviewed reference. Approve typed reference edits first; fully consumed and excluded spots are already user decisions.");
+			editReferenceFields.setEnabled(!busy && !exempt);
 			setAction(reviewSpotButton, !busy && pending, "Open the relevant step for this spot's unresolved decision.",
 					"Select a spot marked Needs review. Ready and excluded spots do not require a decision.");
 			setAction(nextSpotButton, !busy && firstUnresolved(selectedSpotName()) != null,
@@ -2085,16 +2237,16 @@ public final class _DlgCalculateFractions_ extends JPanel {
 			setAction(restoreButton, !busy && experimentReady,
 					"Load SpotFractionSettings.xml into the working calculation.",
 					"Choose an experiment before restoring saved settings.");
-			setAction(approveButton, !busy && rowReady,
+			setAction(approveButton, !busy && rowReady && !exempt,
 					"Validate the reference fields into the working calculation. A delayed approval does not recover earlier consumption.",
 					"Select a spot in a preview before approving a reference.");
-			setAction(borrowButton, !busy && rowReady,
+			setAction(borrowButton, !busy && rowReady && !exempt,
 					"Use the median of approved initial references from the same cage. Donor names are stored. Failed deposits are not donors.",
 					"Select a spot in a preview before borrowing a reference.");
-			setAction(preconsumedButton, !busy && rowReady,
+			setAction(preconsumedButton, !busy && rowReady && !exempt,
 					"The first clear view is already partly consumed. Estimate hmax from comparable approved donors in the same cage, stimulus and concentration.",
 					"Select a spot in a preview before marking it pre-consumed.");
-			setAction(excludeButton, !busy && rowReady,
+			setAction(excludeButton, !busy && rowReady && !exempt,
 					"Mark a failed deposit. The spot is omitted from aggregates and is not converted into apparent consumption.",
 					"Select a spot in a preview before excluding a failed deposit.");
 			boolean override = rowReady && current != null && current.plan.settings.containsKey(selectedRow().key);
@@ -2146,6 +2298,27 @@ public final class _DlgCalculateFractions_ extends JPanel {
 					&& !FractionSession.sameSettings(controls(), current.plan.settingsFor(controlsKey));
 		} catch (RuntimeException ex) {
 			return true;
+		}
+	}
+
+	/** Table, chart and viewer updates have to run on the Swing thread. Preview computes off that thread. */
+	private void runOnEdt(Runnable action) {
+		if (SwingUtilities.isEventDispatchThread()) {
+			action.run();
+			return;
+		}
+		try {
+			SwingUtilities.invokeAndWait(action);
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Interrupted while updating the fraction workspace", ex);
+		} catch (java.lang.reflect.InvocationTargetException ex) {
+			Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+			if (cause instanceof RuntimeException)
+				throw (RuntimeException) cause;
+			if (cause instanceof Error)
+				throw (Error) cause;
+			throw new IllegalStateException(cause);
 		}
 	}
 
@@ -2417,8 +2590,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
 
 		boolean matches(Row row) {
 			Reference ref = row.reference;
-			if (ref == null || ref.kind == ReferenceKind.FAILED_DEPOSIT)
-				return value.trim().isEmpty() && (time.trim().isEmpty() || "0".equals(time.trim()) || "NaN".equals(time.trim()))
+			if (ref == null || !Double.isFinite(ref.value) || ref.kind == ReferenceKind.FAILED_DEPOSIT)
+				return value.trim().isEmpty() && (time.trim().isEmpty() || "0".equals(time.trim()) || "0.0".equals(time.trim()) || "NaN".equals(time.trim()))
 						&& (ref == null ? source.trim().isEmpty() : source.equals(ref.source));
 			return value.trim().equals(Double.toString(ref.value)) && time.trim().equals(Double.toString(ref.timeSeconds))
 					&& source.equals(ref.source);

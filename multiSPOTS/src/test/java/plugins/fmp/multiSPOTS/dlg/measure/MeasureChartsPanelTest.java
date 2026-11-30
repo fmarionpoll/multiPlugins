@@ -12,6 +12,7 @@ import plugins.fmp.multitools.tools.chart.SpotAcquisitionCharts.Measure;
 import plugins.fmp.multitools.experiment.Experiment;
 import plugins.fmp.multitools.experiment.cage.Cage;
 import plugins.fmp.multitools.experiment.spot.Spot;
+import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasurementMethod;
 import plugins.kernel.roi.roi2d.ROI2DRectangle;
 import plugins.kernel.roi.roi2d.ROI2DEllipse;
 import icy.sequence.Sequence;
@@ -155,6 +156,37 @@ public class MeasureChartsPanelTest {
                 panel.selectSpotForCurrentView(exp);
                 assertSame(later, panel.spotChoice.getSelectedItem());
                 panel.closeAllCharts();
+            });
+        } finally { sequence.close(); }
+    }
+    @Test public void selectedSpotViewFollowsTheMeasurementQuantity() throws Exception {
+        Experiment exp = new Experiment(); Sequence sequence = new Sequence();
+        try {
+            Spot spot = named(exp, sequence, "spot_a", 4, "sucrose", "70 mM");
+            named(exp, sequence, "spot_b", 4, "yeast", "10 mM");
+            SwingUtilities.invokeAndWait(() -> {
+                MeasureChartsPanel filters = new MeasureChartsPanel(null, Family.FILTER);
+                filters.scope.setSelectedIndex(0);
+                assertTrue(filters.selectSpotView(exp, SpotMeasurementMethod.FILTER, "fly_pixel_excluded_signal", spot));
+                assertEquals(2, filters.scope.getSelectedIndex());
+                assertEquals(Integer.valueOf(4), filters.cage.getSelectedItem());
+                assertSame(spot, filters.spotChoice.getSelectedItem());
+                assertTrue(filters.spotChoice.isVisible());
+                Measure selected = (Measure) filters.measure.getSelectedItem();
+                assertEquals(SpotMeasurementMethod.FILTER, selected.method);
+                assertEquals("fly_pixel_excluded_signal", selected.quantity);
+                MeasureChartsPanel lines = new MeasureChartsPanel(null, Family.LINES);
+                assertTrue(lines.selectSpotView(exp, SpotMeasurementMethod.VERTICAL_LINE, "green_height", spot));
+                selected = (Measure) lines.measure.getSelectedItem();
+                assertEquals(SpotMeasurementMethod.VERTICAL_LINE, selected.method);
+                assertEquals("green_height", selected.quantity);
+                assertEquals(2, lines.scope.getSelectedIndex());
+                assertTrue(lines.selectSpotView(exp, SpotMeasurementMethod.X_LINES, "not_a_quantity", spot));
+                selected = (Measure) lines.measure.getSelectedItem();
+                assertEquals(SpotMeasurementMethod.X_LINES, selected.method);
+                assertEquals("signal_fraction", selected.quantity);
+                filters.closeAllCharts();
+                lines.closeAllCharts();
             });
         } finally { sequence.close(); }
     }

@@ -36,7 +36,7 @@ public class SpotFractionAggregationTest {
     }
     @Test public void provisionalReferencesDoNotBecomeCompleteTotals() {
         Group group = groups(new SpotFractionPlan(), spot("A", 1, false, new double[] {100, 50}),
-                spot("B", 1, false, new double[] {900, 80}, 1, 0)).get(0);
+                spot("B", 1, false, new double[] {900, 80}, SpotSampleFlags.MISSING_IMAGE, 0)).get(0);
         assertArrayEquals(new int[] {1, 1}, group.availableSpots());
         assertTrue(Double.isNaN(group.values(Measure.SUM_REMAINING)[1]));
     }

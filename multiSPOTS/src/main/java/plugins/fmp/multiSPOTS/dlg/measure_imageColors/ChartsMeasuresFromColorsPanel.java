@@ -6,6 +6,8 @@ import javax.swing.JPanel;
 import plugins.fmp.multiSPOTS.MultiSPOTS;
 import plugins.fmp.multiSPOTS.dlg.measure.MeasureChartsPanel;
 import plugins.fmp.multitools.experiment.Experiment;
+import plugins.fmp.multitools.experiment.spot.Spot;
+import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasurementMethod;
 import plugins.fmp.multitools.tools.chart.SpotChartMeasures.Family;
 
 /** Color-distance entry point for the shared spot and cage-summary chart UI. */
@@ -21,4 +23,7 @@ public class ChartsMeasuresFromColorsPanel extends JPanel {
 
     public void displayChartPanels(Experiment exp) { charts.displayChartPanels(exp); }
     public void closeAllCharts() { if (charts != null) charts.closeAllCharts(); }
+    public void showSpot(Experiment exp, SpotMeasurementMethod method, String quantity, Spot spot) {
+        if (charts != null) charts.showSpot(exp, method, quantity, spot);
+    }
 }

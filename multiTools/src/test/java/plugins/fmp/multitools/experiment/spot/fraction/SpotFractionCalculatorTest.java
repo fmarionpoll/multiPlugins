@@ -77,11 +77,12 @@ public class SpotFractionCalculatorTest {
         assertEquals(100, row.reference.value, 0); assertEquals(ReferenceKind.INITIAL, row.reference.kind); assertTrue(plan.review.isEmpty());
         assertArrayEquals(new double[] {100, 120, 50}, spot.getMethodMeasurements().get(KEY.method).getQuantity("signal").getRawValues(), 0);
     }
-    @Test public void delayedReferenceRemainsProvisionalUntilExplicitlyApproved() {
+    @Test public void occludedBeginningCreatesAUsableEstimateWithoutClaimingUserReview() {
         SpotFractionPlan plan = new SpotFractionPlan(); Spot spot = spot("A", 1, false, new double[] {900, 80, 40}, SpotSampleFlags.OCCLUDED, 0, 0);
         Row row = calculate(plan, spot).get(0);
-        assertEquals(ReferenceKind.DELAYED, row.reference.kind); assertFalse(row.reference.approved);
-        assertEquals(1, row.reference.timeSeconds, 0); assertFalse(row.issues.isEmpty()); assertTrue(Double.isNaN(row.remaining()[0]));
+        assertEquals(ReferenceKind.DELAYED, row.reference.kind); assertTrue(row.reference.approved);
+        assertEquals(ReferenceStatus.ESTIMATED, row.referenceStatus); assertFalse(row.reviewedByUser);
+        assertEquals(1, row.reference.timeSeconds, 0); assertTrue(row.issues.isEmpty()); assertTrue(Double.isNaN(row.remaining()[0]));
         Map<String, Input> all = Collections.singletonMap("A", row.input);
         plan.references.put(row.key, SpotFractionCalculator.reference(row.input, KEY.quantity, ReferenceKind.DELAYED, 80, 1,
                 "Delayed reference accepted by user", true, Collections.emptyList(), all));
@@ -103,12 +104,13 @@ public class SpotFractionCalculatorTest {
         plan.settings.put(KEY, settings(GapPolicy.LINEAR, GapPolicy.LINEAR, TailPolicy.REVIEW, Illumination.NONE));
         assertFalse(calculate(plan, spot).get(0).issues.isEmpty());
     }
-    @Test public void flaggedPreconsumedSpotBorrowsOnlyComparableCageReferences() {
+    @Test public void fullyConsumedUserTagDoesNotBorrowAnHmax() {
         SpotFractionPlan plan = new SpotFractionPlan();
         List<Row> rows = calculate(plan, spot("empty", 1, true, new double[] {0, 0}), spot("A", 1, false, new double[] {100, 100}),
                 spot("B", 1, false, new double[] {120, 120}), spot("other cage", 2, false, new double[] {9999, 9999}));
-        Row empty = rows.get(0); assertEquals(110, empty.reference.value, 0); assertEquals(ReferenceKind.PRECONSUMED, empty.reference.kind);
-        assertEquals(Arrays.asList("A", "B"), empty.reference.donors); assertTrue(empty.issues.isEmpty());
+        Row empty = rows.get(0); assertTrue(Double.isNaN(empty.reference.value)); assertEquals(ReferenceKind.FULLY_CONSUMED, empty.reference.kind);
+        assertTrue(empty.reference.donors.isEmpty()); assertTrue(empty.issues.isEmpty()); assertTrue(empty.reviewedByUser);
+        assertEquals(ReferenceStatus.NOT_DEFINED, empty.referenceStatus);
         assertArrayEquals(new double[] {1, 1}, empty.consumed(), 0);
     }
     @Test public void unexplainedInitialAbsenceIsNotReinterpretedAsALaterDepositBaseline() {
@@ -128,8 +130,11 @@ public class SpotFractionCalculatorTest {
     }
     @Test public void donorChangesInvalidateBorrowedReferences() {
         SpotFractionPlan plan = new SpotFractionPlan();
-        calculate(plan, spot("empty", 1, true, new double[] {0, 0}), spot("A", 1, false, new double[] {100, 100}));
-        Row row = calculate(plan, spot("empty", 1, true, new double[] {0, 0}), spot("A", 1, false, new double[] {200, 200})).get(0);
+        List<Row> initial = calculate(plan, spot("empty", 1, false, new double[] {0, 0}), spot("A", 1, false, new double[] {100, 100}));
+        Map<String, Input> byName = new HashMap<>(); for (Row r : initial) byName.put(r.input.name, r.input);
+        plan.references.put(KEY.forSpot("empty"), SpotFractionCalculator.borrow(initial.get(0).input, KEY.forSpot("empty"),
+                Collections.singletonList("A"), plan, byName, false));
+        Row row = calculate(plan, spot("empty", 1, false, new double[] {0, 0}), spot("A", 1, false, new double[] {200, 200})).get(0);
         assertEquals(100, row.reference.value, 0); assertFalse(row.issues.isEmpty());
     }
     @Test public void cageDriftPreservesUpToTwoTrueChangesPerInterval() {
@@ -170,13 +175,13 @@ public class SpotFractionCalculatorTest {
         assertEquals(1.2, rows.get(4).factors()[1], 1e-12); assertEquals(10, rows.get(4).support()[1]);
         assertEquals(.5, rows.get(0).consumed()[1], 1e-12); assertTrue(rows.get(4).issues.isEmpty());
     }
-    @Test public void automaticBorrowingDoesNotMixStimuliOrUnknownCages() {
+    @Test public void fullyConsumedOutcomeDoesNotDependOnStimulusDonorsOrCageAssignment() {
         Spot empty = spot("empty", 1, true, new double[] {0, 0}), donor = spot("donor", 1, false, new double[] {100, 100});
         empty.getProperties().setStimulus("water"); donor.getProperties().setStimulus("sugar");
         Row row = calculate(new SpotFractionPlan(), empty, donor).get(0);
-        assertNull(row.reference); assertFalse(row.issues.isEmpty());
-        assertNull(calculate(new SpotFractionPlan(), spot("empty", -1, true, new double[] {0, 0}),
-                spot("donor", -1, false, new double[] {100, 100})).get(0).reference);
+        assertEquals(ReferenceKind.FULLY_CONSUMED, row.reference.kind); assertTrue(row.issues.isEmpty());
+        assertArrayEquals(new double[] {1, 1}, calculate(new SpotFractionPlan(), spot("empty", -1, true, new double[] {0, 0}),
+                spot("donor", -1, false, new double[] {100, 100})).get(0).consumed(), 0);
     }
     @Test public void noiseEstimationWithoutEnoughValidPairsRequiresReview() {
         SpotFractionPlan plan = new SpotFractionPlan(); plan.settings.put(KEY, new Settings(GapPolicy.LINEAR, GapPolicy.LINEAR,

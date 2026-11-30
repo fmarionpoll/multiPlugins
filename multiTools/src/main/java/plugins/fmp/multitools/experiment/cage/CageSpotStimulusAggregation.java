@@ -221,6 +221,8 @@ public final class CageSpotStimulusAggregation {
 
 	private static ArrayList<Double> computeNormalizedConsumptionNative(Experiment exp, Spot spot, ResultsOptions options,
 			double[] camTimeMin, int n, double[] cageMedianDriftFromT0, double[] refMedianDriftFromT0) {
+		if (spot != null && spot.isConsumedBeforeRecording() && n > 0)
+			return new ArrayList<>(java.util.Collections.nCopies(n, 1.0));
 		SpotMeasure intensity = depletionIntensitySeries(spot, options.resultType);
 		if (spot == null || intensity == null || intensity.getValues() == null || n <= 0) {
 			return null;

@@ -58,6 +58,13 @@ public class SpotsPersistence {
 	public boolean loadDescriptions(Spots spots, String resultsDirectory) {
 		spots.setDescriptionsLoaded(false);
 		boolean loaded = Persistence.loadDescription(spots, resultsDirectory);
+		if (loaded && resultsDirectory != null) {
+			try { SpotConsumptionEventsCsv.load(spots, Paths.get(resultsDirectory, ID_V2_SPOTSARRAY_CSV)); }
+			catch (IOException ex) {
+				Logger.error("Cannot load spot consumption observations: " + ex.getMessage(), ex);
+				loaded = false;
+			}
+		}
 		spots.setDescriptionsLoaded(loaded);
 		return loaded;
 	}
@@ -572,6 +579,7 @@ public class SpotsPersistence {
 								SpotsPersistenceLegacy.csvLoad_Spots_Description(spotsArray, reader, sep);
 								break;
 							case "AREA_SUM":
+							case "CONSUMPTION_EVENTS":
 							case "AREA_SUMNOFLY":
 							case "AREA_SUMCLEAN":
 							case "AREA_FLYPRESENT":
@@ -724,6 +732,7 @@ public class SpotsPersistence {
 				if (!SpotsPersistenceLegacy.csvSave_DescriptionSection(spotsArray, writer, ";")) {
 					return false;
 				}
+				SpotConsumptionEventsCsv.append(spotsArray, writer);
 				Logger.debug("SpotsArrayPersistence:saveSpotsArray() saved " + spotsArray.getSpotListCount()
 						+ " spot descriptions to " + ID_V2_SPOTSARRAY_CSV);
 				return true;

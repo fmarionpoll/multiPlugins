@@ -84,6 +84,17 @@ it remains provisional until marked reviewed. A wholly missing recording still
 requires review even with a reviewed external baseline. A nonpositive observed
 baseline produces NaN normalized values and a review flag, never infinity.
 
+The higher-level fraction workspace now separates reference usability from human
+review: Defined / Reasonably estimated / Not defined, plus reviewed-by-user yes/no.
+A first clear positive observation after a solely occluded beginning is a usable
+estimate without requiring a fixed waiting time, number of samples or duration.
+Unknown/rejected evidence requires review. The processor's historical
+`baselineReviewed` field receives the usability decision; it does not imply that
+a person reviewed an automatically usable reference. A fully-consumed-before-first-
+image user tag overrides derived fractions to consumed=1 and remaining=0 without
+inventing a baseline or changing measurements. See the current
+[fraction classification rules](spot-fraction-workflow.md).
+
 Derived results retain settings, observation flags, gap classifications, estimate
 markers, baseline value/time/source and review status. Arrays are defensively
 copied. An LRU cache retains up to 32 derived series per spot. Replacing or removing

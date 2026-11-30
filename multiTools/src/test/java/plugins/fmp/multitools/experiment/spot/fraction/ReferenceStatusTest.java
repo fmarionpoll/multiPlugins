@@ -1,0 +1,162 @@
+package plugins.fmp.multitools.experiment.spot.fraction;
+
+import static org.junit.Assert.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import org.junit.*;
+import org.junit.rules.TemporaryFolder;
+import plugins.fmp.multitools.experiment.spot.Spot;
+import plugins.fmp.multitools.experiment.spot.SpotPreConsumedSupport;
+import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.*;
+import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionCalculator.*;
+import plugins.fmp.multitools.experiment.spot.measurement.*;
+
+public class ReferenceStatusTest {
+    private static final Key KEY = new Key(SpotMeasurementMethod.FILTER, "signal", "");
+    @Rule public TemporaryFolder folder = new TemporaryFolder();
+    private Spot source(String name, SpotMeasurementMethod method, double[] values, double[] times, double[] fly, int[] flags) {
+        Spot spot = new Spot(); spot.getProperties().setName(name); spot.getProperties().setCageID(1);
+        spot.getMethodMeasurements().put(new SpotMethodResult(method, times, fly, "covered_pixels", Collections.emptyMap(),
+                Collections.singletonList(new SpotMeasuredQuantity("signal", "intensity", values, flags))));
+        return spot;
+    }
+    private Spot source(double[] values, double[] fly, int[] flags) {
+        double[] times = new double[values.length]; for (int i = 0; i < times.length; i++) times[i] = i;
+        return source("A", KEY.method, values, times, fly, flags);
+    }
+    private Row calculate(SpotFractionPlan plan, Spot spot) {
+        return SpotFractionCalculator.calculate(Collections.singletonList(new Input(spot, KEY.method)), KEY, plan).get(0);
+    }
+    @Test public void automaticClearReferenceIsDefinedButNotUserReviewed() {
+        Row row = calculate(new SpotFractionPlan(), source(new double[] {100, 50}, new double[2], new int[2]));
+        assertEquals(ReferenceStatus.DEFINED, row.referenceStatus); assertFalse(row.reviewedByUser); assertTrue(row.issues.isEmpty());
+    }
+    @Test public void exposureTransitionUsesOneClearObservationWithoutATimingOrSamplingThreshold() {
+        for (double elapsed : new double[] {.01, 6000}) {
+            Spot spot = source("A", KEY.method, new double[] {40, 100}, new double[] {0, elapsed}, new double[] {1, 0}, new int[2]);
+            Row row = calculate(new SpotFractionPlan(), spot);
+            assertEquals(ReferenceStatus.ESTIMATED, row.referenceStatus); assertFalse(row.reviewedByUser);
+            assertEquals(elapsed, row.reference.timeSeconds, 0); assertEquals(100, row.reference.value, 0);
+            assertTrue(Double.isNaN(row.remaining()[0])); assertEquals(1, row.remaining()[1], 0);
+            assertArrayEquals(new int[2], spot.getMethodMeasurements().get(KEY.method).getQuantity("signal").getAcquisitionFlags());
+        }
+    }
+    @Test public void markingAnEstimateReviewedKeepsItEstimatedAndSurvivesReload() throws Exception {
+        Spot spot = source(new double[] {40, 100}, new double[] {1, 0}, new int[2]);
+        SpotFractionPlan plan = new SpotFractionPlan(); Row row = calculate(plan, spot);
+        plan.references.put(row.key, SpotFractionCalculator.markReviewed(row.input, KEY.quantity, row.reference, Collections.singletonMap("A", row.input)));
+        Row reviewed = calculate(plan, spot);
+        assertTrue(reviewed.reviewedByUser); assertEquals(ReferenceStatus.ESTIMATED, reviewed.referenceStatus);
+        Path directory = folder.getRoot().toPath(); SpotFractionStore.write(directory, plan);
+        Row loaded = calculate(SpotFractionStore.read(directory), spot);
+        assertTrue(loaded.reviewedByUser); assertEquals(ReferenceStatus.ESTIMATED, loaded.referenceStatus);
+    }
+    @Test public void missingEvidenceIsRequiredEvenAfterItHasBeenInspected() {
+        Spot spot = source(new double[] {900, 100}, new double[] {1, 0}, new int[] {SpotSampleFlags.MISSING_IMAGE, 0});
+        SpotFractionPlan plan = new SpotFractionPlan(); Row row = calculate(plan, spot);
+        assertEquals(ReferenceStatus.NOT_DEFINED, row.referenceStatus); assertFalse(row.issues.isEmpty());
+        plan.references.put(row.key, SpotFractionCalculator.markReviewed(row.input, KEY.quantity, row.reference, Collections.singletonMap("A", row.input)));
+        Row inspected = calculate(plan, spot);
+        assertTrue(inspected.reviewedByUser); assertEquals(ReferenceStatus.NOT_DEFINED, inspected.referenceStatus);
+        assertFalse(inspected.issues.isEmpty());
+    }
+    @Test public void anUndefinedReviewedDecisionCanBeSavedWithoutInventingAMeasurement() throws Exception {
+        Spot spot = new Spot(); spot.getProperties().setName("missing");
+        Input input = new Input(spot, KEY.method); SpotFractionPlan plan = new SpotFractionPlan();
+        plan.references.put(KEY.forSpot("missing"), SpotFractionCalculator.markReviewed(input, KEY.quantity, null, Collections.singletonMap("missing", input)));
+        assertTrue(SpotFractionCalculator.calculate(Collections.singletonList(input), KEY, plan).isEmpty());
+        Path directory = folder.getRoot().toPath(); SpotFractionStore.write(directory, plan);
+        Reference restored = SpotFractionStore.read(directory).references.get(KEY.forSpot("missing"));
+        assertTrue(restored.reviewedByUser); assertEquals(ReferenceStatus.NOT_DEFINED, restored.status); assertTrue(Double.isNaN(restored.value));
+        assertFalse(plan.review.isEmpty());
+    }
+    @Test public void changedRawValuesOrFlyEvidenceInvalidateUserReview() {
+        for (boolean changeFly : new boolean[] {false, true}) {
+            Spot original = source(new double[] {100, 50}, new double[2], new int[2]);
+            SpotFractionPlan plan = new SpotFractionPlan(); Row row = calculate(plan, original);
+            plan.references.put(row.key, SpotFractionCalculator.markReviewed(row.input, KEY.quantity, row.reference, Collections.singletonMap("A", row.input)));
+            Spot changed = source(changeFly ? new double[] {100, 50} : new double[] {120, 60}, changeFly ? new double[] {0, 1} : new double[2], new int[2]);
+            Row stale = calculate(plan, changed);
+            assertFalse(stale.reviewedByUser); assertEquals(ReferenceStatus.NOT_DEFINED, stale.referenceStatus); assertFalse(stale.issues.isEmpty());
+            assertEquals(100, stale.reference.value, 0);
+        }
+    }
+    @Test public void fullyConsumedTagOverridesAllMethodsAndDoesNotAlterTheirObservations() {
+        for (SpotMeasurementMethod method : SpotMeasurementMethod.values()) {
+            Spot spot = source("A", method, new double[] {100, Double.NaN, 5}, new double[] {0, 20, 1000},
+                    new double[] {1, Double.NaN, 1}, new int[] {1, 2, 1}); spot.setConsumedBeforeRecording(true);
+            Key key = new Key(method, "signal", ""); SpotFractionPlan plan = new SpotFractionPlan();
+            Row row = SpotFractionCalculator.calculate(Collections.singletonList(new Input(spot, method)), key, plan).get(0);
+            assertArrayEquals(new double[] {1, 1, 1}, row.consumed(), 0); assertArrayEquals(new double[3], row.remaining(), 0);
+            assertTrue(row.reviewedByUser); assertEquals(ReferenceStatus.NOT_DEFINED, row.referenceStatus);
+            assertTrue(row.fullyConsumed); assertFalse(row.excluded); assertTrue(plan.review.isEmpty()); assertTrue(row.reference.donors.isEmpty());
+            assertArrayEquals(new double[] {100, Double.NaN, 5}, spot.getMethodMeasurements().get(method).getQuantity("signal").getRawValues(), 0);
+        }
+    }
+    @Test public void fullyConsumedWithoutPrimaryDataStillContributesToTheGroupTimeline() {
+        Spot measured = source(new double[] {100, 50}, new double[2], new int[2]);
+        Spot full = new Spot(); full.getProperties().setName("full"); full.getProperties().setCageID(1); full.setConsumedBeforeRecording(true);
+        List<Input> inputs = Arrays.asList(new Input(measured, KEY.method), new Input(full, KEY.method)); SpotFractionPlan plan = new SpotFractionPlan();
+        List<Row> rows = SpotFractionCalculator.calculate(inputs, KEY, plan);
+        assertEquals(1, rows.size()); assertTrue(plan.review.isEmpty());
+        SpotFractionAggregation.Group group = SpotFractionAggregation.build(inputs, rows, KEY, plan).get(0);
+        assertArrayEquals(new int[] {2, 2}, group.availableSpots());
+        assertArrayEquals(new double[] {1, 1.5}, group.values(SpotFractionAggregation.Measure.SUM_CONSUMED), 0);
+        assertTrue(group.estimatedSamples()[0]);
+    }
+    @Test public void clearingFullyConsumedTagRestoresNormalReferenceCalculation() {
+        Spot spot = source(new double[] {100, 50}, new double[2], new int[2]); spot.setConsumedBeforeRecording(true);
+        SpotFractionPlan plan = new SpotFractionPlan(); calculate(plan, spot); spot.setConsumedBeforeRecording(false);
+        Row row = calculate(plan, spot);
+        assertFalse(row.fullyConsumed); assertFalse(row.reviewedByUser); assertEquals(ReferenceStatus.DEFINED, row.referenceStatus);
+        assertArrayEquals(new double[] {0, .5}, row.consumed(), 0);
+    }
+    @Test public void legacyDepletionAlsoHonorsTheTagAtFirstAndMissingSamples() {
+        Spot spot = source(new double[] {100, 50}, new double[2], new int[2]); spot.setConsumedBeforeRecording(true);
+        assertEquals(1, SpotPreConsumedSupport.computeDepletionValue(spot, null, 0, 100, 100), 0);
+        assertEquals(1, SpotPreConsumedSupport.computeDepletionValue(spot, null, 1, Double.NaN, Double.NaN), 0);
+    }
+    @Test public void olderSettingsRemainReadableWithoutClaimingAutomaticHumanReview() throws Exception {
+        Spot spot = source(new double[] {100, 50}, new double[2], new int[2]); SpotFractionPlan plan = new SpotFractionPlan();
+        plan.settings.put(KEY, Settings.DEFAULT); calculate(plan, spot);
+        Path directory = folder.getRoot().toPath(); SpotFractionStore.write(directory, plan); Path file = directory.resolve(SpotFractionStore.FILENAME);
+        Properties p = new Properties(); try (InputStream in = Files.newInputStream(file)) { p.loadFromXML(in); }
+        p.setProperty("version", "2"); p.remove("reference.0.status"); p.remove("reference.0.reviewedByUser");
+        try (OutputStream out = Files.newOutputStream(file)) { p.storeToXML(out, "Version 2"); }
+        Row loaded = calculate(SpotFractionStore.read(directory), spot);
+        assertEquals(ReferenceStatus.DEFINED, loaded.referenceStatus); assertFalse(loaded.reviewedByUser); assertTrue(loaded.issues.isEmpty());
+    }
+
+    @Test public void inconsistentStoredUsabilityCannotSilentlyBypassRequiredReview() throws Exception {
+        Spot spot = source(new double[] {100, 50}, new double[2], new int[2]); SpotFractionPlan plan = new SpotFractionPlan();
+        calculate(plan, spot); Path directory = folder.getRoot().toPath(); SpotFractionStore.write(directory, plan);
+        Path file = directory.resolve(SpotFractionStore.FILENAME); Properties p = new Properties();
+        try (InputStream in = Files.newInputStream(file)) { p.loadFromXML(in); }
+        p.setProperty("reference.0.status", "NOT_DEFINED");
+        try (OutputStream out = Files.newOutputStream(file)) { p.storeToXML(out, "Invalid status"); }
+        byte[] original = Files.readAllBytes(file);
+        try { SpotFractionStore.write(directory, plan); fail("Invalid reference status was overwritten"); }
+        catch (IOException expected) { assertArrayEquals(original, Files.readAllBytes(file)); }
+    }
+
+    @Test public void inspectingAnUnavailableDonorDoesNotDefineTheReferenceOrImmediatelyLoseTheReviewFlag() {
+        Spot target = source(new double[] {0, 0}, new double[2], new int[2]);
+        Spot donor = source("donor", KEY.method, new double[] {100, 100}, new double[] {0, 1}, new double[2], new int[2]);
+        List<Input> initial = Arrays.asList(new Input(target, KEY.method), new Input(donor, KEY.method));
+        SpotFractionPlan plan = new SpotFractionPlan(); SpotFractionCalculator.calculate(initial, KEY, plan);
+        Map<String, Input> byName = new HashMap<>(); for (Input input : initial) byName.put(input.name, input);
+        plan.references.put(KEY.forSpot("A"), SpotFractionCalculator.borrow(initial.get(0), KEY.forSpot("A"),
+                Collections.singletonList("donor"), plan, byName, false));
+        donor.getMethodMeasurements().put(new SpotMethodResult(KEY.method, new double[] {0, 1}, new double[2], "covered_pixels",
+                Collections.emptyMap(), Collections.singletonList(new SpotMeasuredQuantity("another_quantity", "pixels", new double[] {50, 50}, new int[2]))));
+        List<Input> changed = Arrays.asList(new Input(target, KEY.method), new Input(donor, KEY.method));
+        Row stale = SpotFractionCalculator.calculate(changed, KEY, plan).get(0);
+        assertEquals(ReferenceStatus.NOT_DEFINED, stale.referenceStatus); assertFalse(stale.reviewedByUser);
+        byName.clear(); for (Input input : changed) byName.put(input.name, input);
+        plan.references.put(stale.key, SpotFractionCalculator.markReviewed(stale.input, KEY.quantity, stale.reference, byName));
+        Row inspected = SpotFractionCalculator.calculate(changed, KEY, plan).get(0);
+        assertTrue(inspected.reviewedByUser); assertEquals(ReferenceStatus.NOT_DEFINED, inspected.referenceStatus);
+        assertFalse(inspected.issues.isEmpty());
+    }
+}

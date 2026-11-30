@@ -51,10 +51,10 @@ public class SpotLineDeficitAnalyzerTest {
 	}
 
 	@Test
-	public void manuallyPreConsumedSpotUsesSyntheticFullT0EvenWhenOccluded() {
+	public void userDeclaredFullyConsumedSpotHasZeroRemainingEvenAtFirstOccludedSample() {
 		double[] ratio = { Double.NaN, 1.0, 1.0 };
 		SpotLineDeficitAnalyzer.finalizeRatio(ratio, Double.NaN, 1.0, true);
-		assertEquals(1.0, ratio[0], 0.0);
+		assertEquals(0.0, ratio[0], 0.0);
 		assertEquals(0.0, ratio[1], 0.0);
 		assertEquals(0.0, ratio[2], 0.0);
 	}

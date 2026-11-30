@@ -98,12 +98,17 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         views.add(display); views.add(refresh); views.add(axis);
         JPanel rows = new JPanel(); rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS)); rows.add(controls); rows.add(views); rows.add(status); add(rows);
         display.addActionListener(e -> displayChartPanels(selectedExperiment())); refresh.addActionListener(e -> displayChartPanels(selectedExperiment()));
-        measure.addActionListener(e -> { flies.setEnabled(!((Measure) measure.getSelectedItem()).flyOnly); refreshIfDisplayed(chartExperiment()); });
+        measure.addActionListener(e -> {
+            Measure selected = (Measure) measure.getSelectedItem();
+            if (selected != null) flies.setEnabled(!selected.flyOnly);
+            if (!updating) refreshIfDisplayed(chartExperiment());
+        });
         flies.addActionListener(e -> refreshIfDisplayed(chartExperiment()));
         scope.addActionListener(e -> {
             boolean oneCage = scope.getSelectedIndex() == 1, oneSpot = scope.getSelectedIndex() == 2;
             cageCaption.setVisible(oneCage || oneSpot); cage.setVisible(oneCage || oneSpot);
             spotCaption.setVisible(oneSpot); spotChoice.setVisible(oneSpot);
+            if (updating) return;
             if (oneSpot) selectSpotForCurrentView(chartExperiment());
             refreshIfDisplayed(chartExperiment());
         });
@@ -489,6 +494,59 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         Experiment exp = chartExperiment();
         if (exp != null) SpotChartRoiFocus.moveViewerToSpotTAndSelectRoi(exp.getSeqCamData(), spot);
         if (owner != null) owner.dlgSpots.onMeasureChartSpotClicked(spot);
+    }
+
+    /**
+     * Open this family chart for one spot. Scope is Selected spot(s), and the measure follows the
+     * acquisition method and quantity when this family offers that series.
+     */
+    public void showSpot(Experiment exp, SpotMeasurementMethod method, String quantity, Spot spot) {
+        if (exp == null || spot == null) return;
+        selectSpotView(exp, method, quantity, spot);
+        displayChartPanels(exp);
+        showChosenSpot(spot);
+        if (frame != null) {
+            frame.setVisible(true);
+            frame.toFront();
+        }
+    }
+
+    boolean selectSpotView(Experiment exp, SpotMeasurementMethod method, String quantity, Spot spot) {
+        if (exp == null || spot == null) return false;
+        bindExperiment(exp);
+        Measure match = measureFor(method, quantity);
+        int cageId = spot.getProperties() == null ? Integer.MIN_VALUE : spot.getProperties().getCageID();
+        updating = true;
+        try {
+            if (match != null) measure.setSelectedItem(match);
+            scope.setSelectedIndex(2);
+            if (cageId != Integer.MIN_VALUE) cage.setSelectedItem(Integer.valueOf(cageId));
+            spotChoice.removeAllItems();
+            if (cageId != Integer.MIN_VALUE) {
+                for (Spot candidate : spotsInCage(exp.getSpots().getSpotList(), cageId))
+                    spotChoice.addItem(candidate);
+            }
+            boolean listed = false;
+            for (int i = 0; i < spotChoice.getItemCount(); i++)
+                if (spotChoice.getItemAt(i) == spot) listed = true;
+            if (!listed) spotChoice.addItem(spot);
+            spotChoice.setSelectedItem(spot);
+        } finally {
+            updating = false;
+        }
+        return spotChoice.getSelectedItem() == spot;
+    }
+
+    private Measure measureFor(SpotMeasurementMethod method, String quantity) {
+        Measure fallback = null;
+        if (method == null) return null;
+        for (int i = 0; i < measure.getItemCount(); i++) {
+            Measure candidate = measure.getItemAt(i);
+            if (candidate == null || candidate.flyOnly || candidate.method != method) continue;
+            if (fallback == null) fallback = candidate;
+            if (quantity != null && quantity.equals(candidate.quantity)) return candidate;
+        }
+        return fallback;
     }
 
     void mirrorNavigationToChart() {

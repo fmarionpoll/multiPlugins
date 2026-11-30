@@ -165,7 +165,8 @@ public class CalculateSpotFractionsPanelTest {
 					inputs(spot("A", 1, false, new double[] { 900, 80, 40 }, SpotSampleFlags.OCCLUDED, 0, 0)));
 			click(panel, "Preview calculation");
 			assertEquals(ReferenceKind.DELAYED, panel.testingRow("A").reference.kind);
-			assertFalse(panel.testingRow("A").reference.approved);
+			assertTrue(panel.testingRow("A").reference.approved);
+			assertFalse(panel.testingRow("A").reviewedByUser);
 			click(panel, "Approve reference");
 			Reference approved = panel.testingPlan().references.get(KEY.forSpot("A"));
 			assertEquals(ReferenceKind.DELAYED, approved.kind);
@@ -439,7 +440,7 @@ public class CalculateSpotFractionsPanelTest {
 		return panel;
 	}
 
-	@Test public void localQueueDefaultsToProblemsAndKeepsResolvedSpotUntilNext() throws Exception {
+	@Test public void optionalQueueKeepsReviewedEstimatesEstimatedAndKeepsSelectionUntilNext() throws Exception {
 		Path root = folder.newFolder("local-review").toPath();
 		SwingUtilities.invokeAndWait(() -> {
 			_DlgCalculateFractions_ panel = workspace(root, "", inputs(
@@ -447,27 +448,31 @@ public class CalculateSpotFractionsPanelTest {
 					spot("B", 1, false, new double[] { 999, 80 }, 1, 0),
 					spot("C", 1, false, new double[] { 999, 60 }, 1, 0)));
 			click(panel, "Preview calculation");
-			assertEquals("Needs review only", panel.spotFilter.getSelectedItem());
+			assertEquals("Required review", panel.spotFilter.getSelectedItem());
+			assertEquals(0, panel.spots.getRowCount());
+			panel.spotFilter.setSelectedItem("Optional estimates");
 			assertEquals(2, panel.spots.getRowCount());
 			assertEquals("B", panel.spotPicker.getSelectedItem());
-			assertTrue(panel.reviewSummary.getText().contains("2 spots need review"));
+			assertTrue(panel.reviewSummary.getText().contains("2 optional estimates"));
 			click(panel, "Review selected spot");
 			assertEquals(Step.REFERENCE, panel.testingStep());
-			click(panel, "Approve reference");
+			click(panel, "Mark reviewed");
 			assertEquals(1, panel.spots.getRowCount());
 			assertEquals("B", panel.spotPicker.getSelectedItem());
 			assertFalse(find(panel, "Review selected spot").isEnabled());
 			assertTrue(panel.testingRow("B").reference.approved);
-			click(panel, "Next unresolved spot");
+			assertEquals(plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.ReferenceStatus.ESTIMATED, panel.testingRow("B").referenceStatus);
+			assertTrue(panel.testingRow("B").reviewedByUser);
+			click(panel, "Next review item");
 			assertEquals("C", panel.spotPicker.getSelectedItem());
 			assertEquals(Step.REFERENCE, panel.testingStep());
 			panel.referenceSituation.setSelectedItem(_DlgCalculateFractions_.ReferenceSituation.FAILED);
 			click(panel, "Exclude failed deposit");
 			assertEquals(0, panel.spots.getRowCount());
-			assertTrue(panel.reviewSummary.getText().contains("No spots need review"));
-			assertTrue(panel.reviewSummary.getText().contains("2 ready"));
+			assertTrue(panel.reviewSummary.getText().contains("0 required"));
+			assertTrue(panel.reviewSummary.getText().contains("0 optional estimates"));
 			assertTrue(panel.reviewSummary.getText().contains("1 excluded"));
-			assertFalse(find(panel, "Next unresolved spot").isEnabled());
+			assertFalse(find(panel, "Next review item").isEnabled());
 			panel.spotFilter.setSelectedItem("All spots");
 			assertEquals(3, panel.spots.getRowCount());
 			assertEquals("C", panel.spotPicker.getSelectedItem());
@@ -482,6 +487,7 @@ public class CalculateSpotFractionsPanelTest {
 					spot("B", 1, false, new double[] { 999, 80 }, 1, 0),
 					spot("C", 1, false, new double[] { 999, 60 }, 1, 0)));
 			click(panel, "Preview calculation");
+			panel.spotFilter.setSelectedItem("Optional estimates");
 			panel.spots.getRowSorter().toggleSortOrder(0);
 			panel.spots.getRowSorter().toggleSortOrder(0);
 			panel.spots.setRowSelectionInterval(0, 0);
@@ -489,9 +495,9 @@ public class CalculateSpotFractionsPanelTest {
 			panel.spots.getActionMap().get("reviewSpot").actionPerformed(new java.awt.event.ActionEvent(panel.spots, 0, "reviewSpot"));
 			assertEquals(Step.REFERENCE, panel.testingStep());
 			panel.referenceValue.setText("77");
-			click(panel, "Next unresolved spot");
+			click(panel, "Next review item");
 			assertEquals("B", panel.spotPicker.getSelectedItem());
-			assertFalse(panel.testingRow("C").reference.approved);
+			assertFalse(panel.testingRow("C").reviewedByUser);
 			assertEquals(60, panel.testingRow("C").reference.value, 0);
 			panel.spotPicker.setSelectedItem("C");
 			assertEquals("77", panel.referenceValue.getText());
@@ -504,7 +510,7 @@ public class CalculateSpotFractionsPanelTest {
 			assertEquals("77", panel.referenceValue.getText());
 			panel.spotFilter.setSelectedItem("All spots");
 			assertEquals(3, panel.spots.getRowCount());
-			panel.spotFilter.setSelectedIndex(0);
+			panel.spotFilter.setSelectedItem("Optional estimates");
 			assertEquals(2, panel.spots.getRowCount());
 			assertEquals("77", panel.referenceValue.getText());
 		});
@@ -546,7 +552,7 @@ public class CalculateSpotFractionsPanelTest {
 			assertFalse(find(panel, "Approve reference").isVisible());
 			assertSame(reference, panel.testingRow("A").reference);
 			panel.referenceSituation.setSelectedItem(_DlgCalculateFractions_.ReferenceSituation.PRECONSUMED);
-			assertTrue(find(panel, "Mark pre-consumed").isVisible());
+			assertTrue(find(panel, "Estimate from comparable spots").isVisible());
 			assertFalse(find(panel, "Exclude failed deposit").isVisible());
 			assertSame(reference, panel.testingRow("A").reference);
 		});
@@ -610,6 +616,61 @@ public class CalculateSpotFractionsPanelTest {
 			if (chart != null) return chart;
 		}
 		return null;
+	}
+
+	@Test public void undefinedReferencesStayRequiredEvenWhenTheUserHasInspectedThem() throws Exception {
+		Path root = folder.newFolder("required-status").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false, new double[] {0, 0})));
+			click(panel, "Preview calculation");
+			assertEquals("Required review", panel.spotFilter.getSelectedItem()); assertEquals(1, panel.spots.getRowCount());
+			click(panel, "Review selected spot"); click(panel, "Mark reviewed");
+			assertEquals(1, panel.spots.getRowCount());
+			assertEquals(plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.ReferenceStatus.NOT_DEFINED,
+					panel.testingRow("A").referenceStatus);
+			assertTrue(panel.testingRow("A").reviewedByUser);
+			assertEquals("Yes", panel.spots.getValueAt(0, 6));
+			panel.spotFilter.setSelectedItem("Optional estimates"); assertEquals(0, panel.spots.getRowCount());
+		});
+	}
+
+	@Test public void fullyConsumedTagIsReviewedInformationalAndCannotBeOverwrittenByReferenceControls() throws Exception {
+		Path root = folder.newFolder("fully-consumed").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, true,
+					new double[] {120, Double.NaN, 50}, 1, 2, 1)));
+			click(panel, "Preview calculation"); assertEquals(0, panel.spots.getRowCount());
+			panel.spotFilter.setSelectedItem("Optional estimates"); assertEquals(0, panel.spots.getRowCount());
+			panel.spotFilter.setSelectedItem("All spots"); assertEquals(1, panel.spots.getRowCount());
+			assertEquals("Yes", panel.spots.getValueAt(0, 6));
+			assertTrue(panel.testingRow("A").fullyConsumed);
+			assertEquals(_DlgCalculateFractions_.ReferenceSituation.FULLY_CONSUMED, panel.referenceSituation.getSelectedItem());
+			assertFalse(find(panel, "Approve reference").isEnabled()); assertFalse(find(panel, "Mark reviewed").isEnabled());
+			assertFalse(find(panel, "Review selected spot").isEnabled());
+			XYSeriesCollection data = SpotFractionChart.data(panel.testingRow("A"), SpotFractionChart.View.FRACTION_CONSUMED, false);
+			assertNull(data.getY(0, 0)); assertEquals(1, data.getYValue(1, 0), 0); assertEquals(1, data.getYValue(1, 1), 0);
+			click(panel, "Save fraction settings and references");
+			assertFalse(panel.testingUnsaved());
+		});
+	}
+
+	@Test public void approvingAnUnchangedMaximumEstimateNeverPromotesItToADirectReference() throws Exception {
+		Path root = folder.newFolder("estimated-approval").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false, new double[] {100, 120, 60})));
+			panel.referenceEstimation.setSelectedItem(ReferenceEstimation.OBSERVED_MAXIMUM);
+			click(panel, "Preview calculation");
+			assertFalse(panel.testingRow("A").reviewedByUser);
+			panel.spotFilter.setSelectedItem("Optional estimates"); assertEquals(1, panel.spots.getRowCount());
+			click(panel, "Review selected spot"); click(panel, "Approve reference");
+			assertTrue(panel.testingRow("A").reviewedByUser);
+			assertEquals(plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.ReferenceStatus.ESTIMATED,
+					panel.testingRow("A").referenceStatus);
+			assertEquals(0, panel.spots.getRowCount()); click(panel, "Save fraction settings and references");
+			click(panel, "Restore saved fraction settings and references");
+			assertEquals(plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.ReferenceStatus.ESTIMATED,
+					panel.testingRow("A").referenceStatus);
+		});
 	}
 
 	private static void click(_DlgCalculateFractions_ panel, String label) {

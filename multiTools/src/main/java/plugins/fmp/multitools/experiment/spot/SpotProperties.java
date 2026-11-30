@@ -46,6 +46,7 @@ public class SpotProperties {
 	private int versionInfos;
 	/** Spot was already consumed before camera recording started. */
 	private boolean consumedBeforeRecording;
+	private SpotConsumptionEvent consumptionEvent;
 	/** Cached "full" CLEAN level at t0 for baseline; NaN = compute from siblings on demand. */
 	private double consumedReferenceT0 = Double.NaN;
 	/** ROI stroke width before pre-consumed visual; NaN = not saved. */
@@ -155,6 +156,7 @@ public class SpotProperties {
 		this.descriptionOK = source.descriptionOK;
 		this.versionInfos = source.versionInfos;
 		this.consumedBeforeRecording = source.consumedBeforeRecording;
+		this.consumptionEvent = source.consumptionEvent;
 		this.consumedReferenceT0 = source.consumedReferenceT0;
 		this.roiStrokeBeforePreConsumed = source.roiStrokeBeforePreConsumed;
 	}
@@ -182,6 +184,7 @@ public class SpotProperties {
 				|| this.countAggregatedSpots != other.countAggregatedSpots || this.spotYCoord != other.spotYCoord
 				|| this.descriptionOK != other.descriptionOK || this.versionInfos != other.versionInfos
 				|| this.consumedBeforeRecording != other.consumedBeforeRecording
+				|| !Objects.equals(this.consumptionEvent, other.consumptionEvent)
 				|| Double.compare(this.consumedReferenceT0, other.consumedReferenceT0) != 0
 				|| Float.compare(this.roiStrokeBeforePreConsumed, other.roiStrokeBeforePreConsumed) != 0;
 	}
@@ -520,6 +523,10 @@ public class SpotProperties {
 	public boolean isConsumedBeforeRecording() {
 		return consumedBeforeRecording;
 	}
+
+	public SpotConsumptionEvent getConsumptionEvent() { return consumptionEvent; }
+
+	public void setConsumptionEvent(SpotConsumptionEvent event) { consumptionEvent = event; }
 
 	public void setConsumedBeforeRecording(boolean consumedBeforeRecording) {
 		this.consumedBeforeRecording = consumedBeforeRecording;

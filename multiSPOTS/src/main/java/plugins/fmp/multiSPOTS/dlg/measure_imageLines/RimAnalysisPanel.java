@@ -180,7 +180,7 @@ public class RimAnalysisPanel extends JPanel implements PropertyChangeListener {
 
 	private void defineToolTips() {
 		initialBinsSpinner.setToolTipText(
-				"Number of unobscured frames used for each spot's initial signal reference. Fly-covered frames extend calibration to later clear views. Automatic outlines obscured throughout the opening window are retried after the fly leaves. Pre-consumed spots use a full reference at t0 and zero afterwards.");
+				"Number of unobscured frames used for each spot's initial signal reference. Fly-covered frames extend calibration to later clear views. Automatic outlines obscured throughout the opening window are retried after the fly leaves. Spots declared fully consumed before the first image have zero remaining fraction at every timestamp.");
 		detectButton.setToolTipText(
 				"Detect and replace rim outlines in the current experiment, then show them for editing. Does not measure signals or process ALL series.");
 		analyzeButton.setToolTipText(

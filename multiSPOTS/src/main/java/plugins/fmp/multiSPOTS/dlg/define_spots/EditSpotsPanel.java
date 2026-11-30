@@ -58,7 +58,7 @@ public class EditSpotsPanel extends JPanel {
 	public ROI2DPolyLine roiSnake = null;
 	private ArrayList<ROI2D> enclosedRois = null;
 
-	private JButton markSelectedRoisAsEatenButton = new JButton("Mark selected ROIs as consumed at t0");
+	private JButton markSelectedRoisAsEatenButton = new JButton("Fully consumed before first image");
 	private JButton clearPreConsumedMarkButton = new JButton("Clear mark");
 
 	private JButton erodeButton = new JButton("Contract rois");
@@ -95,6 +95,7 @@ public class EditSpotsPanel extends JPanel {
 		add(panel3);
 
 		defineActionListeners();
+		markSelectedRoisAsEatenButton.setToolTipText("User declaration: food was fully consumed before the first image. Fraction consumed is 1 at all timestamps; original measurements are kept. Do not use for partial consumption.");
 		updateButtonsStateAccordingToSelectRois(false, false);
 	}
 

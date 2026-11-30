@@ -648,9 +648,6 @@ public final class SpotLineDeficitAnalyzer {
 		}
 		if (preConsumed) {
 			Arrays.fill(ratio, 0.0);
-			if (ratio.length > 0) {
-				ratio[0] = 1.0;
-			}
 		} else if (!Double.isFinite(dye)) {
 			Arrays.fill(ratio, Double.NaN);
 		} else if (!openingShowsDye(dye, noise)) {

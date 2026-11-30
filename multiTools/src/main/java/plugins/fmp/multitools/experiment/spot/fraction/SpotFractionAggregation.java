@@ -53,11 +53,17 @@ public final class SpotFractionAggregation {
             Map<String, double[]> clocks = new HashMap<>(), values = new HashMap<>();
             Map<String, boolean[]> estimates = new HashMap<>();
             for (Input in : group) {
+                Reference decision = plan.references.get(selection.forSpot(in.name));
+                if (decision != null && decision.kind == ReferenceKind.FULLY_CONSUMED) {
+                    clocks.put(in.name, times); values.put(in.name, new double[times.length]);
+                    boolean[] assigned = new boolean[times.length]; Arrays.fill(assigned, true); estimates.put(in.name, assigned);
+                    continue;
+                }
                 Row row = byName.get(in.name);
                 if (row == null || row.fractions == null || row.fractions.reviewRequired || row.excluded) continue;
                 clocks.put(in.name, in.result.getTimesSeconds()); values.put(in.name, row.remaining());
                 boolean[] flags = row.fractions.getEstimatedSamples();
-                if (row.reference.kind == ReferenceKind.BORROWED || row.reference.kind == ReferenceKind.PRECONSUMED) Arrays.fill(flags, true);
+                if (row.reference.status == ReferenceStatus.ESTIMATED) Arrays.fill(flags, true);
                 estimates.put(in.name, flags);
             }
             for (int t = 0; t < times.length; t++) {
