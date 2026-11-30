@@ -20,7 +20,7 @@ public final class SpotFractionStore {
         try (InputStream in = Files.newInputStream(file)) { p.loadFromXML(in); }
         try {
             String version = required(p, "version");
-            if (!"1".equals(version) && !"2".equals(version)) throw new IllegalArgumentException("Unsupported version");
+            if (!"1".equals(version) && !"2".equals(version) && !"3".equals(version)) throw new IllegalArgumentException("Unsupported version");
             for (int i = 0, n = count(p, "settings"); i < n; i++) {
                 String prefix = "setting." + i + "."; Key key = key(p, prefix);
                 Settings s = new Settings(GapPolicy.valueOf(required(p, prefix + "similar")),
@@ -43,6 +43,12 @@ public final class SpotFractionStore {
                 Reference ref = new Reference(ReferenceKind.valueOf(required(p, prefix + "kind")), number(p, prefix + "value"),
                         number(p, prefix + "timeSeconds"), required(p, prefix + "source"), Boolean.parseBoolean(approved),
                         required(p, prefix + "fingerprint"), donors);
+                if ("3".equals(version)) {
+                    String reviewed = required(p, prefix + "reviewedByUser");
+                    if (!"true".equals(reviewed) && !"false".equals(reviewed)) throw new IllegalArgumentException("Invalid user-review flag");
+                    ref = new Reference(ref.kind, ref.value, ref.timeSeconds, ref.source, ref.approved, ref.fingerprint, ref.donors,
+                            ReferenceStatus.valueOf(required(p, prefix + "status")), Boolean.parseBoolean(reviewed));
+                }
                 if (key.spot.isEmpty() || plan.references.put(key, ref) != null) throw new IllegalArgumentException("Invalid reference key");
             }
             for (int i = 0, n = count(p, "reviews"); i < n; i++) {
@@ -55,7 +61,7 @@ public final class SpotFractionStore {
     public static void write(Path directory, SpotFractionPlan plan) throws IOException {
         // Refuse to overwrite an unreadable or newer file, including when a preview was created earlier.
         read(directory);
-        Properties p = new Properties(); p.setProperty("version", "2"); p.setProperty("conversion", "linear_remaining_signal_over_reference");
+        Properties p = new Properties(); p.setProperty("version", "3"); p.setProperty("conversion", "linear_remaining_signal_over_reference");
         p.setProperty("settings", Integer.toString(plan.settings.size())); int i = 0;
         for (Map.Entry<Key, Settings> entry : plan.settings.entrySet()) {
             String prefix = "setting." + i++ + "."; putKey(p, prefix, entry.getKey()); Settings s = entry.getValue();
@@ -71,6 +77,7 @@ public final class SpotFractionStore {
             String prefix = "reference." + i++ + "."; putKey(p, prefix, entry.getKey()); Reference r = entry.getValue();
             put(p, prefix + "kind", r.kind); put(p, prefix + "value", r.value); put(p, prefix + "timeSeconds", r.timeSeconds);
             put(p, prefix + "source", r.source); put(p, prefix + "approved", r.approved); put(p, prefix + "fingerprint", r.fingerprint);
+            put(p, prefix + "status", r.status); put(p, prefix + "reviewedByUser", r.reviewedByUser);
             put(p, prefix + "donors", r.donors.size()); for (int j = 0; j < r.donors.size(); j++) put(p, prefix + "donor." + j, r.donors.get(j));
         }
         p.setProperty("reviews", Integer.toString(plan.review.size())); i = 0;

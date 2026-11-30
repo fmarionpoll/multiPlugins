@@ -119,7 +119,7 @@ Three numbered buttons switch panels inside the workspace:
    selected-spot override. Initial gaps stay missing. Missing images and failed
    detections are not treated as ordinary fly occlusions. Median smoothing and
    common multiplicative drift are in an advanced area.
-3. **Edit/view fractions.** This shows calculated status and outstanding issues,
+3. **Review fractions** (the planned Edit/view step). This shows calculated status and outstanding issues,
    and can return to the reference or occlusion panel for the selected issue.
    It does not edit sample values. The future correction toolbox is described
    here and is not implemented; there is no correction button.
@@ -144,6 +144,61 @@ connections, aggregate coverage counts and **Locate spot** are unchanged.
 Clicking a valid positive observation copies its original measurement into the
 reference fields. The plotted fraction is not used. **Open Find hmax - initial
 reference** returns to that panel.
+
+### Usability update — 30 November 2026
+
+Find hmax starts with an **At the start** situation selector: visible and intact,
+hidden, already partly consumed, failed deposit, or another/external reference.
+It presents the proposed value, units, elapsed time, native sample number and
+source, and shows only the actions relevant to that situation. Choosing a
+situation does not itself approve, borrow or exclude anything. Those decisions
+still require the explicit action button. Manual reference fields are expandable;
+the selected value and its source remain visible in the proposal summary.
+
+**Choose an observation on chart** opens the original-measurement display, which
+works even if no initial reference exists yet. Rejected observations stay missing;
+native sample indices are retained so a chart pick always refers to the original
+measurement. Samples shown here and in the gap list are **1-based native samples**,
+not original camera-image indices. Use elapsed timestamps to relate methods with
+different sampling. No primary values are edited.
+
+Handle occlusions places the spot override and its removal together. A read-only
+gap list shows sample/time ranges, bracket duration, endpoint values before
+normalization, the gap situation and whether the last preview filled it. It is
+explicitly the **last preview**, not the result of unpreviewed control changes.
+Only calculated gaps are listed; unresolved references need to be resolved first.
+**Show selected gap in Charts** highlights the gap and its brackets and zooms to
+that interval. **Return to calculation step** returns to the originating reference
+or occlusion panel. Switching tabs preserves chart zoom and highlights.
+
+General gap explanations are expandable. Step 3 is labelled **Review fractions**
+until targeted editing exists, avoiding a promise of unavailable sample-editing
+tools. Calculation rules, approval semantics and file formats are unchanged.
+
+### Local review queue
+
+After preview, the top part of Calculate fractions is a **Local review** queue
+for the selected experiment, method and quantity. **Needs review only** is the
+default filter. Counts distinguish unresolved, ready and excluded spots; **All
+spots** exposes the informational list, including references and their sources.
+When nothing needs review, the queue explicitly says so rather than presenting
+an unexplained empty table. Missing primary data for defined spots remain visible
+as review items; their next action is to collect measurements, not approve hmax.
+
+Select a pending spot and use **Review selected spot**, double-click its row, or
+press Enter. The relevant reference or occlusion panel opens below the queue,
+with the reason and next action displayed. Reference issues take priority when
+a spot has several kinds of issue. Review fractions lists the individual issues;
+**Review selected issue** opens the panel appropriate to that specific reason.
+
+**Next unresolved spot** follows the displayed sort order and wraps to the start.
+It preserves drafts and never approves or excludes a spot automatically. After
+an approval, exclusion or recalculation resolves a case, it disappears from the
+filtered queue. The just-reviewed spot remains selected in the header and editor
+so its result can be checked, saved, or followed by Next unresolved spot. A ready
+or excluded spot needs no further review action and remains accessible through
+All spots or the header's spot selector. Queue filtering/navigation does not
+change the scientific calculations or save anything to disk.
 
 ### Load/save
 

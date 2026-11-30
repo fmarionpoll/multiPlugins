@@ -9,7 +9,13 @@ import plugins.fmp.multitools.experiment.spot.measurement.SpotProcessingSettings
 public final class SpotFractionPlan {
     public enum Tolerance { PERCENT_REFERENCE, ABSOLUTE, ROBUST_NOISE }
     public enum Illumination { NONE, CAGE, EXPERIMENT }
-    public enum ReferenceKind { INITIAL, DELAYED, EXPLICIT, BORROWED, PRECONSUMED, FAILED_DEPOSIT, OBSERVED_MAXIMUM, BASELINE_MEDIAN }
+    public enum ReferenceKind { INITIAL, DELAYED, EXPLICIT, BORROWED, PRECONSUMED, FAILED_DEPOSIT, OBSERVED_MAXIMUM, BASELINE_MEDIAN, UNDEFINED, FULLY_CONSUMED }
+    public enum ReferenceStatus {
+        DEFINED("Defined"), ESTIMATED("Reasonably estimated"), NOT_DEFINED("Not defined");
+        private final String label;
+        ReferenceStatus(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+    }
     public enum ReferenceEstimation {
         INITIAL_OBSERVATION("Initial valid observation"), OBSERVED_MAXIMUM("Maximum valid observation (hmax / signal max)"),
         BASELINE_MEDIAN("Median of baseline period (at least 3 valid samples)");
@@ -72,16 +78,34 @@ public final class SpotFractionPlan {
         public final double value, timeSeconds;
         public final String source, fingerprint;
         public final boolean approved;
+        public final ReferenceStatus status;
+        public final boolean reviewedByUser;
         public final List<String> donors;
         public Reference(ReferenceKind kind, double value, double seconds, String source, boolean approved,
                 String fingerprint, List<String> donors) {
+            this(kind, value, seconds, source, approved, fingerprint, donors, statusFor(kind, approved),
+                    kind == ReferenceKind.EXPLICIT || kind == ReferenceKind.BORROWED || kind == ReferenceKind.PRECONSUMED
+                    || kind == ReferenceKind.FAILED_DEPOSIT || kind == ReferenceKind.FULLY_CONSUMED
+                    || kind == ReferenceKind.DELAYED && approved);
+        }
+        public Reference(ReferenceKind kind, double value, double seconds, String source, boolean approved,
+                String fingerprint, List<String> donors, ReferenceStatus status, boolean reviewedByUser) {
             this.kind = Objects.requireNonNull(kind); this.source = Objects.requireNonNull(source);
             this.fingerprint = Objects.requireNonNull(fingerprint); this.approved = approved;
-            if (kind != ReferenceKind.FAILED_DEPOSIT && (!Double.isFinite(value) || value <= 0
+            if (kind != ReferenceKind.FAILED_DEPOSIT && kind != ReferenceKind.FULLY_CONSUMED && kind != ReferenceKind.UNDEFINED && (!Double.isFinite(value) || value <= 0
                     || !Double.isFinite(seconds) || source.trim().isEmpty()))
                 throw new IllegalArgumentException("A reference needs a positive value, time and source");
             this.value = value; this.timeSeconds = seconds;
             this.donors = Collections.unmodifiableList(new ArrayList<>(donors));
+            this.status = Objects.requireNonNull(status);
+            this.reviewedByUser = reviewedByUser;
+            if (status != ReferenceStatus.NOT_DEFINED && (!approved || !Double.isFinite(value) || value <= 0))
+                throw new IllegalArgumentException("A usable reference needs a positive accepted value");
+        }
+        public static ReferenceStatus statusFor(ReferenceKind kind, boolean usable) {
+            if (!usable || kind == ReferenceKind.FAILED_DEPOSIT || kind == ReferenceKind.FULLY_CONSUMED || kind == ReferenceKind.UNDEFINED)
+                return ReferenceStatus.NOT_DEFINED;
+            return kind == ReferenceKind.INITIAL || kind == ReferenceKind.EXPLICIT ? ReferenceStatus.DEFINED : ReferenceStatus.ESTIMATED;
         }
     }
 

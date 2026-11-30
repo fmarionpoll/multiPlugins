@@ -17,6 +17,22 @@ public final class SpotFractionChart {
     public static View[] diagnosticViews() { return new View[] { View.ILLUMINATION_FACTOR, View.SUPPORTING_SPOTS }; }
     private SpotFractionChart() { }
 
+    /** Keep every native sample index, including rejected samples, so chart picks map to raw observations. */
+    public static JFreeChart createRaw(Row row) {
+        SpotMeasuredQuantity quantity = row.input.result.getQuantity(row.key.quantity);
+        double[] times = row.input.result.getTimesSeconds(), raw = quantity.getRawValues();
+        int[] flags = quantity.getEffectiveFlags();
+        XYSeries series = new XYSeries("Valid original observations", false);
+        for (int i = 0; i < raw.length; i++)
+            series.add(times[i] / 60, flags[i] == 0 && Double.isFinite(raw[i]) ? Double.valueOf(raw[i]) : null);
+        XYLineAndShapeRenderer renderer = new XYLineAndShapeRenderer(true, true);
+        renderer.setDefaultToolTipGenerator((dataset, s, i) -> "Sample " + (i + 1) + "; time "
+                + times[i] + " s; original value " + raw[i] + " " + quantity.getUnit());
+        XYPlot plot = new XYPlot(new XYSeriesCollection(series), new NumberAxis("Elapsed time (minutes)"),
+                new NumberAxis(quantity.getUnit()), renderer);
+        return new JFreeChart(row.input.name + " — original " + row.key.quantity, JFreeChart.DEFAULT_TITLE_FONT, plot, true);
+    }
+
     public static XYSeriesCollection data(Row row, View view, boolean connectSimilar) {
         double[] values;
         switch (view) {

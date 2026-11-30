@@ -35,16 +35,22 @@ public final class SpotFractionCalculator {
         public final List<String> issues;
         public final boolean excluded;
         public final int markedChanges;
+        public final ReferenceStatus referenceStatus;
+        public final boolean reviewedByUser, fullyConsumed;
         Row(Input input, Key key, Reference reference, SpotDerivedSeries fractions, double[] corrected,
                 double[] factors, int[] support, List<String> issues, boolean excluded, int markedChanges) {
             this.input = input; this.key = key; this.reference = reference; this.fractions = fractions;
             this.corrected = corrected.clone(); this.factors = factors.clone(); this.support = support.clone();
             this.issues = Collections.unmodifiableList(new ArrayList<>(issues)); this.excluded = excluded; this.markedChanges = markedChanges;
+            this.referenceStatus = reference == null ? ReferenceStatus.NOT_DEFINED : reference.status;
+            this.reviewedByUser = reference != null && reference.reviewedByUser;
+            this.fullyConsumed = reference != null && reference.kind == ReferenceKind.FULLY_CONSUMED;
         }
         public double[] corrected() { return corrected.clone(); }
         public double[] factors() { return factors.clone(); }
         public int[] support() { return support.clone(); }
         public double[] remaining() {
+            if (fullyConsumed) return new double[corrected.length];
             if (fractions != null && !excluded) return fractions.getValues();
             double[] a = new double[corrected.length]; Arrays.fill(a, Double.NaN); return a;
         }
@@ -60,10 +66,16 @@ public final class SpotFractionCalculator {
         Set<String> names = new HashSet<>();
         for (Input in : inputs) {
             if (!names.add(in.name)) throw new IllegalArgumentException("Duplicate spot name: " + in.name);
+            Key key = selection.forSpot(in.name);
+            Reference previous = plan.references.get(key);
+            if (in.preconsumed) plan.references.put(key, new Reference(ReferenceKind.FULLY_CONSUMED, Double.NaN, 0,
+                    "User declared fully consumed before first image; consumed = 1 at every timestamp; no hmax required",
+                    true, "spot-tag:" + in.name, Collections.emptyList(), ReferenceStatus.NOT_DEFINED, true));
+            else if (previous != null && previous.kind == ReferenceKind.FULLY_CONSUMED) plan.references.remove(key);
             if (in.result != null && in.result.getQuantities().containsKey(selection.quantity)) available.add(in);
             else {
                 Reference ref = plan.references.get(selection.forSpot(in.name));
-                if (ref == null || ref.kind != ReferenceKind.FAILED_DEPOSIT)
+                if (ref == null || ref.kind != ReferenceKind.FAILED_DEPOSIT && ref.kind != ReferenceKind.FULLY_CONSUMED)
                     plan.review.add(new Review(selection.forSpot(in.name), "Primary measurements unavailable; collect measurements again"));
             }
         }
@@ -81,11 +93,14 @@ public final class SpotFractionCalculator {
                 double[] raw = in.result.getQuantity(selection.quantity).getRawValues();
                 int[] flags = in.result.getQuantity(selection.quantity).getEffectiveFlags();
                 if (settings.referenceEstimation == ReferenceEstimation.INITIAL_OBSERVATION) {
-                    int first = firstPositive(raw, flags);
+                    int first = firstClearPositive(raw, flags, in.result.getFlyEvidence());
                     if (first >= 0) {
+                        boolean usable = first == 0 || initiallyOccluded(in, first);
                         plan.references.put(key, reference(in, selection.quantity, first == 0 ? ReferenceKind.INITIAL : ReferenceKind.DELAYED,
-                                raw[first], in.result.getTimesSeconds()[first], first == 0 ? "Initial valid observation" : "First valid observation (delayed)",
-                                first == 0, Collections.emptyList(), byName));
+                                raw[first], in.result.getTimesSeconds()[first], first == 0 ? "Initial valid observation"
+                                        : usable ? "Initially occluded; first clear observation used as an estimated reference. Earlier consumption is unknown."
+                                        : "First clear observation after unavailable or rejected data; reference requires review",
+                                usable, Collections.emptyList(), byName, false));
                     }
                 } else if (settings.referenceEstimation == ReferenceEstimation.OBSERVED_MAXIMUM) {
                     int peak = -1;
@@ -93,26 +108,13 @@ public final class SpotFractionCalculator {
                         if (flags[i] == 0 && Double.isFinite(raw[i]) && raw[i] > 0 && (peak < 0 || raw[i] > raw[peak])) peak = i;
                     if (peak >= 0) plan.references.put(key, reference(in, selection.quantity, ReferenceKind.OBSERVED_MAXIMUM,
                             raw[peak], in.result.getTimesSeconds()[peak], "Maximum valid observation; not an estimate of the original deposit",
-                            true, Collections.emptyList(), byName));
+                            true, Collections.emptyList(), byName, false));
                 } else {
                     double baseline = baselineMedian(raw, flags, in.result.getTimesSeconds(), settings);
                     if (Double.isFinite(baseline) && baseline > 0) plan.references.put(key,
                             reference(in, selection.quantity, ReferenceKind.BASELINE_MEDIAN, baseline,
-                                    settings.baselineStartSeconds, baselineSource(settings), true, Collections.emptyList(), byName));
+                                    settings.baselineStartSeconds, baselineSource(settings), true, Collections.emptyList(), byName, false));
                 }
-            }
-        }
-        for (Input in : available) {
-            Key key = selection.forSpot(in.name);
-            if (!plan.references.containsKey(key) && in.preconsumed) {
-                List<String> donors = new ArrayList<>();
-                for (Input donor : available) {
-                    Reference r = plan.references.get(selection.forSpot(donor.name));
-                    if (in.cage >= 0 && !donor.name.equals(in.name) && !donor.preconsumed && donor.cage == in.cage
-                            && Objects.equals(donor.stimulus, in.stimulus) && Objects.equals(donor.concentration, in.concentration)
-                            && r != null && r.kind == ReferenceKind.INITIAL && r.approved && matches(r, donor, selection.quantity, byName)) donors.add(donor.name);
-                }
-                if (!donors.isEmpty()) plan.references.put(key, borrow(in, selection, donors, plan, byName, true));
             }
         }
         List<Row> rows = new ArrayList<>();

@@ -88,7 +88,7 @@ public class CalculateSpotFractionsPanelTest {
 			collect(panel, buttons, tabs, copy);
 			assertTrue(buttons.containsAll(Arrays.asList("Preview calculation", "Restore saved fraction settings and references",
 					"Save fraction settings and references", "1. Find hmax - initial reference", "2. Handle occlusions",
-					"3. Edit/view fractions", "Back to the three steps", "Apply & save range", "Saved review list",
+					"3. Review fractions", "Back to the three steps", "Apply & save range", "Saved review list",
 					"Stop after current experiment", "Approve reference", "Borrow initial reference", "Exclude failed deposit")));
 			assertFalse(buttons.contains("Load saved"));
 			assertFalse(buttons.contains("Preview current"));
@@ -437,6 +437,179 @@ public class CalculateSpotFractionsPanelTest {
 		panel.quantity.setSelectedItem("signal");
 		panel.useTestingTarget(root, bin, inputs, SpotMeasurementMethod.FILTER, "signal");
 		return panel;
+	}
+
+	@Test public void localQueueDefaultsToProblemsAndKeepsResolvedSpotUntilNext() throws Exception {
+		Path root = folder.newFolder("local-review").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(
+					spot("A", 1, false, new double[] { 100, 80 }),
+					spot("B", 1, false, new double[] { 999, 80 }, 1, 0),
+					spot("C", 1, false, new double[] { 999, 60 }, 1, 0)));
+			click(panel, "Preview calculation");
+			assertEquals("Needs review only", panel.spotFilter.getSelectedItem());
+			assertEquals(2, panel.spots.getRowCount());
+			assertEquals("B", panel.spotPicker.getSelectedItem());
+			assertTrue(panel.reviewSummary.getText().contains("2 spots need review"));
+			click(panel, "Review selected spot");
+			assertEquals(Step.REFERENCE, panel.testingStep());
+			click(panel, "Approve reference");
+			assertEquals(1, panel.spots.getRowCount());
+			assertEquals("B", panel.spotPicker.getSelectedItem());
+			assertFalse(find(panel, "Review selected spot").isEnabled());
+			assertTrue(panel.testingRow("B").reference.approved);
+			click(panel, "Next unresolved spot");
+			assertEquals("C", panel.spotPicker.getSelectedItem());
+			assertEquals(Step.REFERENCE, panel.testingStep());
+			panel.referenceSituation.setSelectedItem(_DlgCalculateFractions_.ReferenceSituation.FAILED);
+			click(panel, "Exclude failed deposit");
+			assertEquals(0, panel.spots.getRowCount());
+			assertTrue(panel.reviewSummary.getText().contains("No spots need review"));
+			assertTrue(panel.reviewSummary.getText().contains("2 ready"));
+			assertTrue(panel.reviewSummary.getText().contains("1 excluded"));
+			assertFalse(find(panel, "Next unresolved spot").isEnabled());
+			panel.spotFilter.setSelectedItem("All spots");
+			assertEquals(3, panel.spots.getRowCount());
+			assertEquals("C", panel.spotPicker.getSelectedItem());
+		});
+	}
+
+	@Test public void sortedQueueEnterDoubleClickAndNextPreserveUnapprovedDrafts() throws Exception {
+		Path root = folder.newFolder("local-navigation").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(
+					spot("A", 1, false, new double[] { 100, 80 }),
+					spot("B", 1, false, new double[] { 999, 80 }, 1, 0),
+					spot("C", 1, false, new double[] { 999, 60 }, 1, 0)));
+			click(panel, "Preview calculation");
+			panel.spots.getRowSorter().toggleSortOrder(0);
+			panel.spots.getRowSorter().toggleSortOrder(0);
+			panel.spots.setRowSelectionInterval(0, 0);
+			assertEquals("C", panel.spotPicker.getSelectedItem());
+			panel.spots.getActionMap().get("reviewSpot").actionPerformed(new java.awt.event.ActionEvent(panel.spots, 0, "reviewSpot"));
+			assertEquals(Step.REFERENCE, panel.testingStep());
+			panel.referenceValue.setText("77");
+			click(panel, "Next unresolved spot");
+			assertEquals("B", panel.spotPicker.getSelectedItem());
+			assertFalse(panel.testingRow("C").reference.approved);
+			assertEquals(60, panel.testingRow("C").reference.value, 0);
+			panel.spotPicker.setSelectedItem("C");
+			assertEquals("77", panel.referenceValue.getText());
+			panel.showStep(Step.OVERVIEW);
+			panel.spots.setSize(760, 120);
+			java.awt.Rectangle cell = panel.spots.getCellRect(panel.spots.getSelectedRow(), 0, true);
+			panel.spots.dispatchEvent(new java.awt.event.MouseEvent(panel.spots, java.awt.event.MouseEvent.MOUSE_CLICKED,
+					System.currentTimeMillis(), 0, cell.x + 2, cell.y + 2, 2, false, java.awt.event.MouseEvent.BUTTON1));
+			assertEquals(Step.REFERENCE, panel.testingStep());
+			assertEquals("77", panel.referenceValue.getText());
+			panel.spotFilter.setSelectedItem("All spots");
+			assertEquals(3, panel.spots.getRowCount());
+			panel.spotFilter.setSelectedIndex(0);
+			assertEquals(2, panel.spots.getRowCount());
+			assertEquals("77", panel.referenceValue.getText());
+		});
+	}
+
+	@Test public void localReviewRoutesFinalGapsAndDoesNotHideMissingMeasurements() throws Exception {
+		Path root = folder.newFolder("local-reasons").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false,
+					new double[] { 100, 999 }, 0, SpotSampleFlags.OCCLUDED)));
+			panel.tail.setSelectedItem(TailPolicy.REVIEW);
+			click(panel, "Preview calculation");
+			click(panel, "Review selected spot");
+			assertEquals(Step.OCCLUSION, panel.testingStep());
+			assertTrue(panel.spots.getValueAt(0, 3).toString().contains("Final occlusion"));
+			Spot unavailable = new Spot(); unavailable.getProperties().setName("missing");
+			_DlgCalculateFractions_ missing = workspace(root, "", Arrays.asList(new Input(unavailable, KEY.method)));
+			click(missing, "Preview calculation");
+			assertEquals(1, missing.spots.getRowCount());
+			assertEquals("Collect measurements", missing.spots.getValueAt(0, 4));
+			click(missing, "Review selected spot");
+			assertEquals(Step.REVIEW, missing.testingStep());
+			assertEquals(1, missing.issues.getRowCount());
+			assertFalse(find(missing, "Approve reference").isEnabled());
+		});
+	}
+
+	@Test public void referenceSituationsGuideActionsWithoutChangingTheCalculation() throws Exception {
+		Path root = folder.newFolder("situations").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false,
+					new double[] { 999, 80, 40 }, SpotSampleFlags.OCCLUDED, 0, 0)));
+			click(panel, "Preview calculation");
+			Reference reference = panel.testingRow("A").reference;
+			assertEquals(_DlgCalculateFractions_.ReferenceSituation.HIDDEN, panel.referenceSituation.getSelectedItem());
+			assertTrue(find(panel, "Borrow initial reference").isVisible());
+			panel.referenceSituation.setSelectedItem(_DlgCalculateFractions_.ReferenceSituation.FAILED);
+			assertTrue(find(panel, "Exclude failed deposit").isVisible());
+			assertFalse(find(panel, "Approve reference").isVisible());
+			assertSame(reference, panel.testingRow("A").reference);
+			panel.referenceSituation.setSelectedItem(_DlgCalculateFractions_.ReferenceSituation.PRECONSUMED);
+			assertTrue(find(panel, "Mark pre-consumed").isVisible());
+			assertFalse(find(panel, "Exclude failed deposit").isVisible());
+			assertSame(reference, panel.testingRow("A").reference);
+		});
+	}
+
+	@Test public void originalChartAllowsReferenceSelectionWithoutAnExistingBaseline() throws Exception {
+		Path root = folder.newFolder("no-baseline").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false, new double[] { 0, 80, 40 })));
+			click(panel, "Preview calculation");
+			assertNull(panel.testingRow("A").reference);
+			panel.showStep(Step.REFERENCE);
+			click(panel, "Choose an observation on chart");
+			assertTrue(panel.rawMeasurements.isSelected());
+			assertEquals(1, panel.mainTabs.getSelectedIndex());
+			assertFalse(panel.view.isEnabled());
+			org.jfree.chart.ChartPanel chart = findChart(panel.mainTabs.getComponentAt(1));
+			assertEquals(80, chart.getChart().getXYPlot().getDataset().getYValue(0, 1), 0);
+			assertTrue(panel.fillReferenceFromSample(panel.testingRow("A"), 1));
+			click(panel, "Open Find hmax - initial reference");
+			assertTrue(panel.editReferenceFields.isSelected());
+			assertEquals("80.0", panel.referenceValue.getText());
+			assertNull(panel.testingRow("A").reference);
+			click(panel, "Approve reference");
+			assertEquals(80, panel.testingRow("A").reference.value, 0);
+		});
+	}
+
+	@Test public void gapReviewDistinguishesEstimatesAndNonOcclusionsAndPreservesChartFocus() throws Exception {
+		Path root = folder.newFolder("gaps").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false,
+					new double[] { 100, 999, 100, 999, 80, 999 }, 0, SpotSampleFlags.OCCLUDED, 0,
+					SpotSampleFlags.MISSING_IMAGE, 0, SpotSampleFlags.OCCLUDED)));
+			click(panel, "Preview calculation");
+			assertEquals(3, panel.gaps.getRowCount());
+			assertEquals("Similar endpoints", panel.gaps.getValueAt(0, 5));
+			assertEquals("Estimated (1 sample)", panel.gaps.getValueAt(0, 6));
+			assertEquals("Other rejection / mixed causes", panel.gaps.getValueAt(1, 5));
+			assertEquals("Missing", panel.gaps.getValueAt(1, 6));
+			assertEquals("Final gap", panel.gaps.getValueAt(2, 5));
+			panel.showStep(Step.OCCLUSION);
+			panel.gaps.setRowSelectionInterval(0, 0);
+			click(panel, "Show selected gap in Charts");
+			org.jfree.chart.ChartPanel chart = findChart(panel.mainTabs.getComponentAt(1));
+			assertFalse(chart.getChart().getXYPlot().getDomainMarkers(org.jfree.chart.ui.Layer.BACKGROUND).isEmpty());
+			org.jfree.data.Range range = chart.getChart().getXYPlot().getDomainAxis().getRange();
+			click(panel, "Return to calculation step");
+			assertEquals(Step.OCCLUSION, panel.testingStep());
+			panel.mainTabs.setSelectedIndex(1);
+			assertEquals(range, chart.getChart().getXYPlot().getDomainAxis().getRange());
+			assertArrayEquals(new double[] { 100, 999, 100, 999, 80, 999 },
+					panel.testingRow("A").input.result.getQuantity("signal").getRawValues(), 0);
+		});
+	}
+
+	private static org.jfree.chart.ChartPanel findChart(Component component) {
+		if (component instanceof org.jfree.chart.ChartPanel) return (org.jfree.chart.ChartPanel) component;
+		if (component instanceof Container) for (Component child : ((Container) component).getComponents()) {
+			org.jfree.chart.ChartPanel chart = findChart(child);
+			if (chart != null) return chart;
+		}
+		return null;
 	}
 
 	private static void click(_DlgCalculateFractions_ panel, String label) {
