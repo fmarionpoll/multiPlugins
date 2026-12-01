@@ -157,6 +157,10 @@ public class ViewOptionsHolder extends ViewOptionsHolderBase {
 		autoLoadKymographs = readBool(prefs, KEY_AUTO_LOAD_KYMOGRAPHS, true);
 		autoGraphSpotMeasures = readBool(prefs, KEY_AUTO_GRAPH_SPOT_MEASURES, true);
 		autoGraphKymoMeasures = readBool(prefs, KEY_AUTO_GRAPH_KYMO_MEASURES, false);
+		if (autoGraphSpotMeasures && autoGraphKymoMeasures) {
+			autoGraphKymoMeasures = false;
+			prefs.put(KEY_AUTO_GRAPH_KYMO_MEASURES, "false");
+		}
 		spotDetectionMode = parseSpotDetectionMode(prefs.get(KEY_SPOT_DETECTION_MODE, SpotDetectionMode.AUTO.name()));
 		createCagesGridCols = clamp(readInt(prefs, KEY_CREATE_CAGES_GRID_COLS, 6), 0, 10000);
 		createCagesGridRows = clamp(readInt(prefs, KEY_CREATE_CAGES_GRID_ROWS, 8), 0, 10000);

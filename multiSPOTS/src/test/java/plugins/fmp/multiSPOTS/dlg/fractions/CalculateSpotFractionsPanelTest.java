@@ -232,6 +232,9 @@ public class CalculateSpotFractionsPanelTest {
 			assertEquals(3, tabs.getTabCount()); assertEquals("Calculate fractions", tabs.getTitleAt(0));
 			assertEquals("Charts", tabs.getTitleAt(1)); assertEquals("Load/save", tabs.getTitleAt(2));
 			FractionChartsPanel charts = (FractionChartsPanel) tabs.getComponentAt(1);
+			javax.swing.JList<String> modes = new javax.swing.JList<>();
+			assertEquals(java.awt.Color.GRAY, charts.mode.getRenderer().getListCellRendererComponent(modes, "Aggregated fractions", 1, false, false).getForeground());
+			assertFalse(java.awt.Color.GRAY.equals(charts.mode.getRenderer().getListCellRendererComponent(modes, "Individual fractions", 0, false, false).getForeground()));
 			find(charts, "Display chart").doClick(); // Calculates without opening the editing workspace.
 			assertNotNull(charts.chart.getChart());
 			assertTrue(charts.chart.getChart().getTitle().getText().startsWith("A"));
@@ -246,14 +249,17 @@ public class CalculateSpotFractionsPanelTest {
 			assertFalse(findComboWithModel(charts, charts.mode.getModel()).getParent().isVisible());
 			charts.scope.setSelectedIndex(0);
 			assertEquals(2, charts.plots.getComponentCount());
-			assertTrue(charts.chart.getChart().getPlot() instanceof org.jfree.chart.plot.CombinedDomainXYPlot);
+			assertFalse(charts.chart.getChart().getPlot() instanceof org.jfree.chart.plot.CombinedDomainXYPlot);
+			org.jfree.chart.ChartPanel firstCage = (org.jfree.chart.ChartPanel) charts.plots.getComponent(0);
+			org.jfree.chart.ChartPanel secondCage = (org.jfree.chart.ChartPanel) charts.plots.getComponent(1);
+			assertEquals(firstCage.getChart().getXYPlot().getDomainAxis().getRange(), secondCage.getChart().getXYPlot().getDomainAxis().getRange());
+			assertEquals(firstCage.getChart().getXYPlot().getRangeAxis().getRange(), secondCage.getChart().getXYPlot().getRangeAxis().getRange());
 			assertEquals(2, panel.aggregateGroup.getItemCount());
 			assertTrue(findComboWithModel(charts, charts.mode.getModel()).getParent().isVisible());
 			charts.scope.setSelectedIndex(1); charts.cage.setSelectedItem(1);
 			assertEquals(1, charts.plots.getComponentCount());
 			panel.aggregateMeasure.setSelectedItem(plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation.Measure.SUM_CONSUMED);
-			org.jfree.chart.plot.CombinedDomainXYPlot aggregate = (org.jfree.chart.plot.CombinedDomainXYPlot) charts.chart.getChart().getPlot();
-			assertEquals(.75, ((org.jfree.chart.plot.XYPlot) aggregate.getSubplots().get(0)).getDataset().getYValue(0, 1), 0);
+			assertEquals(.75, charts.chart.getChart().getXYPlot().getDataset().getYValue(0, 1), 0);
 			charts.mode.setSelectedIndex(0);
 			assertEquals(4, charts.chart.getChart().getXYPlot().getDataset().getSeriesCount());
 			charts.cage.setSelectedItem(4);
@@ -261,10 +267,11 @@ public class CalculateSpotFractionsPanelTest {
 			assertTrue(charts.chart.getChart().getTitle().getText().contains("4"));
 			charts.scope.setSelectedIndex(0);
 			assertEquals(2, charts.plots.getComponentCount());
+			for (Component component : charts.plots.getComponents()) assertNull(((org.jfree.chart.ChartPanel) component).getChart().getXYPlot().getDataset(1));
+			charts.flies.doClick();
 			for (Component component : charts.plots.getComponents()) assertNotNull(((org.jfree.chart.ChartPanel) component).getChart().getXYPlot().getDataset(1));
 			charts.flies.doClick();
 			for (Component component : charts.plots.getComponents()) assertNull(((org.jfree.chart.ChartPanel) component).getChart().getXYPlot().getDataset(1));
-			charts.flies.doClick();
 			charts.scope.setSelectedIndex(2);
 			assertEquals(1, charts.plots.getComponentCount());
 			assertEquals("B", charts.spot.getSelectedItem());
@@ -446,6 +453,8 @@ public class CalculateSpotFractionsPanelTest {
 	public void workspaceUsesThreeStepsChartsAndExplicitSaveLabels() throws Exception {
 		SwingUtilities.invokeAndWait(() -> {
 			_DlgCalculateFractions_ panel = new _DlgCalculateFractions_();
+			assertEquals(0, ((javax.swing.DefaultComboBoxModel<String>) panel.quantity.getModel()).getIndexOf("thresholded_signal"));
+			assertEquals(1, ((javax.swing.DefaultComboBoxModel<String>) panel.quantity.getModel()).getIndexOf("fly_pixel_excluded_signal"));
 			Set<String> buttons = new HashSet<>();
 			Set<String> tabs = new HashSet<>();
 			StringBuilder copy = new StringBuilder();

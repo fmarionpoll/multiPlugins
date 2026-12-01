@@ -3,6 +3,8 @@ package plugins.fmp.multiSPOTS.dlg.measure_imageFilters;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
+import java.util.Collections;
+import java.util.List;
 import java.util.function.Supplier;
 
 import javax.swing.JButton;
@@ -37,6 +39,7 @@ public class AxisOptions extends JPanel {
 	private MultiSPOTS parent0 = null;
 	private ChartCagesFrame chartCagesFrame = null;
 	private Supplier<ChartPanel> singleChartPanel = null;
+	private Supplier<List<ChartPanel>> sharedCharts = null;
 	private JSpinner lowerXSpinner = new JSpinner(new SpinnerNumberModel(0., AXIS_SPINNER_MIN, AXIS_SPINNER_MAX, 0.1));
 	private JSpinner upperXSpinner = new JSpinner(
 			new SpinnerNumberModel(120., AXIS_SPINNER_MIN, AXIS_SPINNER_MAX, 0.1));
@@ -55,9 +58,15 @@ public class AxisOptions extends JPanel {
 	}
 
 	public void initialize(MultiSPOTS parent0, Supplier<ChartPanel> chartPanel) {
+		initialize(parent0, chartPanel, null);
+	}
+
+	/** When several cage charts are visible, one axis edit is applied to all of them. */
+	public void initialize(MultiSPOTS parent0, Supplier<ChartPanel> chartPanel, Supplier<List<ChartPanel>> sharedCharts) {
 		this.parent0 = parent0;
 		this.chartCagesFrame = null;
 		this.singleChartPanel = chartPanel;
+		this.sharedCharts = sharedCharts;
 		buildDialog();
 	}
 
@@ -195,8 +204,8 @@ public class AxisOptions extends JPanel {
 		if (chartCagesFrame != null) {
 			updateXAxisChartCagesFrame();
 		} else {
-			setAxisRange(currentSingleChart(), true, (double) lowerXSpinner.getValue(),
-					(double) upperXSpinner.getValue());
+			for (ChartPanel panel : targets())
+				setAxisRange(panel, true, (double) lowerXSpinner.getValue(), (double) upperXSpinner.getValue());
 		}
 	}
 
@@ -229,13 +238,22 @@ public class AxisOptions extends JPanel {
 		if (chartCagesFrame != null) {
 			updateYAxisChartCagesFrame();
 		} else {
-			setAxisRange(currentSingleChart(), false, (double) lowerYSpinner.getValue(),
-					(double) upperYSpinner.getValue());
+			for (ChartPanel panel : targets())
+				setAxisRange(panel, false, (double) lowerYSpinner.getValue(), (double) upperYSpinner.getValue());
 		}
 	}
 
 	private ChartPanel currentSingleChart() {
 		return singleChartPanel != null ? singleChartPanel.get() : null;
+	}
+
+	private List<ChartPanel> targets() {
+		if (sharedCharts != null) {
+			List<ChartPanel> charts = sharedCharts.get();
+			if (charts != null && !charts.isEmpty()) return charts;
+		}
+		ChartPanel single = currentSingleChart();
+		return single == null ? Collections.emptyList() : Collections.singletonList(single);
 	}
 
 	private void setAxisRange(ChartPanel chartPanel, boolean domain, double lower, double upper) {

@@ -2,6 +2,7 @@ package plugins.fmp.multiSPOTS.dlg.fractions;
 
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -285,6 +286,9 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		for (JComboBox<?> combo : Arrays.asList(method, quantity, spotPicker, similar, changing, tail, toleranceMode,
 				illumination, referenceEstimation, view, diagnosticView, aggregateMeasure, aggregateGroup))
 			combo.setRenderer(renderer());
+		method.setRenderer(availabilityRenderer(value -> !(value instanceof SpotMeasurementMethod)
+				|| methodAvailable((SpotMeasurementMethod) value)));
+		quantity.setRenderer(availabilityRenderer(value -> !(value instanceof String) || quantityAvailable((String) value)));
 		add(buildHeader(), BorderLayout.NORTH);
 		mainTabs.addTab("Calculate fractions", buildCalculateTab());
 		mainTabs.addTab("Charts", buildChartsTab());
@@ -305,13 +309,19 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		refreshActionStates();
 	}
 
+	private PopupPanel sectionPopup;
+
 	public void init(JPanel mainPanel, String title, MultiSPOTS parent0) {
 		this.parent = parent0;
-		PopupPanel popup = new PopupPanel(title);
-		popup.getMainPanel().setLayout(new BorderLayout());
-		popup.getMainPanel().add(buildSectionTabs(), BorderLayout.CENTER);
-		popup.collapse();
-		mainPanel.add(popup);
+		sectionPopup = new PopupPanel(title);
+		sectionPopup.getMainPanel().setLayout(new BorderLayout());
+		sectionPopup.getMainPanel().add(buildSectionTabs(), BorderLayout.CENTER);
+		sectionPopup.collapse();
+		mainPanel.add(sectionPopup);
+		sectionPopup.getTitlePanel().addItemListener(e -> {
+			if (e.getStateChange() == ItemEvent.SELECTED)
+				showSelectedMeasureOnCharts();
+		});
 		parent.expListComboLazy.addItemListener(e -> {
 			if (updating || busy || e.getStateChange() != ItemEvent.SELECTED)
 				return;
@@ -334,6 +344,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
 			first.setValue(shown);
 			last.setValue(shown);
 			status.setText("Experiment changed. Restore saved settings or preview to calculate.");
+			if (sectionPopup.isExpanded())
+				showSelectedMeasureOnCharts();
 		});
 		acceptedExperimentIndex = parent.expListComboLazy.getSelectedIndex();
 		setQuantities();
@@ -745,6 +757,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 			acceptedMethod = chosen;
 			clearForNewSelection(true);
 			status.setText("Method changed. Restore saved settings or preview to calculate.");
+			showSelectedMeasureOnCharts();
 		});
 		quantity.addActionListener(e -> {
 			if (updating)
@@ -763,6 +776,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 			acceptedQuantity = chosen;
 			clearForNewSelection(false);
 			status.setText("Quantity changed. References and settings for this quantity are separate.");
+			showSelectedMeasureOnCharts();
 		});
 		spotPicker.addActionListener(e -> {
 			if (!updating)
@@ -923,28 +937,16 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		quantity.removeAllItems();
 		SpotMeasurementMethod selected = (SpotMeasurementMethod) method.getSelectedItem();
 		Set<String> ids = new LinkedHashSet<>();
-		if (parent != null && parent.expListComboLazy.getSelectedIndex() >= 0) {
-			Experiment exp = parent.expListComboLazy.getItemAtNoLoad(parent.expListComboLazy.getSelectedIndex());
-			if (exp != null)
-				for (Spot spot : exp.getSpots().getSpotList()) {
-					SpotMethodResult result = spot.getMethodMeasurements().get(selected);
-					if (result != null)
-						ids.addAll(result.getQuantities().keySet());
-				}
-		}
+		if (selected != null)
+			ids.addAll(quantityCatalog(selected));
+		Experiment exp = loadedExperiment();
+		if (exp != null && selected != null)
+			for (Spot spot : exp.getSpots().getSpotList()) {
+				SpotMethodResult result = spot.getMethodMeasurements().get(selected);
+				if (result != null)
+					ids.addAll(result.getQuantities().keySet());
+			}
 		ids.remove("background");
-		if (ids.isEmpty()) {
-			if (selected == SpotMeasurementMethod.FILTER)
-				ids.addAll(Arrays.asList("thresholded_signal", "fly_pixel_excluded_signal"));
-			else if (selected == SpotMeasurementMethod.COLOR)
-				ids.addAll(Arrays.asList("grey_signal", "selected_area"));
-			else if (selected == SpotMeasurementMethod.VERTICAL_LINE)
-				ids.addAll(Arrays.asList("green_height", "row_fraction"));
-			else
-				ids.addAll(Arrays.asList("signal_fraction", "visible_signal_fraction"));
-		}
-		if (selected == SpotMeasurementMethod.VERTICAL_LINE)
-			ids.add("color_integral");
 		for (String id : ids)
 			quantity.addItem(id);
 		if (previous != null && ids.contains(previous))
@@ -952,6 +954,52 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		acceptedMethod = selected;
 		acceptedQuantity = (String) quantity.getSelectedItem();
 		updating = was;
+		method.repaint();
+		quantity.repaint();
+	}
+
+	/** Fraction inputs for one acquisition method. Background is not a fraction source. */
+	static List<String> quantityCatalog(SpotMeasurementMethod method) {
+		if (method == SpotMeasurementMethod.FILTER)
+			return Arrays.asList("thresholded_signal", "fly_pixel_excluded_signal");
+		if (method == SpotMeasurementMethod.COLOR)
+			return Arrays.asList("grey_signal", "selected_area");
+		if (method == SpotMeasurementMethod.VERTICAL_LINE)
+			return Arrays.asList("green_height", "row_fraction", "color_integral");
+		return Arrays.asList("signal_fraction", "visible_signal_fraction");
+	}
+
+	private Experiment loadedExperiment() {
+		if (parent == null || parent.expListComboLazy.getSelectedIndex() < 0)
+			return null;
+		return parent.expListComboLazy.getItemAtNoLoad(parent.expListComboLazy.getSelectedIndex());
+	}
+
+	private boolean methodAvailable(SpotMeasurementMethod candidate) {
+		Experiment exp = loadedExperiment();
+		return exp == null || plugins.fmp.multiSPOTS.dlg.measure.MeasureChartsPanel.methodHasSamples(exp, candidate);
+	}
+
+	private boolean quantityAvailable(String id) {
+		Experiment exp = loadedExperiment();
+		return exp == null
+				|| plugins.fmp.multiSPOTS.dlg.measure.MeasureChartsPanel.quantityHasSamples(exp,
+						(SpotMeasurementMethod) method.getSelectedItem(), id);
+	}
+
+	private DefaultListCellRenderer availabilityRenderer(java.util.function.Predicate<Object> available) {
+		return new DefaultListCellRenderer() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected,
+					boolean focus) {
+				Component rendered = super.getListCellRendererComponent(list, label(value), index, selected, focus);
+				if (!selected)
+					rendered.setForeground(available.test(value) ? list.getForeground() : Color.GRAY);
+				return rendered;
+			}
+		};
 	}
 
 	Settings controls() {
@@ -1452,6 +1500,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		acceptedQuantity = selected.review.key.quantity;
 		acceptedExperimentIndex = parent == null ? selected.target.index : parent.expListComboLazy.getSelectedIndex();
 		updating = false;
+		showSelectedMeasureOnCharts();
 		reviewSpotToSelect = selected.review.key.spot;
 		Key key = new Key(selected.review.key.method, selected.review.key.quantity, "");
 		run(new Task() {
@@ -2293,6 +2342,22 @@ public final class _DlgCalculateFractions_ extends JPanel {
 
 	private void locateSpot() {
 		presentSelectedSpot();
+	}
+
+	/** Keep the experiment, cage, and spot charts on the measure chosen in this panel. */
+	private void showSelectedMeasureOnCharts() {
+		if (parent == null)
+			return;
+		SpotMeasurementMethod chosenMethod = (SpotMeasurementMethod) method.getSelectedItem();
+		String chosenQuantity = (String) quantity.getSelectedItem();
+		if (chosenMethod == null || chosenQuantity == null)
+			return;
+		if (parent.dlgMeasure != null && parent.dlgMeasure.chartsPanel != null)
+			parent.dlgMeasure.chartsPanel.selectMeasure(chosenMethod, chosenQuantity);
+		if (parent.dlgMeasureColor != null && parent.dlgMeasureColor.chartsColorPanel != null)
+			parent.dlgMeasureColor.chartsColorPanel.selectMeasure(chosenMethod, chosenQuantity);
+		if (parent.dlgKymos != null && parent.dlgKymos.tabKymoGraph != null)
+			parent.dlgKymos.tabKymoGraph.selectMeasure(chosenMethod, chosenQuantity);
 	}
 
 	/** Open the acquisition chart for this method in selected-spot mode and zoom the camera onto that ROI. */

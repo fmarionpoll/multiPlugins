@@ -74,6 +74,9 @@ public class MeasureChartsPanelTest {
     }
     @Test public void parameterBandNamesTheMeasureAndChartsShrinkToThirtyPercent() {
         assertEquals("Cage 4", MeasureChartsPanel.cageTitle(4));
+        assertEquals("Experiment measures", MeasureChartsPanel.chartWindowTitle(0));
+        assertEquals("Cage measures", MeasureChartsPanel.chartWindowTitle(1));
+        assertEquals("Single spot measure", MeasureChartsPanel.chartWindowTitle(2));
         assertEquals("Filtered signal (mean intensity)", MeasureChartsPanel.parameterBand("Filtered signal", "mean intensity"));
         assertEquals("Fly presence", MeasureChartsPanel.parameterBand("Fly presence", " "));
         assertEquals(new Dimension(500, 320), MeasureChartsPanel.chartSize(100));
@@ -229,6 +232,19 @@ public class MeasureChartsPanelTest {
             assertFalse(panel.chartSpotCaption.isVisible());
             assertFalse(panel.chartSpot.isVisible());
             assertTrue(hasButton(panel.navRow, "Update"));
+            assertEquals("Show fly presence", panel.chartFlies.getText());
+            assertSame(panel.flies.getModel(), panel.chartFlies.getModel());
+            assertEquals(3, panel.chartPresentation.getItemCount());
+            panel.chartPresentation.setSelectedItem(MeasureChartsPanel.ChartDisplay.FRACTIONS);
+            assertEquals(MeasureChartsPanel.ChartDisplay.FRACTIONS, panel.presentation.getSelectedItem());
+            panel.presentation.setSelectedItem(MeasureChartsPanel.ChartDisplay.RAW);
+            panel.mirrorNavigationToChart();
+            assertEquals(MeasureChartsPanel.ChartDisplay.RAW, panel.chartPresentation.getSelectedItem());
+            panel.scope.setSelectedIndex(2);
+            assertEquals(Color.GRAY, dataColor(panel, MeasureChartsPanel.ChartDisplay.AGGREGATED));
+            assertFalse(Color.GRAY.equals(dataColor(panel, MeasureChartsPanel.ChartDisplay.RAW)));
+            panel.chartFlies.doClick();
+            assertTrue(panel.flies.isSelected());
             panel.closeAllCharts();
         });
     }
@@ -283,16 +299,70 @@ public class MeasureChartsPanelTest {
     private static MeasureChartsPanel.CageBox box(int id, double x, double y) {
         return new MeasureChartsPanel.CageBox(id, x, y, 140, 180, -1, -1);
     }
+    @Test public void fractionSelectionKeepsTheExperimentCageOrSpotView() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            MeasureChartsPanel panel = new MeasureChartsPanel(null, Family.FILTER);
+            panel.scope.setSelectedIndex(1);
+            assertTrue(panel.selectMeasure(SpotMeasurementMethod.COLOR, "selected_area"));
+            Measure selected = (Measure) panel.measure.getSelectedItem();
+            assertEquals(SpotMeasurementMethod.COLOR, selected.method);
+            assertEquals("selected_area", selected.quantity);
+            assertEquals(1, panel.scope.getSelectedIndex());
+            assertTrue(panel.selectMeasure(SpotMeasurementMethod.VERTICAL_LINE, "green_height"));
+            selected = (Measure) panel.measure.getSelectedItem();
+            assertEquals(SpotMeasurementMethod.VERTICAL_LINE, selected.method);
+            assertEquals("green_height", selected.quantity);
+            assertEquals(1, panel.scope.getSelectedIndex());
+            assertFalse(panel.selectMeasure(SpotMeasurementMethod.FILTER, "not_a_quantity"));
+            assertEquals("green_height", ((Measure) panel.measure.getSelectedItem()).quantity);
+            panel.closeAllCharts();
+        });
+    }
+    @Test public void measureListIncludesFilterColorAndLineSubsections() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            MeasureChartsPanel filters = new MeasureChartsPanel(null, Family.FILTER);
+            assertEquals(Family.FILTER, MeasureChartsPanel.familyOf((Measure) filters.measure.getSelectedItem()));
+            MeasureChartsPanel colors = new MeasureChartsPanel(null, Family.COLORS);
+            assertEquals(SpotMeasurementMethod.COLOR, ((Measure) colors.measure.getSelectedItem()).method);
+            MeasureChartsPanel lines = new MeasureChartsPanel(null, Family.LINES);
+            assertEquals(SpotMeasurementMethod.VERTICAL_LINE, ((Measure) lines.measure.getSelectedItem()).method);
+            boolean sawColor = false, sawLine = false;
+            JList<Measure> list = new JList<>();
+            for (int i = 0; i < filters.measure.getItemCount(); i++) {
+                Measure item = filters.measure.getItemAt(i);
+                if (item.method == SpotMeasurementMethod.COLOR) sawColor = true;
+                if (item.method == SpotMeasurementMethod.VERTICAL_LINE) sawLine = true;
+                if (item.method == SpotMeasurementMethod.COLOR && "grey_signal".equals(item.quantity)) {
+                    JLabel rendered = (JLabel) filters.measure.getRenderer().getListCellRendererComponent(list, item, i, false, false);
+                    assertEquals("Color distance - Color-selected grey signal", rendered.getText());
+                }
+            }
+            assertTrue(sawColor);
+            assertTrue(sawLine);
+            assertEquals(filters.measure.getItemCount(), colors.measure.getItemCount());
+            assertEquals(filters.measure.getItemCount(), lines.measure.getItemCount());
+            filters.closeAllCharts();
+            colors.closeAllCharts();
+            lines.closeAllCharts();
+        });
+    }
     @Test public void collectionUiOffersOnlyMeasurementsAndFlyPresenceWithoutDerivedControls() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             for (Family family : Family.values()) {
                 MeasureChartsPanel panel = new MeasureChartsPanel(null, family);
-                assertEquals(3, panel.scope.getItemCount()); assertTrue(panel.flies.isSelected());
+                assertEquals(3, panel.scope.getItemCount()); assertFalse(panel.flies.isSelected());
+                assertEquals(3, panel.presentation.getItemCount());
+                assertEquals("Raw data", panel.presentation.getItemAt(0).toString());
+                assertEquals("Fractions", panel.presentation.getItemAt(1).toString());
+                assertEquals("Aggregated fractions", panel.presentation.getItemAt(2).toString());
+                assertEquals(MeasureChartsPanel.ChartDisplay.RAW, panel.presentation.getSelectedItem());
                 for (int i = 0; i < panel.measure.getItemCount(); i++) {
                     Measure measure = panel.measure.getItemAt(i);
+                    assertFalse(measure.flyOnly);
                     assertFalse(measure.quantity.contains("ratio")); assertFalse(measure.quantity.contains("smooth"));
                     assertFalse(measure.quantity.contains("clean"));
-                    if (measure.flyOnly) { panel.measure.setSelectedIndex(i); assertFalse(panel.flies.isEnabled()); }
+                    panel.measure.setSelectedIndex(i);
+                    assertTrue(panel.flies.isEnabled());
                 }
                 List<String> labels = new ArrayList<>(); labels(panel, labels);
                 assertFalse(labels.contains("Relative to baseline maximum")); assertFalse(labels.contains("Cage summaries"));
@@ -313,5 +383,83 @@ public class MeasureChartsPanelTest {
             if (component instanceof JTabbedPane) for (int i = 0; i < ((JTabbedPane) component).getTabCount(); i++) labels.add(((JTabbedPane) component).getTitleAt(i));
             if (component instanceof Container) labels((Container) component, labels);
         }
+    }
+    @Test public void measuresWithoutSamplesStayListedInGrey() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            Experiment exp = new Experiment();
+            Spot spot = new Spot();
+            spot.getProperties().setCageID(1);
+            spot.getProperties().setName("spot_a");
+            spot.getMethodMeasurements().put(new plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult(
+                    SpotMeasurementMethod.FILTER, new double[] { 0, 60 }, new double[] { 1, 2 }, "pixels",
+                    Collections.emptyMap(), Collections.singletonList(
+                            new plugins.fmp.multitools.experiment.spot.measurement.SpotMeasuredQuantity(
+                                    "thresholded_signal", "intensity", new double[] { 4, 5 }, new int[] { 0, 0 }))));
+            exp.getSpots().getSpotList().add(spot);
+            MeasureChartsPanel panel = new MeasureChartsPanel(null, Family.FILTER);
+            panel.bindExperiment(exp);
+            JList<Measure> list = new JList<>();
+            Measure present = null, missing = null;
+            for (int i = 0; i < panel.measure.getItemCount(); i++) {
+                Measure item = panel.measure.getItemAt(i);
+                if ("thresholded_signal".equals(item.quantity)) present = item;
+                if ("fly_pixel_excluded_signal".equals(item.quantity)) missing = item;
+            }
+            assertNotNull(present);
+            assertNotNull(missing);
+            assertFalse(Color.GRAY.equals(foreground(panel, list, present)));
+            assertEquals(Color.GRAY, foreground(panel, list, missing));
+            assertTrue(MeasureChartsPanel.hasSamples(exp, present));
+            assertFalse(MeasureChartsPanel.quantityHasSamples(exp, SpotMeasurementMethod.COLOR, "grey_signal"));
+            assertFalse(MeasureChartsPanel.methodHasSamples(exp, SpotMeasurementMethod.COLOR));
+            panel.measure.setSelectedItem(present);
+            assertFalse(Color.GRAY.equals(dataColor(panel, MeasureChartsPanel.ChartDisplay.FRACTIONS)));
+            assertFalse(Color.GRAY.equals(dataColor(panel, MeasureChartsPanel.ChartDisplay.AGGREGATED)));
+            panel.measure.setSelectedItem(missing);
+            assertEquals(Color.GRAY, dataColor(panel, MeasureChartsPanel.ChartDisplay.FRACTIONS));
+            panel.measure.setSelectedItem(present);
+            panel.scope.setSelectedIndex(2);
+            assertEquals(Color.GRAY, dataColor(panel, MeasureChartsPanel.ChartDisplay.AGGREGATED));
+            assertFalse(Color.GRAY.equals(dataColor(panel, MeasureChartsPanel.ChartDisplay.FRACTIONS)));
+            panel.closeAllCharts();
+        });
+    }
+    private static Color foreground(MeasureChartsPanel panel, JList<Measure> list, Measure measure) {
+        return panel.measure.getRenderer().getListCellRendererComponent(list, measure, 0, false, false).getForeground();
+    }
+    @SuppressWarnings("unchecked")
+    private static Color dataColor(MeasureChartsPanel panel, MeasureChartsPanel.ChartDisplay choice) {
+        ListCellRenderer<Object> renderer = (ListCellRenderer<Object>) panel.presentation.getRenderer();
+        return renderer.getListCellRendererComponent(new JList<>(), choice, 0, false, false).getForeground();
+    }
+    @Test public void allCageSubplotsShareTheWidestTimeAndValueScales() {
+        org.jfree.chart.ChartPanel narrow = chart(0, 10, 1, 2, 1);
+        org.jfree.chart.ChartPanel wide = chart(5, 40, 4, 20, 8);
+        MeasureChartsPanel.lockSharedScales(Arrays.asList(narrow, wide));
+        org.jfree.chart.plot.XYPlot left = narrow.getChart().getXYPlot();
+        org.jfree.chart.plot.XYPlot right = wide.getChart().getXYPlot();
+        assertEquals(left.getDomainAxis().getRange(), right.getDomainAxis().getRange());
+        assertEquals(left.getRangeAxis().getRange(), right.getRangeAxis().getRange());
+        assertEquals(left.getRangeAxis(1).getRange(), right.getRangeAxis(1).getRange());
+        assertTrue(left.getDomainAxis().getLowerBound() <= 0);
+        assertTrue(left.getDomainAxis().getUpperBound() >= 40);
+        assertTrue(left.getRangeAxis().getLowerBound() <= 0);
+        assertTrue(left.getRangeAxis().getUpperBound() >= 20);
+        assertTrue(left.getRangeAxis(1).getUpperBound() >= 8);
+        assertFalse(left.getDomainAxis().isAutoRange());
+        assertFalse(right.getRangeAxis().isAutoRange());
+    }
+    private static org.jfree.chart.ChartPanel chart(double x0, double x1, double y0, double y1, double flyY) {
+        org.jfree.data.xy.XYSeries series = new org.jfree.data.xy.XYSeries("s");
+        series.add(x0, y0); series.add(x1, y1);
+        org.jfree.chart.axis.NumberAxis time = new org.jfree.chart.axis.NumberAxis("t");
+        time.setAutoRangeIncludesZero(false);
+        org.jfree.chart.plot.XYPlot plot = new org.jfree.chart.plot.XYPlot(new org.jfree.data.xy.XYSeriesCollection(series),
+                time, new org.jfree.chart.axis.NumberAxis("v"), new XYLineAndShapeRenderer());
+        org.jfree.data.xy.XYSeries fly = new org.jfree.data.xy.XYSeries("f");
+        fly.add(x0, 0); fly.add(x1, flyY);
+        plot.setDataset(1, new org.jfree.data.xy.XYSeriesCollection(fly));
+        plot.setRangeAxis(1, new org.jfree.chart.axis.NumberAxis("fly"));
+        return new org.jfree.chart.ChartPanel(new org.jfree.chart.JFreeChart(plot));
     }
 }

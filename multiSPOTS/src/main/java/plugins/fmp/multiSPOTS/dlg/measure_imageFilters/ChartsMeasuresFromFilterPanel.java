@@ -22,6 +22,9 @@ public class ChartsMeasuresFromFilterPanel extends JPanel {
     }
 
     public void displayChartPanels(Experiment exp) { charts.displayChartPanels(exp); }
+    public void selectMeasure(SpotMeasurementMethod method, String quantity) {
+        if (charts != null) charts.selectMeasure(method, quantity);
+    }
     public void closeAllCharts() { if (charts != null) charts.closeAllCharts(); }
     public void showSpot(Experiment exp, SpotMeasurementMethod method, String quantity, Spot spot) {
         if (charts != null) charts.showSpot(exp, method, quantity, spot);

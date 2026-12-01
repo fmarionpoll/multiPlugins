@@ -83,12 +83,22 @@ public class OptionsPanel extends JPanel {
 		});
 
 		autoGraphSpotMeasuresCheckBox.addActionListener(e -> {
-			parent0.viewOptions.setAutoGraphSpotMeasures(autoGraphSpotMeasuresCheckBox.isSelected());
+			boolean on = autoGraphSpotMeasuresCheckBox.isSelected();
+			parent0.viewOptions.setAutoGraphSpotMeasures(on);
+			if (on && autoGraphKymoMeasuresCheckBox.isSelected()) {
+				autoGraphKymoMeasuresCheckBox.setSelected(false);
+				parent0.viewOptions.setAutoGraphKymoMeasures(false);
+			}
 			saveViewOptions();
 		});
 
 		autoGraphKymoMeasuresCheckBox.addActionListener(e -> {
-			parent0.viewOptions.setAutoGraphKymoMeasures(autoGraphKymoMeasuresCheckBox.isSelected());
+			boolean on = autoGraphKymoMeasuresCheckBox.isSelected();
+			parent0.viewOptions.setAutoGraphKymoMeasures(on);
+			if (on && autoGraphSpotMeasuresCheckBox.isSelected()) {
+				autoGraphSpotMeasuresCheckBox.setSelected(false);
+				parent0.viewOptions.setAutoGraphSpotMeasures(false);
+			}
 			saveViewOptions();
 		});
 

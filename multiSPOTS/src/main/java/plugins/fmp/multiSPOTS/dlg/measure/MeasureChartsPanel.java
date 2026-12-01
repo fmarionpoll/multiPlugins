@@ -4,6 +4,7 @@ import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.Rectangle2D;
+import java.nio.file.Paths;
 import java.util.*;
 import java.util.List;
 import javax.swing.*;
@@ -23,10 +24,23 @@ import org.jfree.chart.plot.ValueMarker;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
 import org.jfree.chart.plot.XYPlot;
 import org.jfree.chart.renderer.xy.XYLineAndShapeRenderer;
+import org.jfree.data.Range;
+import org.jfree.data.xy.XYDataset;
 import org.jfree.data.xy.XYSeriesCollection;
 import plugins.fmp.multiSPOTS.MultiSPOTS;
+import plugins.fmp.multiSPOTS.dlg.fractions.SpotFractionAggregateChart;
+import plugins.fmp.multiSPOTS.dlg.fractions.SpotFractionChart;
 import plugins.fmp.multiSPOTS.dlg.measure_imageFilters.AxisOptions;
 import plugins.fmp.multitools.experiment.Experiment;
+import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation;
+import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionCalculator;
+import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionData;
+import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan;
+import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionStore;
+import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation.Group;
+import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionCalculator.Input;
+import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionCalculator.Row;
+import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.Key;
 import plugins.fmp.multitools.experiment.cage.Cage;
 import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasurementMethod;
@@ -42,14 +56,20 @@ import plugins.fmp.multitools.tools.chart.SpotChartMeasures.Family;
 public class MeasureChartsPanel extends JPanel implements SequenceListener, ViewerListener {
     private static final long serialVersionUID = 1L;
     private final MultiSPOTS owner;
-    private final Family family;
+    enum ChartDisplay {
+        RAW("Raw data"), FRACTIONS("Fractions"), AGGREGATED("Aggregated fractions");
+        private final String label;
+        ChartDisplay(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+    }
     final JComboBox<Measure> measure;
+    final JComboBox<ChartDisplay> presentation = new JComboBox<>(ChartDisplay.values());
     final JComboBox<String> scope = new JComboBox<>(new String[] { "Experiment (all cages)", "Cage", "Selected spot(s)" });
     final JComboBox<Integer> cage = new JComboBox<>();
     final JComboBox<Spot> spotChoice = new JComboBox<>();
     private final JLabel cageCaption = new JLabel("Cage");
     private final JLabel spotCaption = new JLabel("Spot");
-    final JCheckBox flies = new JCheckBox("Show fly presence", true);
+    final JCheckBox flies = new JCheckBox("Show fly presence", false);
     private final JLabel status = new JLabel("Occlusions remain gaps. Calculate spot fractions provides ratios and aggregates.");
     private static final int CHART_BASE_WIDTH = 500;
     private static final int CHART_BASE_HEIGHT = 320;
@@ -68,8 +88,11 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
     JComboBox<Integer> chartCage;
     JComboBox<Spot> chartSpot;
     JLabel chartSpotCaption;
+    JComboBox<ChartDisplay> chartPresentation;
+    JCheckBox chartFlies;
     private IcyFrame frame;
     private ChartPanel activeChart;
+    private final List<ChartPanel> displayedCharts = new ArrayList<>();
     private AxisOptions axes;
     private static final Stroke FRAME_CURSOR = new BasicStroke(1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND,
             1f, new float[] { 1f, 3f }, 0f);
@@ -85,10 +108,16 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
     private boolean updating;
 
     public MeasureChartsPanel(MultiSPOTS owner, Family family) {
-        super(new BorderLayout()); this.owner = owner; this.family = family;
-        measure = new JComboBox<>(SpotAcquisitionCharts.measures(family).toArray(new Measure[0]));
+        super(new BorderLayout()); this.owner = owner;
+        measure = new JComboBox<>(catalog());
+        measure.setRenderer(measureRenderer());
+        for (int i = 0; i < measure.getItemCount(); i++) {
+            if (familyOf(measure.getItemAt(i)) == family) { measure.setSelectedIndex(i); break; }
+        }
+        presentation.setRenderer(presentationRenderer());
         JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
-        controls.add(new JLabel("Measure")); controls.add(measure); controls.add(flies);
+        controls.add(new JLabel("Measure")); controls.add(measure);
+        controls.add(new JLabel("Data")); controls.add(presentation); controls.add(flies);
         JPanel views = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
         cage.setRenderer(cageRenderer());
         spotChoice.setRenderer(spotRenderer());
@@ -102,14 +131,18 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         display.addActionListener(e -> displayChartPanels(selectedExperiment())); refresh.addActionListener(e -> displayChartPanels(selectedExperiment()));
         measure.addActionListener(e -> {
             Measure selected = (Measure) measure.getSelectedItem();
-            if (selected != null) flies.setEnabled(!selected.flyOnly);
+            if (selected != null) setFlyCheckboxEnabled(!selected.flyOnly);
+            repaintChoices();
             if (!updating) refreshIfDisplayed(chartExperiment());
         });
+        presentation.addActionListener(e -> { if (!updating) refreshIfDisplayed(chartExperiment()); });
         flies.addActionListener(e -> refreshIfDisplayed(chartExperiment()));
         scope.addActionListener(e -> {
             boolean oneCage = scope.getSelectedIndex() == 1, oneSpot = scope.getSelectedIndex() == 2;
             cageCaption.setVisible(oneCage || oneSpot); cage.setVisible(oneCage || oneSpot);
             spotCaption.setVisible(oneSpot); spotChoice.setVisible(oneSpot);
+            presentation.repaint();
+            if (chartPresentation != null) chartPresentation.repaint();
             if (updating) return;
             if (oneSpot) selectSpotForCurrentView(chartExperiment());
             refreshIfDisplayed(chartExperiment());
@@ -131,7 +164,8 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         });
         axis.addActionListener(e -> {
             if (activeChart == null) { status.setText("Display a chart first."); return; }
-            if (axes != null) axes.close(); axes = new AxisOptions(); axes.initialize(owner, () -> activeChart);
+            if (axes != null) axes.close(); axes = new AxisOptions();
+            axes.initialize(owner, () -> activeChart, this::axisTargets);
         });
     }
     private Experiment selectedExperiment() { return owner == null ? null : owner.expListComboLazy.getSelectedItem(); }
@@ -148,6 +182,11 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         } else {
             selected.addAll(exp.getSpots().getSpotList());
             if (scope.getSelectedIndex() == 1) selected.removeIf(s -> !Objects.equals(cage.getSelectedItem(), s.getProperties().getCageID()));
+        }
+        ChartDisplay shown = (ChartDisplay) presentation.getSelectedItem();
+        if (shown != null && shown != ChartDisplay.RAW) {
+            displayFractionCharts(exp, chosen, shown, single, experimentView, selected);
+            return;
         }
         Map<Integer, List<Spot>> groups = new TreeMap<>();
         for (Spot spot : selected) if (spot.getMethodMeasurements().get(chosen.method) != null
@@ -222,42 +261,233 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
             });
             charts.put(group.getKey(), panel); if (activeChart == null) activeChart = panel;
         }
+        String empty = single ? "No primary measurements for this spot."
+                : experimentView ? "No primary measurements for this experiment." : "No primary measurements for this cage.";
+        String band = parameterBand(chosen.label, SpotAcquisitionCharts.unit(selected, chosen, chosen.flyOnly));
+        String described = chosen.flyOnly ? "Fly evidence for this method; unknown values remain missing."
+                : flies.isSelected() ? "Valid observations only. Light gray dashed traces show this method's fly evidence."
+                : "Valid observations only; no normalization, smoothing or gap filling.";
+        finishDisplay(exp, single, experimentView, grid, charts, chartPx, band, empty, described);
+    }
+
+    private void displayFractionCharts(Experiment exp, Measure chosen, ChartDisplay mode, boolean single,
+            boolean experimentView, List<Spot> selected) {
+        plots.removeAll(); frameCursors.clear(); activeChart = null;
+        String band = parameterBand(chosen.label, mode == ChartDisplay.AGGREGATED ? "sum of fraction consumed" : "fraction consumed");
+        String described = mode == ChartDisplay.AGGREGATED
+                ? "Sum of fraction consumed for each stimulus group, using the saved fraction settings."
+                : "Fraction consumed for each spot, using the saved fraction settings.";
+        if (flies.isSelected()) described += " Light gray dashed traces show fly presence.";
+        if (!fractionChoiceAvailable(mode)) {
+            String message = fractionUnavailableMessage(mode);
+            finishDisplay(exp, single, experimentView, null, new TreeMap<Integer, ChartPanel>(), chartSize(chartScalePercent),
+                    band, message, message);
+            return;
+        }
+        List<Row> rows;
+        List<Group> groups;
+        try {
+            List<Input> inputs = SpotFractionData.fromSpots(exp.getSpots().getSpotList(), chosen.method);
+            SpotFractionPlan plan = savedPlan(exp, chosen.method).copy();
+            Key key = new Key(chosen.method, chosen.quantity, "");
+            rows = SpotFractionCalculator.calculate(inputs, key, plan);
+            groups = SpotFractionAggregation.build(inputs, rows, key, plan);
+        } catch (RuntimeException ex) {
+            String message = "Fractions could not be calculated for this measure.";
+            if (ex.getMessage() != null && !ex.getMessage().isEmpty()) message = message + " " + ex.getMessage();
+            finishDisplay(exp, single, experimentView, null, new TreeMap<Integer, ChartPanel>(), chartSize(chartScalePercent),
+                    band, message, message);
+            return;
+        }
+        Set<Integer> cageIds = new TreeSet<>();
+        List<Row> visibleRows = rowsInView(rows, single);
+        List<Group> visibleGroups = groupsInView(groups);
+        if (mode == ChartDisplay.AGGREGATED) for (Group group : visibleGroups) cageIds.add(group.cage);
+        else for (Row row : visibleRows) cageIds.add(row.input.cage);
+        Dimension screen = screenSize();
+        CageChartGrid grid = experimentView ? experimentGrid(exp, cageIds) : null;
+        if (experimentView && grid.columns > 0 && !honorChartScale) {
+            int fit = percentThatFits(grid.columns, grid.rows, chartScalePercent, screen);
+            if (fit != chartScalePercent) {
+                updating = true;
+                chartScalePercent = fit;
+                if (chartScale != null) chartScale.setValue(fit);
+                updating = false;
+            }
+        }
+        Dimension chartPx = experimentView ? experimentChartSize(chartScalePercent, screen) : chartSize(chartScalePercent);
+        float titleSize = experimentView ? Math.max(8f, 16f * chartPx.width / (float) CHART_BASE_WIDTH)
+                : Math.max(11f, 16f * chartScalePercent / 100f);
+        Map<Integer, ChartPanel> charts = new TreeMap<>();
+        boolean showFly = flies.isSelected();
+        if (mode == ChartDisplay.AGGREGATED) {
+            Map<Integer, List<Group>> byCage = new TreeMap<>();
+            for (Group group : visibleGroups) byCage.computeIfAbsent(group.cage, key -> new ArrayList<>()).add(group);
+            for (Map.Entry<Integer, List<Group>> entry : byCage.entrySet()) {
+                JFreeChart chart = SpotFractionAggregateChart.createCage(entry.getValue(),
+                        SpotFractionAggregation.Measure.SUM_CONSUMED, rows, showFly);
+                if (chart == null) continue;
+                ChartPanel panel = styledChart(chart, chartPx, experimentView, titleSize, spotsInCage(selected, entry.getKey()), chosen);
+                charts.put(entry.getKey(), panel);
+                if (activeChart == null) activeChart = panel;
+            }
+        } else if (single) {
+            if (!visibleRows.isEmpty()) {
+                Row row = visibleRows.get(0);
+                JFreeChart chart = SpotFractionChart.create(row, SpotFractionChart.View.FRACTION_CONSUMED, true, showFly);
+                ChartPanel panel = styledChart(chart, chartPx, experimentView, titleSize, selected, chosen);
+                charts.put(row.input.cage, panel);
+                activeChart = panel;
+            }
+        } else {
+            Map<Integer, List<Row>> byCage = new TreeMap<>();
+            for (Row row : visibleRows) byCage.computeIfAbsent(row.input.cage, key -> new ArrayList<>()).add(row);
+            for (Map.Entry<Integer, List<Row>> entry : byCage.entrySet()) {
+                JFreeChart chart = SpotFractionChart.createCage(entry.getValue(), SpotFractionChart.View.FRACTION_CONSUMED, true, showFly);
+                ChartPanel panel = styledChart(chart, chartPx, experimentView, titleSize, spotsInCage(selected, entry.getKey()), chosen);
+                charts.put(entry.getKey(), panel);
+                if (activeChart == null) activeChart = panel;
+            }
+        }
+        String empty = mode == ChartDisplay.AGGREGATED ? "No aggregated fractions for this view." : "No fractions for this measure.";
+        finishDisplay(exp, single, experimentView, grid, charts, chartPx, band, empty, described);
+    }
+
+    private void finishDisplay(Experiment exp, boolean single, boolean experimentView, CageChartGrid grid,
+            Map<Integer, ChartPanel> charts, Dimension chartPx, String band, String empty, String described) {
+        displayedCharts.clear();
+        displayedCharts.addAll(charts.values());
+        if (experimentView) lockSharedScales(displayedCharts);
         placeCharts(experimentView ? grid : null, charts, chartPx);
         if (activeChart == null && !single && (frame == null || !frame.isVisible())) {
             if (frame != null) frame.setVisible(false);
-            status.setText("No primary measurements for this view. Collect or load the method's primary measurements."); return;
+            status.setText(empty);
+            return;
         }
-        String empty = single ? "No primary measurements for this spot."
-                : experimentView ? "No primary measurements for this experiment." : "No primary measurements for this cage.";
         if (activeChart == null) plots.add(new JLabel(empty));
-        String band = parameterBand(chosen.label, SpotAcquisitionCharts.unit(selected, chosen, chosen.flyOnly));
+        String title = chartWindowTitle(scope.getSelectedIndex());
         if (frame == null || !frame.isVisible()) {
             if (frame != null) frame.dispose();
-            frame = new IcyFrame(family.label + " — Measurements with gaps", true, true, true, true);
+            frame = new IcyFrame(title, true, true, true, true);
             frame.setLayout(new BorderLayout());
             frame.add(chartHeader(band), BorderLayout.NORTH);
             frame.add(new JScrollPane(plots), BorderLayout.CENTER);
             frame.setSize(1050, 650);
             frame.addToDesktopPane(); frame.center();
-        } else if (measureBand != null) measureBand.setText(band);
+        } else {
+            frame.setTitle(title);
+            if (measureBand != null) measureBand.setText(band);
+        }
         mirrorNavigationToChart();
         frame.setVisible(true); plots.revalidate(); plots.repaint();
-        if (activeChart == null) {
-            status.setText(empty);
-            listen(exp.getSeqCamData() == null ? null : exp.getSeqCamData().getSequence());
-            return;
-        }
-        status.setText(chosen.flyOnly ? "Fly evidence for this method; unknown values remain missing."
-                : flies.isSelected() ? "Valid observations only. Light gray dashed traces show this method's fly evidence."
-                : "Valid observations only; no normalization, smoothing or gap filling.");
+        status.setText(activeChart == null ? empty : described);
         listen(exp.getSeqCamData() == null ? null : exp.getSeqCamData().getSequence());
+    }
+
+    private ChartPanel styledChart(JFreeChart chart, Dimension size, boolean experimentView, float titleSize,
+            List<Spot> spots, Measure chosen) {
+        if (experimentView) fitChartText(chart, titleSize);
+        else if (chart.getTitle() != null)
+            chart.getTitle().setFont(JFreeChart.DEFAULT_TITLE_FONT.deriveFont(Font.BOLD, titleSize));
+        ChartPanel panel = new ChartPanel(chart);
+        panel.setPreferredSize(size);
+        panel.setMinimumDrawWidth(size.width); panel.setMinimumDrawHeight(size.height);
+        panel.setMaximumDrawWidth(Math.max(size.width, 1024)); panel.setMaximumDrawHeight(Math.max(size.height, 768));
+        if (chart.getPlot() instanceof XYPlot && !(chart.getPlot() instanceof CombinedDomainXYPlot)) {
+            ValueMarker cursor = new ValueMarker(Double.NaN, Color.BLACK, FRAME_CURSOR);
+            cursor.setAlpha(0f);
+            chart.getXYPlot().addDomainMarker(cursor);
+            frameCursors.add(cursor);
+            installCursorDrag(panel, cursor);
+            panel.addChartMouseListener(new ChartMouseListener() {
+                @Override public void chartMouseMoved(ChartMouseEvent event) {
+                    if (draggingCursor || event.getTrigger() == null) return;
+                    boolean near = nearVerticalCursor(event.getTrigger().getX(), markerScreenX(panel, cursor));
+                    panel.setCursor(Cursor.getPredefinedCursor(near ? Cursor.E_RESIZE_CURSOR : Cursor.DEFAULT_CURSOR));
+                }
+                @Override public void chartMouseClicked(ChartMouseEvent event) {
+                    activeChart = panel;
+                    if (cursorGesture) return;
+                    if (owner == null || event.getTrigger() == null || event.getTrigger().getButton() != MouseEvent.BUTTON1
+                            || !(event.getEntity() instanceof XYItemEntity)) return;
+                    XYItemEntity item = (XYItemEntity) event.getEntity();
+                    Spot spot = spotNamed(spots, item.getDataset().getSeriesKey(item.getSeriesIndex()).toString());
+                    if (spot == null) return;
+                    focusClickedSample(current != null ? current : selectedExperiment(), spot, chosen.method,
+                            ChartCamFrameNavigation.getTimeMinutesFromXYItem(item));
+                    owner.dlgSpots.onMeasureChartSpotClicked(spot);
+                }
+            });
+        }
+        return panel;
+    }
+
+    private static Spot spotNamed(List<Spot> spots, String key) {
+        if (spots == null || key == null) return null;
+        for (Spot spot : spots) {
+            String name = spot.getName();
+            if (name != null && (name.equals(key) || key.startsWith(name + " "))) return spot;
+        }
+        return null;
+    }
+
+    private List<Row> rowsInView(List<Row> rows, boolean single) {
+        List<Row> kept = new ArrayList<>();
+        Integer cageId = (Integer) cage.getSelectedItem();
+        Spot spot = spotChoice.getSelectedItem() instanceof Spot ? (Spot) spotChoice.getSelectedItem() : null;
+        for (Row row : rows) {
+            if (row.excluded) continue;
+            if (single) {
+                if (spot != null && Objects.equals(spot.getName(), row.input.name)) kept.add(row);
+            } else if (scope.getSelectedIndex() == 1) {
+                if (cageId != null && cageId.intValue() == row.input.cage) kept.add(row);
+            } else kept.add(row);
+        }
+        return kept;
+    }
+
+    private List<Group> groupsInView(List<Group> groups) {
+        if (scope.getSelectedIndex() != 1) return groups;
+        Integer cageId = (Integer) cage.getSelectedItem();
+        List<Group> kept = new ArrayList<>();
+        for (Group group : groups) if (cageId != null && cageId.intValue() == group.cage) kept.add(group);
+        return kept;
+    }
+
+    private SpotFractionPlan savedPlan(Experiment exp, SpotMeasurementMethod method) {
+        try {
+            String directory = exp.getSpotMeasurementsDirectory(method);
+            if (directory == null || directory.isEmpty()) return new SpotFractionPlan();
+            return SpotFractionStore.read(Paths.get(directory));
+        } catch (Exception ex) {
+            return new SpotFractionPlan();
+        }
+    }
+
+    private boolean fractionChoiceAvailable(ChartDisplay choice) {
+        if (choice == null || choice == ChartDisplay.RAW) return true;
+        Measure selected = (Measure) measure.getSelectedItem();
+        if (selected == null || selected.flyOnly || "background".equals(selected.quantity)) return false;
+        Experiment exp = chartExperiment();
+        if (exp != null && !hasSamples(exp, selected)) return false;
+        return choice != ChartDisplay.AGGREGATED || scope.getSelectedIndex() != 2;
+    }
+
+    private String fractionUnavailableMessage(ChartDisplay choice) {
+        Measure selected = (Measure) measure.getSelectedItem();
+        if (selected != null && (selected.flyOnly || "background".equals(selected.quantity)))
+            return "This measure has no fractions. Raw data is still available.";
+        if (choice == ChartDisplay.AGGREGATED && scope.getSelectedIndex() == 2)
+            return "Aggregated fractions are shown for a cage or the whole experiment.";
+        return "No samples for this measure.";
     }
     public void refreshIfDisplayed(Experiment exp) { if (frame != null && frame.isVisible()) displayChartPanels(exp); }
     public void refreshVisibleCharts() { refreshIfDisplayed(selectedExperiment()); }
     public void closeAllCharts() {
         if (axes != null) axes.close(); axes = null;
         if (frame != null) frame.dispose(); frame = null; measureBand = null; navRow = null;
-        chartMeasure = null; chartScope = null; chartCageCaption = null; chartCage = null; chartSpot = null; chartSpotCaption = null; chartScale = null; activeChart = null;
+        chartMeasure = null; chartPresentation = null; chartScope = null; chartCageCaption = null; chartCage = null; chartSpot = null; chartSpotCaption = null; chartFlies = null; chartScale = null; activeChart = null;
+        displayedCharts.clear();
         cursorGesture = false; draggingCursor = false; listen(null);
     }
     private void listen(Sequence sequence) {
@@ -419,9 +649,14 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         navRow.setOpaque(false);
         navRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         chartMeasure = new JComboBox<>();
+        chartMeasure.setRenderer(measureRenderer());
         for (int i = 0; i < measure.getItemCount(); i++) chartMeasure.addItem(measure.getItemAt(i));
         chartMeasure.setSelectedItem(measure.getSelectedItem());
         chartMeasure.addActionListener(e -> { if (!updating) measure.setSelectedItem(chartMeasure.getSelectedItem()); });
+        chartPresentation = new JComboBox<>(ChartDisplay.values());
+        chartPresentation.setRenderer(presentationRenderer());
+        chartPresentation.setSelectedItem(presentation.getSelectedItem());
+        chartPresentation.addActionListener(e -> { if (!updating) presentation.setSelectedItem(chartPresentation.getSelectedItem()); });
         chartScope = new JComboBox<>(new String[] { "Experiment (all cages)", "Cage", "Selected spot(s)" });
         chartScope.setSelectedIndex(scope.getSelectedIndex());
         chartScope.addActionListener(e -> { if (!updating) scope.setSelectedIndex(chartScope.getSelectedIndex()); });
@@ -439,7 +674,13 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         JPanel measureRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         measureRow.setOpaque(false);
         measureRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        chartFlies = new JCheckBox(flies.getText());
+        chartFlies.setModel(flies.getModel());
+        chartFlies.setOpaque(false);
+        Measure shown = (Measure) measure.getSelectedItem();
+        chartFlies.setEnabled(shown == null || !shown.flyOnly);
         measureRow.add(new JLabel("Measure")); measureRow.add(chartMeasure);
+        measureRow.add(new JLabel("Data")); measureRow.add(chartPresentation); measureRow.add(chartFlies);
         header.add(measureRow);
         navRow.add(new JLabel("View")); navRow.add(chartScope);
         navRow.add(chartCageCaption); navRow.add(chartCage);
@@ -448,6 +689,11 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         applyChartPickers(navRow, chartCageCaption, chartCage, chartSpotCaption, chartSpot, scope.getSelectedIndex());
         header.add(navRow);
         return header;
+    }
+
+    private void setFlyCheckboxEnabled(boolean enabled) {
+        flies.setEnabled(enabled);
+        if (chartFlies != null) chartFlies.setEnabled(enabled);
     }
 
     private Experiment chartExperiment() { return current != null ? current : selectedExperiment(); }
@@ -463,6 +709,179 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
                 if (spot != null && spot.getProperties() != null) ids.add(spot.getProperties().getCageID());
             for (int id : ids) cage.addItem(id);
         } finally { updating = false; }
+        repaintChoices();
+    }
+
+    private void repaintChoices() {
+        measure.repaint();
+        presentation.repaint();
+        if (chartMeasure != null) chartMeasure.repaint();
+        if (chartPresentation != null) chartPresentation.repaint();
+    }
+
+    private List<ChartPanel> axisTargets() {
+        if (scope.getSelectedIndex() == 0 && !displayedCharts.isEmpty()) return new ArrayList<>(displayedCharts);
+        return activeChart == null ? Collections.emptyList() : Collections.singletonList(activeChart);
+    }
+
+    private ListCellRenderer<? super Measure> measureRenderer() {
+        return new DefaultListCellRenderer() {
+            private static final long serialVersionUID = 1L;
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
+                Component rendered = super.getListCellRendererComponent(list, value, index, selected, focus);
+                if (value instanceof Measure && rendered instanceof JLabel)
+                    ((JLabel) rendered).setText(familyOf((Measure) value).label + " - " + ((Measure) value).label);
+                boolean available = !(value instanceof Measure) || chartExperiment() == null || hasSamples(chartExperiment(), (Measure) value);
+                if (!selected) rendered.setForeground(available ? list.getForeground() : Color.GRAY);
+                return rendered;
+            }
+        };
+    }
+
+    private ListCellRenderer<? super ChartDisplay> presentationRenderer() {
+        return new DefaultListCellRenderer() {
+            private static final long serialVersionUID = 1L;
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
+                Component rendered = super.getListCellRendererComponent(list, value, index, selected, focus);
+                boolean available = !(value instanceof ChartDisplay) || fractionChoiceAvailable((ChartDisplay) value);
+                if (!selected) rendered.setForeground(available ? list.getForeground() : Color.GRAY);
+                return rendered;
+            }
+        };
+    }
+
+    private static Measure[] catalog() {
+        List<Measure> all = new ArrayList<>();
+        for (Family family : Family.values()) for (Measure measure : SpotAcquisitionCharts.measures(family))
+            if (!measure.flyOnly) all.add(measure);
+        return all.toArray(new Measure[0]);
+    }
+
+    static Family familyOf(Measure measure) {
+        if (measure != null && measure.method == SpotMeasurementMethod.COLOR) return Family.COLORS;
+        if (measure != null && measure.method != SpotMeasurementMethod.FILTER) return Family.LINES;
+        return Family.FILTER;
+    }
+
+    /** A measure is available when this experiment has collected that series. */
+    public static boolean hasSamples(Experiment exp, Measure measure) {
+        if (measure == null) return false;
+        if (measure.flyOnly) return flySamples(exp, measure.method);
+        return quantityHasSamples(exp, measure.method, measure.quantity);
+    }
+
+    public static boolean methodHasSamples(Experiment exp, SpotMeasurementMethod method) {
+        if (exp == null || method == null || exp.getSpots() == null) return false;
+        for (Spot spot : exp.getSpots().getSpotList())
+            if (spot != null && spot.getMethodMeasurements().get(method) != null) return true;
+        return false;
+    }
+
+    public static boolean quantityHasSamples(Experiment exp, SpotMeasurementMethod method, String quantity) {
+        if (exp == null || method == null || quantity == null || exp.getSpots() == null) return false;
+        for (Spot spot : exp.getSpots().getSpotList()) {
+            if (spot == null) continue;
+            SpotMethodResult result = spot.getMethodMeasurements().get(method);
+            if (result != null && result.getQuantities().containsKey(quantity)) return true;
+        }
+        return false;
+    }
+
+    private static boolean flySamples(Experiment exp, SpotMeasurementMethod method) {
+        if (exp == null || method == null || exp.getSpots() == null) return false;
+        for (Spot spot : exp.getSpots().getSpotList()) {
+            if (spot == null) continue;
+            SpotMethodResult result = spot.getMethodMeasurements().get(method);
+            if (result != null && result.getFlyEvidence() != null && result.getFlyEvidence().length > 0) return true;
+        }
+        return false;
+    }
+
+    /** Give every cage subplot the same time scale and the same value scale. */
+    public static void lockSharedScales(Collection<ChartPanel> panels) {
+        Extent domain = new Extent(), primary = new Extent(), fly = new Extent();
+        List<XYPlot> plots = new ArrayList<>();
+        if (panels != null) for (ChartPanel panel : panels) {
+            XYPlot plot = plotOf(panel);
+            if (plot == null) continue;
+            plots.add(plot);
+            collectExtents(plot, domain, primary, fly);
+        }
+        Range x = pad(domain, false), y = pad(primary, true), flyRange = pad(fly, true);
+        for (XYPlot plot : plots) applyShared(plot, x, y, flyRange);
+    }
+
+    private static XYPlot plotOf(ChartPanel panel) {
+        if (panel == null || panel.getChart() == null || !(panel.getChart().getPlot() instanceof XYPlot)) return null;
+        return panel.getChart().getXYPlot();
+    }
+
+    private static void collectExtents(XYPlot plot, Extent domain, Extent primary, Extent fly) {
+        if (plot instanceof CombinedDomainXYPlot) {
+            int childIndex = 0;
+            for (Object child : ((CombinedDomainXYPlot) plot).getSubplots()) {
+                XYPlot subplot = (XYPlot) child;
+                includeX(domain, subplot);
+                if (childIndex == 0) includeY(primary, subplot.getDataset(0));
+                if (childIndex == 0 && subplot.getRangeAxis(1) != null) includeY(fly, subplot.getDataset(1));
+                childIndex++;
+            }
+            return;
+        }
+        includeX(domain, plot);
+        includeY(primary, plot.getDataset(0));
+        if (plot.getRangeAxis(1) != null) includeY(fly, plot.getDataset(1));
+    }
+
+    private static void includeX(Extent extent, XYPlot plot) {
+        for (int dataset = 0; dataset < plot.getDatasetCount(); dataset++) include(extent, plot.getDataset(dataset), true);
+    }
+
+    private static void includeY(Extent extent, XYDataset dataset) { include(extent, dataset, false); }
+
+    private static void include(Extent extent, XYDataset dataset, boolean domainValue) {
+        if (dataset == null) return;
+        for (int series = 0; series < dataset.getSeriesCount(); series++)
+            for (int item = 0; item < dataset.getItemCount(series); item++) {
+                double value = domainValue ? dataset.getXValue(series, item) : dataset.getYValue(series, item);
+                if (Double.isFinite(value)) extent.add(value);
+            }
+    }
+
+    private static Range pad(Extent extent, boolean includeZero) {
+        if (!extent.present()) return null;
+        double min = extent.min, max = extent.max;
+        if (includeZero) { min = Math.min(min, 0); max = Math.max(max, 0); }
+        double span = max - min;
+        double margin = span == 0 ? (Math.abs(max) > 0 ? Math.abs(max) * 0.05 : 0.5) : span * 0.05;
+        return new Range(min - margin, max + margin);
+    }
+
+    private static void applyShared(XYPlot plot, Range domainRange, Range primary, Range fly) {
+        if (plot instanceof CombinedDomainXYPlot) {
+            setLockedRange(plot.getDomainAxis(), domainRange);
+            Object first = ((CombinedDomainXYPlot) plot).getSubplots().isEmpty() ? null : ((CombinedDomainXYPlot) plot).getSubplots().get(0);
+            if (first instanceof XYPlot) {
+                setLockedRange(((XYPlot) first).getRangeAxis(), primary);
+                if (((XYPlot) first).getRangeAxis(1) != null) setLockedRange(((XYPlot) first).getRangeAxis(1), fly);
+            }
+            return;
+        }
+        setLockedRange(plot.getDomainAxis(), domainRange);
+        setLockedRange(plot.getRangeAxis(), primary);
+        if (plot.getRangeAxis(1) != null) setLockedRange(plot.getRangeAxis(1), fly);
+    }
+
+    private static void setLockedRange(org.jfree.chart.axis.ValueAxis axis, Range range) {
+        if (axis == null || range == null) return;
+        axis.setAutoRange(false);
+        axis.setRange(range);
+    }
+
+    private static final class Extent {
+        private double min = Double.POSITIVE_INFINITY, max = Double.NEGATIVE_INFINITY;
+        void add(double value) { min = Math.min(min, value); max = Math.max(max, value); }
+        boolean present() { return min <= max; }
     }
 
     void selectSpotForCurrentView(Experiment exp) {
@@ -504,6 +923,15 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         Experiment exp = chartExperiment();
         if (exp != null) SpotChartRoiFocus.moveViewerToSpotTAndSelectRoi(exp.getSeqCamData(), spot);
         if (owner != null) owner.dlgSpots.onMeasureChartSpotClicked(spot);
+    }
+
+    /** Select this acquisition series and keep the current experiment, cage, or spot view. */
+    public boolean selectMeasure(SpotMeasurementMethod method, String quantity) {
+        if (quantity == null) return false;
+        Measure match = measureFor(method, quantity);
+        if (match == null || !quantity.equals(match.quantity)) return false;
+        if (match != measure.getSelectedItem()) measure.setSelectedItem(match);
+        return true;
     }
 
     /**
@@ -564,6 +992,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         updating = true;
         try {
             chartMeasure.setSelectedItem(measure.getSelectedItem());
+            if (chartPresentation != null) chartPresentation.setSelectedItem(presentation.getSelectedItem());
             chartScope.setSelectedIndex(scope.getSelectedIndex());
             chartCage.removeAllItems();
             for (int i = 0; i < cage.getItemCount(); i++) chartCage.addItem(cage.getItemAt(i));
@@ -683,6 +1112,13 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
     }
 
     static String cageTitle(int cageId) { return "Cage " + cageId; }
+
+    /** Window title names the view. The selected measurement stays in the header inside the window. */
+    static String chartWindowTitle(int scopeIndex) {
+        if (scopeIndex == 2) return "Single spot measure";
+        if (scopeIndex == 1) return "Cage measures";
+        return "Experiment measures";
+    }
 
     static String parameterBand(String label, String unit) {
         if (unit == null || unit.trim().isEmpty()) return label;

@@ -25,7 +25,7 @@ final class FractionChartsPanel extends JPanel {
     final JComboBox<String> scope = new JComboBox<>(new String[] { "Experiment (all cages)", "Cage", "Selected spot(s)" });
     final JComboBox<Integer> cage = new JComboBox<>();
     final JComboBox<String> spot = new JComboBox<>();
-    final JCheckBox flies = new JCheckBox("Show fly presence", true);
+    final JCheckBox flies = new JCheckBox("Show fly presence", false);
     final JSlider chartScale = new JSlider(30, 100, 40);
     final ChartPanel chart = new ChartPanel(null);
     final JPanel plots = new JPanel(new GridLayout(0, 2, 4, 4));
@@ -38,6 +38,16 @@ final class FractionChartsPanel extends JPanel {
         super(new BorderLayout());
         this.workspace = workspace;
         scope.setSelectedIndex(2);
+        mode.setRenderer(new javax.swing.DefaultListCellRenderer() {
+            private static final long serialVersionUID = 1L;
+            @Override public java.awt.Component getListCellRendererComponent(javax.swing.JList<?> list, Object value, int index,
+                    boolean selected, boolean focus) {
+                java.awt.Component rendered = super.getListCellRendererComponent(list, value, index, selected, focus);
+                boolean offered = !("Aggregated fractions".equals(value) && scope.getSelectedIndex() == 2);
+                if (!selected) rendered.setForeground(offered ? list.getForeground() : java.awt.Color.GRAY);
+                return rendered;
+            }
+        });
         add(controls(), BorderLayout.NORTH);
         add(status, BorderLayout.SOUTH);
         mode.addActionListener(e -> refreshChart());
@@ -122,8 +132,17 @@ final class FractionChartsPanel extends JPanel {
         double lowX = ((Number) xMin.getValue()).doubleValue(), highX = ((Number) xMax.getValue()).doubleValue();
         double lowY = ((Number) yMin.getValue()).doubleValue(), highY = ((Number) yMax.getValue()).doubleValue();
         if (lowX >= highX || lowY >= highY) { status.setText("Each axis minimum must be smaller than its maximum."); return; }
-        plot.getDomainAxis().setRange(lowX, highX);
-        ranges.get(axis.getSelectedIndex()).setRange(lowY, highY);
+        int axisIndex = axis.getSelectedIndex();
+        for (ChartPanel panel : scope.getSelectedIndex() == 0 ? chartPanels(plots) : java.util.Collections.singletonList(activeChart)) {
+            if (panel == null || panel.getChart() == null) continue;
+            XYPlot target = panel.getChart().getXYPlot();
+            java.util.List<ValueAxis> targetRanges = new java.util.ArrayList<>();
+            if (target instanceof CombinedDomainXYPlot) {
+                for (Object child : ((CombinedDomainXYPlot) target).getSubplots()) addRangeAxes(targetRanges, (XYPlot) child);
+            } else addRangeAxes(targetRanges, target);
+            target.getDomainAxis().setRange(lowX, highX);
+            if (axisIndex < targetRanges.size()) targetRanges.get(axisIndex).setRange(lowY, highY);
+        }
     }
 
     private static JSpinner bound(double value) { return new JSpinner(new SpinnerNumberModel(value, -1e15, 1e15, .1)); }
@@ -158,9 +177,16 @@ final class FractionChartsPanel extends JPanel {
             org.jfree.chart.JFreeChart selected = workspace.fractionChart(false, flies.isSelected());
             if (selected != null) { charts.add(selected); cageIds.add((Integer) cage.getSelectedItem()); }
         } else if (aggregated) {
-            for (Group group : workspace.fractionGroups()) if (scope.getSelectedIndex() == 0 || Objects.equals(cage.getSelectedItem(), group.cage)) {
-                charts.add(SpotFractionAggregateChart.create(group, (plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation.Measure) workspace.aggregateMeasure.getSelectedItem(), workspace.fractionRows(), flies.isSelected()));
-                cageIds.add(group.cage);
+            Map<Integer, java.util.List<Group>> groupsByCage = new TreeMap<>();
+            for (Group group : workspace.fractionGroups()) if (scope.getSelectedIndex() == 0 || Objects.equals(cage.getSelectedItem(), group.cage))
+                groupsByCage.computeIfAbsent(group.cage, key -> new ArrayList<>()).add(group);
+            plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation.Measure aggregate =
+                    (plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation.Measure) workspace.aggregateMeasure.getSelectedItem();
+            for (java.util.List<Group> groups : groupsByCage.values()) {
+                org.jfree.chart.JFreeChart cageChart = SpotFractionAggregateChart.createCage(groups, aggregate, workspace.fractionRows(), flies.isSelected());
+                if (cageChart == null) continue;
+                charts.add(cageChart);
+                cageIds.add(groups.get(0).cage);
             }
         } else {
             Map<Integer, java.util.List<Row>> byCage = new TreeMap<>();
@@ -186,15 +212,26 @@ final class FractionChartsPanel extends JPanel {
             byCage.computeIfAbsent(cageIds.get(i), key -> new ArrayList<>()).add(panel);
         }
         placeCharts(plots, experiment ? workspace.fractionExperiment() : null, byCage, chartSize, experiment);
+        if (experiment) MeasureChartsPanel.lockSharedScales(chartPanels(plots));
         activeChart = chart;
         plots.revalidate(); plots.repaint();
         status.setText(chart.getChart() == null ? "No fraction chart available. Display chart calculates the selected method; review unresolved references in the workspace."
-                : aggregated ? "Aggregates by cage, stimulus and concentration. Missing contributors remain visible in coverage."
+                : aggregated ? "One aggregate per cage. Stimulus groups are series of the selected sum or mean."
                 : single ? "Individual spot fractions. User declarations and estimates are labelled on the chart."
                 : "Individual fractions for all spots in each cage. Dashed traces are user declarations or estimates.");
     }
 
     private ChartPanel activeChart = chart;
+
+    private static java.util.List<ChartPanel> chartPanels(java.awt.Container root) {
+        java.util.List<ChartPanel> panels = new ArrayList<>();
+        if (root == null) return panels;
+        for (java.awt.Component child : root.getComponents()) {
+            if (child instanceof ChartPanel) panels.add((ChartPanel) child);
+            else if (child instanceof java.awt.Container) panels.addAll(chartPanels((java.awt.Container) child));
+        }
+        return panels;
+    }
 
     /** Use the measurement chart's physical cage map; multiple aggregate groups stay inside their cage cell. */
     static void placeCharts(JPanel target, Experiment experiment, Map<Integer, java.util.List<ChartPanel>> charts,
