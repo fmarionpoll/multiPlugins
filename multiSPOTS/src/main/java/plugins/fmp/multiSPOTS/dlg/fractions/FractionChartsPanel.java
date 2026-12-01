@@ -13,6 +13,9 @@ import org.jfree.chart.plot.XYPlot;
 import icy.gui.frame.IcyFrame;
 import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionCalculator.Row;
 import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation.Group;
+import plugins.fmp.multitools.experiment.Experiment;
+import plugins.fmp.multiSPOTS.dlg.measure.MeasureChartsPanel;
+import plugins.fmp.multiSPOTS.dlg.measure.MeasureChartsPanel.CageChartGrid;
 
 /** Direct fraction chart entry point. Selectors and charts share the calculation workspace's working state. */
 final class FractionChartsPanel extends JPanel {
@@ -23,6 +26,7 @@ final class FractionChartsPanel extends JPanel {
     final JComboBox<Integer> cage = new JComboBox<>();
     final JComboBox<String> spot = new JComboBox<>();
     final JCheckBox flies = new JCheckBox("Show fly presence", true);
+    final JSlider chartScale = new JSlider(30, 100, 40);
     final ChartPanel chart = new ChartPanel(null);
     final JPanel plots = new JPanel(new GridLayout(0, 2, 4, 4));
     private boolean syncing;
@@ -39,6 +43,7 @@ final class FractionChartsPanel extends JPanel {
         mode.addActionListener(e -> refreshChart());
         scope.addActionListener(e -> refreshChart());
         flies.addActionListener(e -> refreshChart());
+        chartScale.addChangeListener(e -> { if (!chartScale.getValueIsAdjusting()) refreshChart(); });
         cage.addActionListener(e -> {
             if (syncing) return;
             if (scope.getSelectedIndex() == 2) {
@@ -85,7 +90,10 @@ final class FractionChartsPanel extends JPanel {
         JButton show = new JButton("Display chart"), refresh = new JButton("Refresh"), axis = new JButton("Axis options");
         show.addActionListener(e -> display(false)); refresh.addActionListener(e -> display(true));
         axis.addActionListener(e -> axisOptions());
-        rows.add(row(flyToggle, show, refresh, axis));
+        JSlider size = new JSlider(chartScale.getModel()); size.setPreferredSize(new Dimension(100, 24));
+        JLabel percent = new JLabel(chartScale.getValue() + "%");
+        chartScale.addChangeListener(e -> percent.setText(chartScale.getValue() + "%"));
+        rows.add(row(flyToggle, show, refresh, axis, new JLabel("Chart size"), size, percent));
         return rows;
     }
 
@@ -145,27 +153,39 @@ final class FractionChartsPanel extends JPanel {
         syncChoices();
         boolean single = scope.getSelectedIndex() == 2, aggregated = !single && mode.getSelectedIndex() == 1;
         java.util.List<org.jfree.chart.JFreeChart> charts = new ArrayList<>();
+        java.util.List<Integer> cageIds = new ArrayList<>();
         if (single) {
             org.jfree.chart.JFreeChart selected = workspace.fractionChart(false, flies.isSelected());
-            if (selected != null) charts.add(selected);
+            if (selected != null) { charts.add(selected); cageIds.add((Integer) cage.getSelectedItem()); }
         } else if (aggregated) {
-            for (Group group : workspace.fractionGroups()) if (scope.getSelectedIndex() == 0 || Objects.equals(cage.getSelectedItem(), group.cage))
+            for (Group group : workspace.fractionGroups()) if (scope.getSelectedIndex() == 0 || Objects.equals(cage.getSelectedItem(), group.cage)) {
                 charts.add(SpotFractionAggregateChart.create(group, (plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation.Measure) workspace.aggregateMeasure.getSelectedItem(), workspace.fractionRows(), flies.isSelected()));
+                cageIds.add(group.cage);
+            }
         } else {
             Map<Integer, java.util.List<Row>> byCage = new TreeMap<>();
             for (Row row : workspace.fractionRows()) if (scope.getSelectedIndex() == 0 || Objects.equals(cage.getSelectedItem(), row.input.cage))
                 byCage.computeIfAbsent(row.input.cage, key -> new ArrayList<>()).add(row);
-            for (java.util.List<Row> rows : byCage.values()) charts.add(SpotFractionChart.createCage(rows,
+            for (java.util.List<Row> rows : byCage.values()) {
+                charts.add(SpotFractionChart.createCage(rows,
                     (SpotFractionChart.View) workspace.view.getSelectedItem(), workspace.connectSimilar.isSelected(), flies.isSelected()));
+                cageIds.add(rows.get(0).input.cage);
+            }
         }
-        plots.removeAll(); plots.setLayout(new GridLayout(0, charts.size() > 1 ? 2 : 1, 4, 4));
+        boolean experiment = scope.getSelectedIndex() == 0;
+        Dimension screen = java.awt.GraphicsEnvironment.isHeadless() ? new Dimension(1920, 1080) : java.awt.Toolkit.getDefaultToolkit().getScreenSize();
+        Dimension chartSize = experiment ? MeasureChartsPanel.experimentChartSize(chartScale.getValue(), screen) : MeasureChartsPanel.chartSize(chartScale.getValue());
+        Map<Integer, java.util.List<ChartPanel>> byCage = new TreeMap<>();
         chart.setChart(charts.isEmpty() ? null : charts.get(0));
         for (int i = 0; i < charts.size(); i++) {
             ChartPanel panel = i == 0 ? chart : new ChartPanel(charts.get(i));
-            panel.setPreferredSize(new Dimension(charts.size() > 1 ? 500 : 900, charts.size() > 1 ? 350 : 560));
+            panel.setPreferredSize(chartSize);
+            panel.setMinimumDrawWidth(chartSize.width); panel.setMinimumDrawHeight(chartSize.height);
+            if (experiment) MeasureChartsPanel.fitChartText(panel.getChart(), Math.max(8f, 16f * chartSize.width / 500f));
             if (i > 0) panel.addMouseListener(new java.awt.event.MouseAdapter() { @Override public void mousePressed(java.awt.event.MouseEvent e) { activeChart = panel; } });
-            plots.add(panel);
+            byCage.computeIfAbsent(cageIds.get(i), key -> new ArrayList<>()).add(panel);
         }
+        placeCharts(plots, experiment ? workspace.fractionExperiment() : null, byCage, chartSize, experiment);
         activeChart = chart;
         plots.revalidate(); plots.repaint();
         status.setText(chart.getChart() == null ? "No fraction chart available. Display chart calculates the selected method; review unresolved references in the workspace."
@@ -175,6 +195,31 @@ final class FractionChartsPanel extends JPanel {
     }
 
     private ChartPanel activeChart = chart;
+
+    /** Use the measurement chart's physical cage map; multiple aggregate groups stay inside their cage cell. */
+    static void placeCharts(JPanel target, Experiment experiment, Map<Integer, java.util.List<ChartPanel>> charts,
+            Dimension size, boolean physical) {
+        target.removeAll();
+        CageChartGrid grid = physical ? MeasureChartsPanel.experimentGrid(experiment, charts.keySet()) : null;
+        if (grid != null && grid.rows > 0 && grid.columns > 0) {
+            target.setLayout(new GridLayout(grid.rows, grid.columns, 4, 4));
+            for (int r = 0; r < grid.rows; r++) for (int c = 0; c < grid.columns; c++)
+                target.add(cageCell(charts.get(grid.ids[r][c]), size));
+        } else {
+            target.setLayout(new GridLayout(0, 1, 4, 4));
+            for (java.util.List<ChartPanel> panels : charts.values()) for (ChartPanel panel : panels) target.add(panel);
+        }
+    }
+
+    private static JComponent cageCell(java.util.List<ChartPanel> panels, Dimension size) {
+        if (panels != null && panels.size() == 1) return panels.get(0);
+        JPanel cell = new JPanel(new GridLayout(0, 1, 4, 4)); cell.setOpaque(false); cell.setPreferredSize(size);
+        if (panels != null) {
+            for (ChartPanel panel : panels) cell.add(panel);
+            cell.setPreferredSize(new Dimension(size.width, size.height * panels.size() + 4 * (panels.size() - 1)));
+        }
+        return cell;
+    }
 
     private void syncChoices() {
         syncing = true;

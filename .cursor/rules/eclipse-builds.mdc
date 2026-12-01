@@ -1,0 +1,12 @@
+---
+description: Compilation and builds are handled by the user in Eclipse
+alwaysApply: true
+---
+
+# Compilation and builds
+
+- This rule applies throughout the multiPlugins repository.
+- The user handles compilation and builds in Eclipse.
+- Do not run compilation, Maven commands (including test, package, install, or clean), or other build commands unless the user explicitly requests them.
+- Review source changes and update relevant tests as needed, without executing commands that compile or build the project.
+- When reporting changes, state which checks were performed and that compilation/build verification is left to the user in Eclipse.

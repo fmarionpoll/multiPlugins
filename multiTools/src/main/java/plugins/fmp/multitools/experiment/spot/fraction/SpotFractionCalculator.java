@@ -110,13 +110,16 @@ public final class SpotFractionCalculator {
             if (existing != null && automatic(existing.kind) && !sameReferenceRecipe(existing, settings)) {
                 plan.references.remove(key);
             }
-            if (!plan.references.containsKey(key) && !in.preconsumed) {
+            // Mark reviewed may have stored an UNDEFINED placeholder. It is not a chosen reference,
+            // so retry estimation after calculation rules or measurements become usable.
+            // Keep the placeholder if no candidate is found; never replace an explicit decision here.
+            if ((!plan.references.containsKey(key) || existing != null && existing.kind == ReferenceKind.UNDEFINED) && !in.preconsumed) {
                 double[] raw = in.result.getQuantity(selection.quantity).getRawValues();
                 int[] flags = in.result.getQuantity(selection.quantity).getEffectiveFlags();
                 if (settings.referenceEstimation == ReferenceEstimation.INITIAL_OBSERVATION) {
-                    int first = firstClearPositive(raw, flags, in.result.getFlyEvidence());
+                    int first = firstClearPositive(in, raw, flags, in.result.getFlyEvidence());
                     if (first >= 0 && (in.consumptionEvent == null || in.consumptionEvent.kind == SpotConsumptionEvent.Kind.NO_CONSUMPTION || in.result.getTimesSeconds()[first] < in.consumptionEvent.timeSeconds)) {
-                        boolean usable = first == 0 || initiallyOccluded(flags, in.result.getFlyEvidence(), first);
+                        boolean usable = first == 0 || initiallyOccluded(in, flags, in.result.getFlyEvidence(), first);
                         plan.references.put(key, reference(in, selection.quantity, first == 0 ? ReferenceKind.INITIAL : ReferenceKind.DELAYED,
                                 raw[first], in.result.getTimesSeconds()[first], first == 0 ? "Initial valid observation"
                                         : usable ? "Initially occluded; first clear observation used as an estimated reference. Earlier consumption is unknown."
@@ -151,7 +154,7 @@ public final class SpotFractionCalculator {
                     plan.references.put(selection.forSpot(in.name), ref);
                 } else if (ref.kind == ReferenceKind.DELAYED && !ref.approved && !ref.reviewedByUser) {
                     int index = Arrays.binarySearch(in.result.getTimesSeconds(), ref.timeSeconds);
-                    if (index >= 0 && initiallyOccluded(in.result.getQuantity(selection.quantity).getEffectiveFlags(), in.result.getFlyEvidence(), index)) {
+                    if (index >= 0 && initiallyOccluded(in, in.result.getQuantity(selection.quantity).getEffectiveFlags(), in.result.getFlyEvidence(), index)) {
                         ref = new Reference(ref.kind, ref.value, ref.timeSeconds, ref.source, true, ref.fingerprint, ref.donors,
                                 ReferenceStatus.ESTIMATED, false);
                         plan.references.put(selection.forSpot(in.name), ref);
@@ -178,7 +181,7 @@ public final class SpotFractionCalculator {
             if (!excluded && !in.acceptsUnknownPrefix()) {
                 if (ref == null || ref.kind == ReferenceKind.UNDEFINED) issues.add(settings.referenceEstimation == ReferenceEstimation.BASELINE_MEDIAN
                                 ? "Baseline needs at least three valid observed samples and a positive median; review the baseline period"
-                                : "Initial spot absent or unmeasurable: identify failed deposit, pre-consumption or another reference");
+                                : "No usable initial reference: inspect original measurements or identify failed deposit, pre-consumption or another reference");
                 else if (!matched) issues.add("Primary measurements or donor measurements changed; reapprove the reference");
                 else if (!ref.approved) issues.add("Initial reference is delayed or provisional; review required");
             }
@@ -187,7 +190,7 @@ public final class SpotFractionCalculator {
             if (ref != null && ref.kind == ReferenceKind.DELAYED) {
                 double[] times = in.result.getTimesSeconds(), fly = in.result.getFlyEvidence();
                 for (int i = 0; i < times.length && times[i] < ref.timeSeconds; i++)
-                    if (Double.isFinite(fly[i]) && fly[i] > 0) flags[i] |= SpotSampleFlags.OCCLUDED;
+                    if (Double.isFinite(fly[i]) && fly[i] > 0 && !clearFlyEvidence(in, fly[i])) flags[i] |= SpotSampleFlags.OCCLUDED;
             }
             double[] factors = new double[values.length]; Arrays.fill(factors, 1);
             int[] support = new int[values.length];
@@ -325,16 +328,30 @@ public final class SpotFractionCalculator {
                 "Median initial reference from " + String.join(", ", donors), true, donors, inputs);
     }
 
-    private static int firstClearPositive(double[] values, int[] flags, double[] fly) {
+    private static int firstClearPositive(Input in, double[] values, int[] flags, double[] fly) {
         // The first clear view may show an empty spot. A later deposit must not become its initial reference.
-        for (int i = 0; i < values.length; i++) if (flags[i] == 0 && Double.isFinite(values[i]) && fly[i] == 0) return values[i] > 0 ? i : -1;
+        for (int i = 0; i < values.length; i++) if (flags[i] == 0 && Double.isFinite(values[i]) && clearFlyEvidence(in, fly[i])) return values[i] > 0 ? i : -1;
         return -1;
     }
 
-    private static boolean initiallyOccluded(int[] flags, double[] fly, int first) {
+    private static boolean initiallyOccluded(Input in, int[] flags, double[] fly, int first) {
         for (int i = 0; i < first; i++)
-            if (flags[i] != SpotSampleFlags.OCCLUDED && !(flags[i] == 0 && Double.isFinite(fly[i]) && fly[i] > 0)) return false;
+            if (flags[i] != SpotSampleFlags.OCCLUDED && !(flags[i] == 0 && Double.isFinite(fly[i]) && fly[i] > 0 && !clearFlyEvidence(in, fly[i]))) return false;
         return true;
+    }
+
+    /** Camera methods record the occupancy gate used to flag occlusions; sub-threshold pixels are not an occlusion. */
+    private static boolean clearFlyEvidence(Input in, double fly) {
+        if (!Double.isFinite(fly) || fly < 0) return false;
+        if (fly == 0) return true;
+        if ((in.result.getMethod() == SpotMeasurementMethod.FILTER || in.result.getMethod() == SpotMeasurementMethod.COLOR)
+                && "covered_pixels".equals(in.result.getFlyEvidenceUnit())) {
+            try {
+                double minimum = Double.parseDouble(in.result.getParameters().getOrDefault("minimum_fly_pixels", "NaN"));
+                return Double.isFinite(minimum) && minimum > 0 && fly < minimum;
+            } catch (NumberFormatException ex) { return false; }
+        }
+        return false;
     }
 
     private static final class Drift {
@@ -399,7 +416,7 @@ public final class SpotFractionCalculator {
             int sample = Arrays.binarySearch(in.result.getTimesSeconds(), ref.timeSeconds);
             if (sample < 0 || in.result.getQuantity(quantity).getEffectiveFlags()[sample] != 0
                     || in.result.getQuantity(quantity).getRawValues()[sample] != ref.value
-                    || in.result.getFlyEvidence()[sample] != 0
+                    || !clearFlyEvidence(in, in.result.getFlyEvidence()[sample])
                     || (ref.kind == ReferenceKind.INITIAL && sample != 0)) return false;
         }
         return ref.fingerprint.equals(ref.fingerprint.startsWith("v3:") ? fingerprint(in, quantity, ref.donors, all)

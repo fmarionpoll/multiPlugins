@@ -50,6 +50,145 @@ import plugins.fmp.multitools.experiment.spot.measurement.SpotProcessingSettings
 import plugins.fmp.multitools.experiment.spot.measurement.SpotSampleFlags;
 
 public class CalculateSpotFractionsPanelTest {
+	@Test public void experimentFractionChartsUseCameraCagePositionsAndKeepGroupsInsideEachCage() throws Exception {
+		SwingUtilities.invokeAndWait(() -> {
+			icy.preferences.IcyPreferences.init();
+			plugins.fmp.multitools.experiment.Experiment exp = new plugins.fmp.multitools.experiment.Experiment();
+			int[] physicalOrder = {7, 2, 9, 1, 5, 4};
+			java.util.Map<Integer, List<org.jfree.chart.ChartPanel>> charts = new java.util.TreeMap<>();
+			for (int i = 0; i < physicalOrder.length; i++) {
+				int id = physicalOrder[i];
+				plugins.fmp.multitools.experiment.cage.Cage cage = new plugins.fmp.multitools.experiment.cage.Cage();
+				plugins.kernel.roi.roi2d.ROI2DRectangle roi = new plugins.kernel.roi.roi2d.ROI2DRectangle(
+						new java.awt.geom.Point2D.Double(i % 3 * 200, i / 3 * 200),
+						new java.awt.geom.Point2D.Double(i % 3 * 200 + 100, i / 3 * 200 + 100));
+				roi.setName("cage" + id); cage.setCageRoi(roi); cage.getProperties().setCageID(id); exp.getCages().cagesList.add(cage);
+				charts.put(id, Collections.singletonList(new org.jfree.chart.ChartPanel(null)));
+			}
+			javax.swing.JPanel plots = new javax.swing.JPanel(); java.awt.Dimension size = new java.awt.Dimension(300, 200);
+			FractionChartsPanel.placeCharts(plots, exp, charts, size, true);
+			java.awt.GridLayout grid = (java.awt.GridLayout) plots.getLayout();
+			assertEquals(2, grid.getRows()); assertEquals(3, grid.getColumns());
+			for (int i = 0; i < physicalOrder.length; i++) assertSame(charts.get(physicalOrder[i]).get(0), plots.getComponent(i));
+			charts.remove(5); // No data must leave a hole instead of moving the last cage.
+			FractionChartsPanel.placeCharts(plots, exp, charts, size, true);
+			assertEquals(6, plots.getComponentCount()); assertFalse(plots.getComponent(4) instanceof org.jfree.chart.ChartPanel);
+			assertSame(charts.get(4).get(0), plots.getComponent(5));
+			charts.put(7, Arrays.asList(new org.jfree.chart.ChartPanel(null), new org.jfree.chart.ChartPanel(null)));
+			FractionChartsPanel.placeCharts(plots, exp, charts, size, true);
+			Container groups = (Container) plots.getComponent(0); assertEquals(2, groups.getComponentCount());
+			assertSame(charts.get(7).get(0), groups.getComponent(0)); assertSame(charts.get(7).get(1), groups.getComponent(1));
+			assertSame(charts.get(2).get(0), plots.getComponent(1));
+		});
+	}
+	@Test public void referenceResetCanTargetOneSpotOrAllSpotsAndSaveTheNewCalculation() throws Exception {
+		Path root = folder.newFolder("reset-references").toPath();
+		Files.write(root.resolve("SpotsDescription.csv"), "#;version;2.0\n".getBytes(java.nio.charset.Charset.defaultCharset()));
+		Key other = new Key(SpotMeasurementMethod.COLOR, "grey_signal", "A");
+		SpotFractionPlan stored = new SpotFractionPlan();
+		stored.references.put(other, new Reference(ReferenceKind.EXPLICIT, 90, 0, "Other method", true, "other", Collections.emptyList()));
+		SpotFractionStore.write(root, stored);
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false, new double[] {100, 50}),
+					spot("B", 1, false, new double[] {100, 75}), spot("C", 1, true, new double[] {100, 40}),
+					spot("D", 1, false, new double[] {100, 40}), spot("E", 1, false, new double[] {0, 0})));
+			click(panel, "Preview calculation"); panel.spotFilter.setSelectedItem("All spots");
+			panel.spotPicker.setSelectedItem("A"); panel.referenceValue.setText("200"); panel.referenceSource.setText("External reference");
+			click(panel, "Approve reference"); assertEquals(ReferenceKind.EXPLICIT, panel.testingRow("A").reference.kind);
+			panel.spotPicker.setSelectedItem("B"); click(panel, "Approve reference");
+			panel.spotPicker.setSelectedItem("E"); click(panel, "Mark reviewed");
+			panel.spotPicker.setSelectedItem("D");
+			panel.applyConsumption(plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent.noConsumptionEntireRecording("Verified unchanged"));
+			panel.spotPicker.setSelectedItem("A"); panel.resetReferenceScope.setSelectedIndex(0);
+			click(panel, "Reset reference decisions");
+			assertEquals(ReferenceKind.INITIAL, panel.testingRow("A").reference.kind);
+			assertEquals(100, panel.testingRow("A").reference.value, 0); assertFalse(panel.testingRow("A").reviewedByUser);
+			assertTrue(panel.testingRow("B").reviewedByUser); assertTrue(panel.testingRow("E").reviewedByUser);
+			panel.referenceSource.setText("Unapproved draft");
+			panel.resetReferenceScope.setSelectedIndex(1); click(panel, "Reset reference decisions");
+			assertFalse(panel.testingRow("A").reviewedByUser); assertFalse(panel.testingRow("B").reviewedByUser);
+			assertFalse(panel.testingRow("E").reviewedByUser); assertFalse(panel.testingRow("E").issues.isEmpty());
+			assertFalse(panel.referenceSource.getText().equals("Unapproved draft"));
+			assertTrue(panel.testingRow("C").fullyConsumed); assertTrue(panel.testingRow("C").reviewedByUser);
+			assertTrue(panel.testingRow("D").input.consumptionEvent.entireRecording());
+			assertArrayEquals(new double[2], panel.testingRow("D").consumed(), 0);
+			assertEquals(90, panel.testingPlan().references.get(other).value, 0);
+			click(panel, "Save fraction settings and references"); assertFalse(panel.testingUnsaved());
+			click(panel, "Restore saved fraction settings and references");
+			assertFalse(panel.testingRow("A").reviewedByUser); assertFalse(panel.testingRow("B").reviewedByUser);
+			assertTrue(panel.testingRow("D").input.consumptionEvent.entireRecording());
+		});
+		assertEquals(90, SpotFractionStore.read(root).references.get(other).value, 0);
+	}
+	@Test public void experimentChangesAutoSaveAndUnchangedPreviewsDoNotRewriteTheFile() throws Exception {
+		Path root = folder.newFolder("experiment-autosave").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			try {
+				List<Input> sources = inputs(spot("A", 1, false, new double[] {100, 50}));
+				_DlgCalculateFractions_ panel = workspace(root, "", sources);
+				assertTrue(panel.saveBeforeExperimentChange(KEY, panel.target(0, KEY.method)));
+				assertFalse(Files.exists(root.resolve(SpotFractionStore.FILENAME)));
+				click(panel, "Preview calculation"); click(panel, "Approve reference");
+				panel.tolerance.setValue(12.0);
+				panel.unsavedChoiceForTest = UnsavedChoice.CANCEL; // Autosave must not request or consume a prompt answer.
+				assertTrue(panel.saveBeforeExperimentChange(KEY, panel.target(0, KEY.method)));
+				assertEquals(UnsavedChoice.CANCEL, panel.unsavedChoiceForTest);
+				assertFalse(panel.testingUnsaved());
+				SpotFractionPlan saved = SpotFractionStore.read(root);
+				assertTrue(saved.references.get(KEY.forSpot("A")).reviewedByUser);
+				assertEquals(12, saved.settingsFor(KEY).tolerance, 0);
+				Path file = root.resolve(SpotFractionStore.FILENAME);
+				java.nio.file.attribute.FileTime marker = java.nio.file.attribute.FileTime.fromMillis(123456000);
+				Files.setLastModifiedTime(file, marker);
+				java.nio.file.attribute.FileTime before = Files.getLastModifiedTime(file);
+				_DlgCalculateFractions_ reopened = workspace(root, "", sources);
+				reopened.tolerance.setValue(12.0); // Match the saved controls loaded by experiment selection.
+				click(reopened, "Preview calculation");
+				assertFalse(reopened.testingUnsaved());
+				assertTrue(reopened.saveBeforeExperimentChange(KEY, reopened.target(0, KEY.method)));
+				assertEquals(before, Files.getLastModifiedTime(file));
+			} catch (Exception ex) { throw new RuntimeException(ex); }
+		});
+	}
+
+	@Test public void experimentAutosaveKeepsUnvalidatedDraftsAndPersistsValidatedObservations() throws Exception {
+		Path root = folder.newFolder("experiment-autosave-drafts").toPath();
+		Files.write(root.resolve("SpotsDescription.csv"), "#;version;2.0\n".getBytes(java.nio.charset.Charset.defaultCharset()));
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false, new double[] {100, 50})));
+			click(panel, "Preview calculation");
+			panel.referenceSource.setText("Draft reference justification");
+			assertFalse(panel.saveBeforeExperimentChange(KEY, panel.target(0, KEY.method)));
+			assertEquals("Draft reference justification", panel.referenceSource.getText());
+			assertFalse(Files.exists(root.resolve(SpotFractionStore.FILENAME)));
+			click(panel, "Approve reference");
+			assertTrue(panel.saveBeforeExperimentChange(KEY, panel.target(0, KEY.method)));
+			panel.referenceSituation.setSelectedItem(_DlgCalculateFractions_.ReferenceSituation.CONSUMED_LATER);
+			panel.consumptionComment.setText("Unvalidated observation");
+			assertFalse(panel.saveBeforeExperimentChange(KEY, panel.target(0, KEY.method)));
+			assertEquals("Unvalidated observation", panel.consumptionComment.getText());
+			panel.applyConsumption(new plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent(26, "frame26.jpg", 1, true, "Validated observation"));
+			assertTrue(panel.saveBeforeExperimentChange(KEY, panel.target(0, KEY.method)));
+			assertFalse(panel.testingUnsaved());
+		});
+		assertEquals("Validated observation", plugins.fmp.multitools.experiment.spots.SpotConsumptionEventsCsv.read(root.resolve("SpotsDescription.csv")).get("A").comment);
+	}
+
+	@Test public void failedExperimentAutosaveKeepsTheWorkingDecisions() throws Exception {
+		Path root = folder.newFolder("experiment-autosave-failure").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false, new double[] {100, 50})));
+			click(panel, "Preview calculation"); click(panel, "Approve reference");
+			Properties broken = new Properties(); broken.setProperty("version", "999");
+			try (java.io.OutputStream out = Files.newOutputStream(root.resolve(SpotFractionStore.FILENAME))) {
+				broken.storeToXML(out, "Newer unsupported file");
+			} catch (java.io.IOException ex) { throw new RuntimeException(ex); }
+			assertFalse(panel.saveBeforeExperimentChange(KEY, panel.target(0, KEY.method)));
+			assertTrue(panel.testingUnsaved()); assertTrue(panel.testingRow("A").reviewedByUser);
+			assertEquals(100, panel.testingRow("A").reference.value, 0);
+		});
+	}
+
 	@Test public void fractionCagesUseStimulusColorsAndRawGreyFlyTracesWithDeduplicatedLegends() {
 		Spot a = spot("A", 1, false, new double[] {100, 999, 50}, 0, SpotSampleFlags.OCCLUDED, 0);
 		Spot b = spot("B", 1, false, new double[] {100, 75, 50});

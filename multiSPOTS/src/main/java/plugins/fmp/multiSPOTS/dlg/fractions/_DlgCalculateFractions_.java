@@ -220,6 +220,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
 	private final JButton reviewSpotButton = button("Review selected spot", this::reviewSelectedSpot);
 	private final JButton nextSpotButton = button("Next review item", this::nextUnresolvedSpot);
 	private final JButton markReviewedButton = button("Mark reviewed", this::markReviewed);
+	final JComboBox<String> resetReferenceScope = new JComboBox<>(new String[] { "Selected spot", "All spots in this experiment" });
+	private final JButton resetReferenceButton = button("Reset reference decisions", this::resetReferenceDecisions);
 	private final JButton reviewIssueButton = button("Review selected issue", this::reviewSelectedIssue);
 	private final JButton backButton = button("Back to the three steps", () -> showStep(Step.OVERVIEW));
 	private final JButton approveButton = button("Approve reference", this::approveReference);
@@ -319,7 +321,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 			int previous = acceptedExperimentIndex;
 			Key key = current != null ? current.selection : new Key(acceptedMethod, acceptedQuantity, "");
 			Target oldTarget = current != null ? current.target : safeTarget(previous, acceptedMethod);
-			if (!resolveUnsaved("Change experiment", key, oldTarget, false)) {
+			if (!saveBeforeExperimentChange(key, oldTarget)) {
 				updating = true;
 				if (previous >= 0)
 					parent.expListComboLazy.setSelectedIndex(previous);
@@ -373,6 +375,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 	}
 	List<Row> fractionRows() { return current == null ? Collections.emptyList() : current.rows; }
 	List<Group> fractionGroups() { return current == null ? Collections.emptyList() : current.groups; }
+	Experiment fractionExperiment() { return current == null ? null : current.target.experiment; }
 
 
 	private void openWorkspace() {
@@ -518,6 +521,9 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		panel.add(section("Proposed reference", referenceProposal, referenceAdvice));
 		panel.add(row(approveButton, inspectReferenceButton, borrowButton, preconsumedButton, excludeButton));
 		panel.add(row(markReviewedButton));
+		panel.add(row(new JLabel("Reset scope"), resetReferenceScope, resetReferenceButton));
+		panel.add(note("Reset applies to the current measurement method and quantity."));
+		resetReferenceScope.setToolTipText("Reset references and user-reviewed flags for the current measurement method and quantity, then recalculate. Consumption observations have separate removal controls.");
 		referenceFields.add(column(row(new JLabel("Reference value"), referenceValue, new JLabel("Time (seconds)"), referenceTime),
 				row(new JLabel("Source / justification"), referenceSource)));
 		panel.add(editReferenceFields);
@@ -621,7 +627,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		JPanel individual = new JPanel(new BorderLayout(3, 3));
 		individual.add(column(row(new JLabel("Display"), view, rawMeasurements, connectSimilar),
 				row(locateButton, openReferenceButton, returnToStepButton), note(
-				"Click a valid observation to propose its original value as hmax. Dashed fraction segments are estimates or visual connections.")),
+				"Fractions require a usable initial reference. Select Original measurements to compare with measurement charts. Click a valid observation to propose its original value as hmax. Dashed fraction segments are estimates or visual connections.")),
 				BorderLayout.NORTH);
 		individualChart.setPreferredSize(new Dimension(760, 360));
 		individual.add(individualChart, BorderLayout.CENTER);
@@ -719,6 +725,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		editReferenceFields.addActionListener(e -> {
 			referenceFields.setVisible(editReferenceFields.isSelected()); revalidate();
 		});
+		resetReferenceScope.addActionListener(e -> refreshActionStates());
 		rawMeasurements.addActionListener(e -> { updateChart(); refreshActionStates(); });
 		gaps.getSelectionModel().addListSelectionListener(e -> refreshActionStates());
 		method.addActionListener(e -> {
@@ -1207,8 +1214,10 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		if (controlsKey != null && !controlsKey.equals(settingKey))
 			pendingSettings.remove(controlsKey);
 		controlsKey = settingKey;
-		SpotFractionPlan base = current != null && current.target.measures.equals(target.measures)
-				&& current.selection.equals(key) ? current.plan.copy() : SpotFractionStore.read(target.measures);
+		boolean reuseWorkingPlan = current != null && current.target.measures.equals(target.measures) && current.selection.equals(key);
+		SpotFractionPlan base = reuseWorkingPlan ? current.plan.copy() : SpotFractionStore.read(target.measures);
+		// Compare a fresh preview with the file it actually loaded, not an absent baseline.
+		if (!reuseWorkingPlan) savedPlan = base.copy();
 		for (Map.Entry<Key, Settings> entry : pendingSettings.entrySet())
 			if (entry.getKey().method == key.method && entry.getKey().quantity.equals(key.quantity)
 					&& !entry.getKey().equals(settingKey))
@@ -1859,6 +1868,23 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		}
 	}
 
+	private void resetReferenceDecisions() {
+		if (busy || current == null) return;
+		boolean all = resetReferenceScope.getSelectedIndex() == 1;
+		String name = selectedSpotName();
+		Input input = selectedInput(name);
+		if (!all && (input == null || input.preconsumed)) return;
+		Key selection = current.selection;
+		current.plan.references.keySet().removeIf(key -> key.method == selection.method && key.quantity.equals(selection.quantity)
+				&& (all || key.spot.equals(name)));
+		current.plan.review.removeIf(review -> review.key.method == selection.method && review.key.quantity.equals(selection.quantity)
+				&& (all || review.key.spot.equals(name)));
+		if (all) referenceDrafts.clear(); else referenceDrafts.remove(name);
+		pendingChartPick = null;
+		recalculateStaged("Reset reference decisions for " + (all ? "all spots in this experiment" : name)
+				+ " for the current method and quantity, then recalculated. Save or change experiment to retain the new decisions.");
+	}
+
 	private void markReviewed() {
 		if (busy || current == null) return;
 		String name = selectedSpotName();
@@ -2384,6 +2410,27 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		return !FractionSession.sameSlice(current.plan, savedPlan, current.selection);
 	}
 
+	/** Experiment browsing saves automatically. Unvalidated drafts and failed writes keep the old selection. */
+	boolean saveBeforeExperimentChange(Key key, Target target) {
+		stashReference(referenceSpot);
+		stashConsumption(referenceSpot);
+		if (!isUnsaved()) return true;
+		try {
+			if (!referenceDrafts.isEmpty()) throw new IllegalStateException("Approve or reset the reference fields for "
+					+ String.join(", ", referenceDrafts.keySet()) + " before changing experiment.");
+			if (!consumptionDrafts.isEmpty()) throw new IllegalStateException("Validate or reset the consumption observation for "
+					+ String.join(", ", consumptionDrafts.keySet()) + " before changing experiment.");
+			saveNow(key, target);
+			return true;
+		} catch (Exception ex) {
+			error(ex);
+			String message = "The experiment was not changed. Your edits are still in the fraction workspace.\n" + ex.getMessage();
+			status.setText(message);
+			if (!synchronousForTest) JOptionPane.showMessageDialog(this, message, "Fraction changes could not be saved", JOptionPane.WARNING_MESSAGE);
+			return false;
+		}
+	}
+
 	private boolean resolveUnsaved(String action, Key key, Target target, boolean reloadOnDiscard) {
 		if (!isUnsaved())
 			return true;
@@ -2518,6 +2565,10 @@ public final class _DlgCalculateFractions_ extends JPanel {
 			boolean pending = reviewable(selectedSpotName());
 			Reference selectedDecision = decision(selectedSpotName());
 			boolean exempt = selectedDecision != null && (selectedDecision.kind == ReferenceKind.FULLY_CONSUMED || selectedDecision.kind == ReferenceKind.FAILED_DEPOSIT);
+			setAction(resetReferenceButton, !busy && current != null && (resetReferenceScope.getSelectedIndex() == 1
+					|| selectedInput != null && !selectedInput.preconsumed),
+					"Clear references and reviewed flags in this scope for the current method and quantity, then recalculate. Failed-deposit reference exclusions in scope are cleared too.",
+					"Preview calculation first. Fully-consumed-before-first-image tags are edited in Define spots.");
 			boolean draft = rowReady && !new Draft(referenceValue.getText(), referenceTime.getText(), referenceSource.getText()).matches(selectedRow());
 			setAction(markReviewedButton, !busy && hasLocalSpot(selectedSpotName() == null ? "" : selectedSpotName()) && !exempt
 					&& (selectedInput == null || selectedInput.consumptionEvent == null)
@@ -2702,7 +2753,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		return Arrays.asList(method, quantity, spotPicker, similar, changing, tail, toleranceMode, illumination,
 				referenceEstimation, tolerance, maximumGap, median, baselineStart, baselineEnd, first, last, spotOverride,
 				referenceValue, referenceTime, referenceSource, spots, reviews, issues, aggregateGroup, aggregateMeasure,
-				showAdvancedReference, showAdvancedOcclusion, referenceSituation, editReferenceFields, gaps, rawMeasurements, spotFilter,
+				showAdvancedReference, showAdvancedOcclusion, referenceSituation, editReferenceFields, resetReferenceScope, gaps, rawMeasurements, spotFilter,
 				consumptionImage, consumptionLastImage, consumptionWholeRecording, acceptEarlierUnknown, assignEarlierZero, consumptionComment);
 	}
 

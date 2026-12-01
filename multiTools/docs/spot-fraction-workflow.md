@@ -1,5 +1,73 @@
 # Calculate spot fractions
 
+## Experiment chart cage layout
+
+Both individual-fraction and aggregate experiment charts use the measurement
+chart's camera cage layout: cages occupy their physical rows and columns in the
+original image, with blank cells retained for cages without chart data. Recorded
+array indices and the existing measurement-chart fallback apply when cage ROI
+positions are unavailable. Multiple stimulus/concentration aggregates from one
+cage are stacked inside that cage's cell. The **Chart size** slider uses the same
+sizing convention as measurement charts, with compact text for experiment views.
+
+## Resetting previous reference decisions
+
+In **Find hmax - initial reference**, choose **Reset scope**: **Selected spot**
+or **All spots in this experiment**, then click **Reset reference decisions**.
+The scope applies to the current measurement method and quantity. This removes
+the previous references, reference exclusions, reviewed flags and unapproved
+reference-field drafts in scope, then recalculates from primary measurements.
+Automatic references may immediately reappear with Reviewed by user = no.
+Unresolved measurements remain in required review. Save on **Load/save**, or
+change experiment to autosave the new decisions.
+
+Processing settings, consumption observations and the fully-consumed-before-first-
+image spot tag retain their separate controls. For example, an explicit consumption
+observation still marks its spot user-reviewed after reference decisions reset.
+
+Preview also retries a saved `UNDEFINED` placeholder from **Mark reviewed**.
+Such a placeholder is not an explicit reference choice: if a usable candidate
+now exists, it replaces the placeholder and clears its stale review issue. If
+none exists, the inspected undefined decision is retained. Explicit references
+and reference exclusions are not automatically replaced by this retry.
+
+## Camera occupancy gate and initial references
+
+Camera filter and color references use the `minimum_fly_pixels` gate saved with
+their primary measurements, in addition to the effective validity flags. A
+finite fly count below that threshold is usable; a count at or above the
+threshold is not. The same rule is used to find and revalidate references and
+to interpret an obscured beginning. Methods without a recorded camera gate keep
+the conservative zero-fly rule. Missing evidence and rejected samples are not
+accepted as reference observations.
+
+Read-only inspection of cam96_B02 / spot_002_005_005 found 332 valid filter
+samples. Its first thresholded signal is 37.26445497630332, with 4 fly pixels,
+below its recorded gate of 85 pixels. None of its samples has exactly zero fly
+pixels. The former zero-only reference rule therefore left the fraction chart
+empty even though the primary-measurement chart displayed valid signal. This
+spot can now use its first valid measurement as a defined initial reference.
+The fraction chart and original-measurement chart show different quantities;
+**Original measurements** in the workspace displays the primary signal directly.
+No experiment data files were changed during this inspection.
+
+## Automatic saving when changing experiment
+
+Changing experiment automatically saves the outgoing experiment's fraction
+settings, validated references, review state and validated consumption
+observations. The routine Save/Discard/Cancel question is no longer shown for
+experiment changes. A preview is compared with the settings file it loaded;
+when nothing differs, switching experiment does not rewrite files. Newly
+calculated references and review information are saved on leaving too.
+Primary measurements remain unchanged. Other method/quantity settings already
+in the file are preserved.
+
+Unapproved reference fields and unvalidated consumption-observation drafts must
+be approved/validated or reset first. They are never silently discarded or
+automatically treated as validated decisions. A failed save or an unresolved
+draft keeps the previous experiment selected and explains what needs attention.
+Manual Save and the existing explicit Restore/Discard controls remain available.
+
 ## Direct fraction chart access
 
 The main **Calculate spot fractions** section has **Calculate fractions**,
@@ -62,9 +130,10 @@ The acquisition timeline excludes the extra image preceding its first entry;
 lexically numbering all JPEGs would give an incorrect camera-index offset.
 
 The saved occlusion flags reject 213/369 samples. All 369 samples have some fly
-evidence (28–330 pixels). The hmax estimator currently requires **exactly zero**
-fly pixels, a stricter condition than the saved occupancy gate, so none can supply
-an automatic initial reference for this spot.
+evidence (28–330 pixels). At the time of this evaluation, the hmax estimator
+required **exactly zero** fly pixels, a stricter condition than the saved occupancy
+gate. The camera-gate correction described above removes that extra restriction;
+this earlier evaluation has not been rerun.
 
 An exploratory presence check compared cyan contrast `min(G,B)-R` inside the ROI
 with an annulus 20–26 pixels from its centre, excluding pixels with B<50 using the
@@ -175,7 +244,8 @@ Each spot/method/quantity has two independent descriptors:
 
 The automatic initial-reference rule follows observation validity and fly evidence,
 not a fixed waiting period, sample count, duration or percentage-spread threshold.
-It uses the first valid positive observation with known zero fly evidence. If only
+It uses the first valid positive observation with acceptable fly evidence under
+the method's recorded occupancy gate (zero evidence if no gate is recorded). If only
 occlusion evidence precedes it, the reference is usable as an estimate, retaining
 its actual time and the warning that earlier consumption is unknown. Missing
 images, manual rejections or unknown evidence before that observation require

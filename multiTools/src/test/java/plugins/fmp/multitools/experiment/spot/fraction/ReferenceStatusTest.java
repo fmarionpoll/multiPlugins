@@ -13,6 +13,85 @@ import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionCalculator.*;
 import plugins.fmp.multitools.experiment.spot.measurement.*;
 
 public class ReferenceStatusTest {
+	@Test public void savedReviewedUndefinedPlaceholderDoesNotBlockANewlyUsableCameraReference() throws Exception {
+		Spot spot = gatedCamera(KEY.method, new double[] {37.26445497630332, 36.59146919431279}, new double[] {4, 10}, new int[2], "85");
+		Input input = new Input(spot, KEY.method); SpotFractionPlan plan = new SpotFractionPlan(); Key key = KEY.forSpot(input.name);
+		plan.references.put(key, SpotFractionCalculator.markReviewed(input, KEY.quantity, null, Collections.singletonMap(input.name, input)));
+		plan.review.add(new Review(key, "No usable initial reference"));
+		Path directory = folder.newFolder("reviewed-undefined-camera").toPath(); SpotFractionStore.write(directory, plan);
+		SpotFractionPlan restored = SpotFractionStore.read(directory);
+		assertEquals(ReferenceKind.UNDEFINED, restored.references.get(key).kind); assertTrue(restored.references.get(key).reviewedByUser);
+		Row row = SpotFractionCalculator.calculate(Collections.singletonList(input), KEY, restored).get(0);
+		assertEquals(ReferenceKind.INITIAL, row.reference.kind); assertEquals(ReferenceStatus.DEFINED, row.referenceStatus);
+		assertEquals(37.26445497630332, row.reference.value, 0); assertEquals(0, row.consumed()[0], 0);
+		assertFalse(row.reviewedByUser); assertTrue(row.issues.isEmpty()); assertTrue(restored.review.isEmpty());
+		SpotFractionStore.write(directory, restored);
+		assertEquals(ReferenceKind.INITIAL, SpotFractionStore.read(directory).references.get(key).kind);
+	}
+	@Test public void retryingUndefinedReferencePreservesItWhenNoUsableCandidateExists() {
+		Spot spot = gatedCamera(KEY.method, new double[] {0, 100}, new double[] {4, 10}, new int[2], "85");
+		Input input = new Input(spot, KEY.method); SpotFractionPlan plan = new SpotFractionPlan(); Key key = KEY.forSpot(input.name);
+		Reference placeholder = SpotFractionCalculator.markReviewed(input, KEY.quantity, null, Collections.singletonMap(input.name, input));
+		plan.references.put(key, placeholder);
+		Row row = SpotFractionCalculator.calculate(Collections.singletonList(input), KEY, plan).get(0);
+		assertSame(placeholder, row.reference); assertEquals(ReferenceKind.UNDEFINED, row.reference.kind);
+		assertTrue(row.reviewedByUser); assertFalse(row.issues.isEmpty()); assertTrue(Double.isNaN(row.consumed()[0]));
+	}
+	@Test public void retryingAnUndefinedPlaceholderDoesNotReplaceExplicitReferencesOrExclusions() {
+		Spot spot = gatedCamera(KEY.method, new double[] {37.26445497630332, 36.59146919431279}, new double[] {4, 10}, new int[2], "85");
+		Input input = new Input(spot, KEY.method); Key key = KEY.forSpot(input.name);
+		for (ReferenceKind kind : new ReferenceKind[] {ReferenceKind.EXPLICIT, ReferenceKind.FAILED_DEPOSIT}) {
+			SpotFractionPlan plan = new SpotFractionPlan();
+			Reference chosen = SpotFractionCalculator.reference(input, KEY.quantity, kind, 50, 0, "User decision", true,
+					Collections.emptyList(), Collections.singletonMap(input.name, input));
+			plan.references.put(key, chosen);
+			Row row = SpotFractionCalculator.calculate(Collections.singletonList(input), KEY, plan).get(0);
+			assertSame(chosen, row.reference); assertTrue(row.reviewedByUser);
+		}
+	}
+	@Test public void cameraReferenceUsesRecordedOccupancyGateInsteadOfRequiringZeroFlyPixels() throws Exception {
+		for (SpotMeasurementMethod method : new SpotMeasurementMethod[] {SpotMeasurementMethod.FILTER, SpotMeasurementMethod.COLOR}) {
+			Spot spot = gatedCamera(method, new double[] {37.26445497630332, 36.59146919431279, 37.1260663507109},
+					new double[] {4, 10, 19}, new int[3], "85");
+			Key key = new Key(method, "signal", ""); SpotFractionPlan plan = new SpotFractionPlan();
+			Row row = SpotFractionCalculator.calculate(Collections.singletonList(new Input(spot, method)), key, plan).get(0);
+			assertEquals(ReferenceStatus.DEFINED, row.referenceStatus); assertTrue(row.issues.isEmpty());
+			assertEquals(37.26445497630332, row.reference.value, 0); assertEquals(0, row.consumed()[0], 0);
+			assertEquals(1 - 36.59146919431279 / 37.26445497630332, row.consumed()[1], 1e-12);
+			assertFalse(row.reviewedByUser);
+			Path directory = folder.newFolder(method.name()).toPath(); SpotFractionStore.write(directory, plan);
+			Row restored = SpotFractionCalculator.calculate(Collections.singletonList(new Input(spot, method)), key, SpotFractionStore.read(directory)).get(0);
+			assertEquals(ReferenceStatus.DEFINED, restored.referenceStatus); assertArrayEquals(row.consumed(), restored.consumed(), 0);
+		}
+	}
+	@Test public void cameraGateBoundaryAndSavedRejectionsStillProtectInitialReferences() {
+		for (int[] flags : new int[][] {new int[3], {SpotSampleFlags.OCCLUDED, SpotSampleFlags.OCCLUDED, 0}}) {
+			Spot spot = gatedCamera(KEY.method, new double[] {900, 800, 100}, new double[] {90, 85, 84}, flags, "85");
+			Row row = calculate(new SpotFractionPlan(), spot);
+			assertEquals(ReferenceStatus.ESTIMATED, row.referenceStatus); assertEquals(2, row.reference.timeSeconds, 0);
+			assertTrue(Double.isNaN(row.consumed()[0])); assertTrue(Double.isNaN(row.consumed()[1]));
+			assertEquals(0, row.consumed()[2], 0);
+		}
+		Spot rejected = gatedCamera(KEY.method, new double[] {900, 100}, new double[] {4, 5}, new int[] {SpotSampleFlags.MANUALLY_REJECTED, 0}, "85");
+		assertEquals(ReferenceStatus.NOT_DEFINED, calculate(new SpotFractionPlan(), rejected).referenceStatus);
+		Spot empty = gatedCamera(KEY.method, new double[] {0, 100}, new double[] {4, 5}, new int[2], "85");
+		assertNull(calculate(new SpotFractionPlan(), empty).reference);
+	}
+	@Test public void missingOrInvalidCameraGateDoesNotRelaxTheZeroFlyRule() {
+		for (String gate : new String[] {"NaN", "0", "-1", "bad", "Infinity"}) {
+			Spot spot = gatedCamera(KEY.method, new double[] {100, 50}, new double[] {4, 10}, new int[2], gate);
+			assertEquals(ReferenceStatus.NOT_DEFINED, calculate(new SpotFractionPlan(), spot).referenceStatus);
+		}
+		Spot unknown = gatedCamera(KEY.method, new double[] {100, 50}, new double[] {Double.NaN, 4}, new int[2], "85");
+		assertEquals(ReferenceStatus.NOT_DEFINED, calculate(new SpotFractionPlan(), unknown).referenceStatus);
+	}
+	private Spot gatedCamera(SpotMeasurementMethod method, double[] raw, double[] fly, int[] flags, String gate) {
+		Spot spot = new Spot(); spot.getProperties().setName("camera"); spot.getProperties().setCageID(1);
+		double[] times = new double[raw.length]; for (int i = 0; i < times.length; i++) times[i] = i;
+		spot.getMethodMeasurements().put(new SpotMethodResult(method, times, fly, "covered_pixels", Collections.singletonMap("minimum_fly_pixels", gate),
+				Collections.singletonList(new SpotMeasuredQuantity("signal", "intensity", raw, flags))));
+		return spot;
+	}
 	@Test public void explicitStepAssignsZeroBeforeBoundaryAndOneAfterAcrossMethods() {
 		for (SpotMeasurementMethod method : SpotMeasurementMethod.values()) {
 			Spot spot = source("A", method, new double[] {999, 999, 999, 999}, new double[] {0, 537, 538, 900},

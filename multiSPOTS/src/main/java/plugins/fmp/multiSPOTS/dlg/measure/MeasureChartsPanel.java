@@ -20,6 +20,7 @@ import org.jfree.chart.entity.XYItemEntity;
 import org.jfree.chart.labels.StandardXYToolTipGenerator;
 import org.jfree.chart.labels.XYSeriesLabelGenerator;
 import org.jfree.chart.plot.ValueMarker;
+import org.jfree.chart.plot.CombinedDomainXYPlot;
 import org.jfree.chart.plot.XYPlot;
 import org.jfree.chart.renderer.xy.XYLineAndShapeRenderer;
 import org.jfree.data.xy.XYSeriesCollection;
@@ -688,7 +689,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         return label + " (" + unit.trim() + ")";
     }
 
-    static Dimension chartSize(int percent) {
+    public static Dimension chartSize(int percent) {
         int scale = Math.max(CHART_SCALE_MIN, Math.min(CHART_SCALE_MAX, percent));
         return new Dimension(CHART_BASE_WIDTH * scale / 100, CHART_BASE_HEIGHT * scale / 100);
     }
@@ -754,7 +755,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         for (ChartPanel panel : charts.values()) plots.add(panel);
     }
 
-    private static void fitChartText(JFreeChart chart, float titleSize) {
+    public static void fitChartText(JFreeChart chart, float titleSize) {
         if (chart.getTitle() != null)
             chart.getTitle().setFont(JFreeChart.DEFAULT_TITLE_FONT.deriveFont(Font.BOLD, titleSize));
         float item = Math.max(7f, titleSize - 2f);
@@ -762,6 +763,10 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         XYPlot plot = chart.getXYPlot();
         Font label = plot.getDomainAxis().getLabelFont().deriveFont(item);
         Font tick = plot.getDomainAxis().getTickLabelFont().deriveFont(Math.max(7f, item - 1f));
+        fitPlotText(plot, label, tick);
+    }
+
+    private static void fitPlotText(XYPlot plot, Font label, Font tick) {
         for (int i = 0; i < plot.getDomainAxisCount(); i++) if (plot.getDomainAxis(i) != null) {
             plot.getDomainAxis(i).setLabelFont(label);
             plot.getDomainAxis(i).setTickLabelFont(tick);
@@ -770,6 +775,8 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
             plot.getRangeAxis(i).setLabelFont(label);
             plot.getRangeAxis(i).setTickLabelFont(tick);
         }
+        if (plot instanceof CombinedDomainXYPlot) for (Object child : ((CombinedDomainXYPlot) plot).getSubplots())
+            fitPlotText((XYPlot) child, label, tick);
     }
 
     private static Dimension screenSize() {
@@ -784,7 +791,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         return new Dimension(Math.max(1, Math.min(CHART_BASE_WIDTH, width)), Math.max(1, Math.min(CHART_BASE_HEIGHT, height)));
     }
 
-    static Dimension experimentChartSize(int percent, Dimension screen) {
+    public static Dimension experimentChartSize(int percent, Dimension screen) {
         int scale = Math.max(CHART_SCALE_MIN, Math.min(CHART_SCALE_MAX, percent));
         Dimension floor = experimentCell(screen);
         double t = (scale - CHART_SCALE_MIN) / (double) (CHART_SCALE_MAX - CHART_SCALE_MIN);
@@ -804,8 +811,8 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         return CHART_SCALE_MIN;
     }
 
-    static CageChartGrid experimentGrid(Experiment exp, Set<Integer> chartIds) {
-        boolean physical = exp.getCages() != null && exp.getCages().cagesList != null && !exp.getCages().cagesList.isEmpty();
+    public static CageChartGrid experimentGrid(Experiment exp, Set<Integer> chartIds) {
+        boolean physical = exp != null && exp.getCages() != null && exp.getCages().cagesList != null && !exp.getCages().cagesList.isEmpty();
         List<CageBox> boxes = boxesFor(exp, physical ? null : chartIds);
         CageChartGrid grid = cageGrid(boxes);
         if (!chartIds.isEmpty() && !grid.containsAny(chartIds)) grid = cageGrid(boxesFor(exp, chartIds));
@@ -817,7 +824,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
 
     static List<CageBox> boxesFor(Experiment exp, Set<Integer> limit) {
         Map<Integer, CageBox> byId = new LinkedHashMap<>();
-        if (exp.getCages() != null && exp.getCages().cagesList != null) {
+        if (exp != null && exp.getCages() != null && exp.getCages().cagesList != null) {
             for (Cage cage : exp.getCages().cagesList) {
                 if (cage == null || (limit != null && !limit.contains(cage.getCageID()))) continue;
                 CageBox box = boxOf(cage);
@@ -967,9 +974,9 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         }
     }
 
-    static final class CageChartGrid {
-        final int rows, columns;
-        final int[][] ids;
+    public static final class CageChartGrid {
+        public final int rows, columns;
+        public final int[][] ids;
         CageChartGrid(int rows, int columns, int[][] ids) {
             this.rows = rows; this.columns = columns; this.ids = ids;
         }
