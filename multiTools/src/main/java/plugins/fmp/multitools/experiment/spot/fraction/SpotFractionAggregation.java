@@ -68,7 +68,7 @@ public final class SpotFractionAggregation {
                     double[] nativeValues = row == null ? new double[0] : row.remaining();
                     boolean[] nativeEstimates = row == null || row.fractions == null ? new boolean[nativeTimes.length] : row.fractions.getEstimatedSamples();
                     for (int t = 0; t < times.length; t++) {
-                        if (in.consumptionEvent.applies(times[t])) { known[t] = in.consumptionEvent.remaining(); assigned[t] = true; }
+                        if (in.consumptionEvent.applies(times[t])) { known[t] = in.consumptionEvent.remaining(times[t]); assigned[t] = true; }
                         else {
                             int sample = Arrays.binarySearch(nativeTimes, times[t]);
                             if (sample >= 0) {

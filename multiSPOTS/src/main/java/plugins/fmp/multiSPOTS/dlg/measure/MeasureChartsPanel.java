@@ -30,7 +30,7 @@ import plugins.fmp.multitools.experiment.cage.Cage;
 import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasurementMethod;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult;
-import plugins.fmp.multitools.tools.ColorUtils;
+import plugins.fmp.multiSPOTS.dlg.SpotChartStyle;
 import plugins.fmp.multitools.tools.chart.SpotAcquisitionCharts;
 import plugins.fmp.multitools.tools.chart.interaction.ChartCamFrameNavigation;
 import plugins.fmp.multitools.tools.chart.interaction.SpotChartRoiFocus;
@@ -62,6 +62,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
     private JLabel measureBand;
     JPanel navRow;
     JComboBox<Measure> chartMeasure;
+    JComboBox<String> chartScope;
     JLabel chartCageCaption;
     JComboBox<Integer> chartCage;
     JComboBox<Spot> chartSpot;
@@ -255,7 +256,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
     public void closeAllCharts() {
         if (axes != null) axes.close(); axes = null;
         if (frame != null) frame.dispose(); frame = null; measureBand = null; navRow = null;
-        chartMeasure = null; chartCageCaption = null; chartCage = null; chartSpot = null; chartSpotCaption = null; chartScale = null; activeChart = null;
+        chartMeasure = null; chartScope = null; chartCageCaption = null; chartCage = null; chartSpot = null; chartSpotCaption = null; chartScale = null; activeChart = null;
         cursorGesture = false; draggingCursor = false; listen(null);
     }
     private void listen(Sequence sequence) {
@@ -420,6 +421,9 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         for (int i = 0; i < measure.getItemCount(); i++) chartMeasure.addItem(measure.getItemAt(i));
         chartMeasure.setSelectedItem(measure.getSelectedItem());
         chartMeasure.addActionListener(e -> { if (!updating) measure.setSelectedItem(chartMeasure.getSelectedItem()); });
+        chartScope = new JComboBox<>(new String[] { "Experiment (all cages)", "Cage", "Selected spot(s)" });
+        chartScope.setSelectedIndex(scope.getSelectedIndex());
+        chartScope.addActionListener(e -> { if (!updating) scope.setSelectedIndex(chartScope.getSelectedIndex()); });
         chartCage = new JComboBox<>();
         chartCage.setRenderer(cageRenderer());
         chartCage.addActionListener(e -> { if (!updating && chartCage.getSelectedItem() != null) cage.setSelectedItem(chartCage.getSelectedItem()); });
@@ -431,7 +435,12 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         update.addActionListener(e -> displayChartPanels(chartExperiment()));
         chartCageCaption = new JLabel("Cage");
         chartSpotCaption = new JLabel("Spot");
-        navRow.add(chartMeasure);
+        JPanel measureRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        measureRow.setOpaque(false);
+        measureRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        measureRow.add(new JLabel("Measure")); measureRow.add(chartMeasure);
+        header.add(measureRow);
+        navRow.add(new JLabel("View")); navRow.add(chartScope);
         navRow.add(chartCageCaption); navRow.add(chartCage);
         navRow.add(chartSpotCaption); navRow.add(chartSpot);
         navRow.add(update);
@@ -554,6 +563,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         updating = true;
         try {
             chartMeasure.setSelectedItem(measure.getSelectedItem());
+            chartScope.setSelectedIndex(scope.getSelectedIndex());
             chartCage.removeAllItems();
             for (int i = 0; i < cage.getItemCount(); i++) chartCage.addItem(cage.getItemAt(i));
             chartCage.setSelectedItem(cage.getSelectedItem());
@@ -683,15 +693,10 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         return new Dimension(CHART_BASE_WIDTH * scale / 100, CHART_BASE_HEIGHT * scale / 100);
     }
 
-    private static final Stroke FLY_STROKE = new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[] { 3f, 3f }, 0f);
-    static final Color FLY_TRACE = Color.LIGHT_GRAY;
+    static final Color FLY_TRACE = SpotChartStyle.FLY_TRACE;
 
     static void paintFlyPresence(XYLineAndShapeRenderer renderer, int seriesCount) {
-        for (int i = 0; i < seriesCount; i++) {
-            renderer.setSeriesPaint(i, FLY_TRACE);
-            renderer.setSeriesStroke(i, FLY_STROKE);
-            renderer.setSeriesVisibleInLegend(i, false);
-        }
+        SpotChartStyle.paintFlyPresence(renderer, seriesCount);
     }
 
     static void paintByStimulus(XYLineAndShapeRenderer renderer, List<Spot> spots, int seriesCount, boolean legend) {
@@ -706,23 +711,15 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
 
     static Color colorOf(Spot spot) {
         Color color = spot.getProperties() == null ? null : spot.getProperties().getColor();
-        return color == null ? Color.GRAY : color;
+        return SpotChartStyle.color(color);
     }
 
     static String legendLabel(Spot spot) {
-        String stimulus = meaningfulStimulus(spot);
-        return stimulus != null ? stimulus : ColorUtils.getFriendlyColorName(colorOf(spot));
+        return SpotChartStyle.legendLabel(spot.getProperties() == null ? null : spot.getProperties().getStimulus(), colorOf(spot));
     }
 
     private static String legendKey(Spot spot) {
-        String stimulus = meaningfulStimulus(spot);
-        return (stimulus == null ? "" : stimulus) + "\n" + colorOf(spot).getRGB();
-    }
-
-    private static String meaningfulStimulus(Spot spot) {
-        if (spot.getProperties() == null || spot.getProperties().getStimulus() == null) return null;
-        String stimulus = spot.getProperties().getStimulus().trim();
-        return stimulus.isEmpty() || "..".equals(stimulus) ? null : stimulus;
+        return SpotChartStyle.legendKey(spot.getProperties() == null ? null : spot.getProperties().getStimulus(), colorOf(spot));
     }
 
     static List<Spot> initialSpots(Experiment exp) {

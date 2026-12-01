@@ -9,6 +9,16 @@ import org.junit.rules.TemporaryFolder;
 import plugins.fmp.multitools.experiment.spot.*;
 
 public class SpotConsumptionEventsCsvTest {
+    @Test public void explicitConsumptionStepRoundTripsAndCanBeRemoved() throws Exception {
+        Path file = folder.getRoot().toPath().resolve("SpotsDescription.csv");
+        Files.write(file, "#;version;2.0\n".getBytes(Charset.defaultCharset()));
+        SpotConsumptionEvent step = new SpotConsumptionEvent(SpotConsumptionEvent.Kind.FULLY_CONSUMED_STEP,
+                26, "frame26.jpg", 538, -1, Double.POSITIVE_INFINITY, false, "Assigned; step");
+        SpotConsumptionEventsCsv.update(file, Collections.singletonMap("A", step));
+        assertEquals(step, SpotConsumptionEventsCsv.read(file).get("A"));
+        SpotConsumptionEventsCsv.update(file, Collections.singletonMap("A", null));
+        assertTrue(SpotConsumptionEventsCsv.read(file).isEmpty());
+    }
     @Test public void bothNoConsumptionScopesRoundTripWithoutChangingOtherDeclarations() throws Exception {
         Path file = folder.getRoot().toPath().resolve("SpotsDescription.csv");
         Files.write(file, "#;version;2.0\n".getBytes(Charset.defaultCharset()));

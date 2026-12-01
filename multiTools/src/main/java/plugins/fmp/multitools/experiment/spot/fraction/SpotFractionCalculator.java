@@ -16,6 +16,7 @@ public final class SpotFractionCalculator {
 
     public static final class Input {
         public final String name, stimulus, concentration;
+        public final java.awt.Color color;
         public final int cage;
         public final boolean preconsumed;
         public final SpotConsumptionEvent consumptionEvent;
@@ -23,14 +24,16 @@ public final class SpotFractionCalculator {
         public Input(Spot spot, SpotMeasurementMethod method) {
             name = spot.getName(); cage = spot.getProperties().getCageID();
             stimulus = spot.getProperties().getStimulus(); concentration = spot.getProperties().getConcentration();
+            color = spot.getProperties().getColor();
             preconsumed = spot.isConsumedBeforeRecording(); result = spot.getMethodMeasurements().get(method);
             consumptionEvent = spot.getProperties().getConsumptionEvent();
         }
         public Input(Input source, SpotConsumptionEvent event) {
             name = source.name; stimulus = source.stimulus; concentration = source.concentration;
+            color = source.color;
             cage = source.cage; preconsumed = source.preconsumed; result = source.result; consumptionEvent = event;
         }
-        public boolean acceptsUnknownPrefix() { return !preconsumed && consumptionEvent != null && (consumptionEvent.entireRecording()
+        public boolean acceptsUnknownPrefix() { return !preconsumed && consumptionEvent != null && (consumptionEvent.coversWholeRecording()
                 || consumptionEvent.kind == SpotConsumptionEvent.Kind.FULLY_CONSUMED_FROM && (consumptionEvent.acceptEarlierUnknown || consumptionEvent.firstImage == 0)); }
     }
 
@@ -64,7 +67,7 @@ public final class SpotFractionCalculator {
             if (fractions != null && !excluded && referenceStatus != ReferenceStatus.NOT_DEFINED) a = fractions.getValues();
             if (!excluded && input.consumptionEvent != null) {
                 double[] times = input.result.getTimesSeconds();
-                for (int i = 0; i < a.length; i++) if (input.consumptionEvent.applies(times[i])) a[i] = input.consumptionEvent.remaining();
+                for (int i = 0; i < a.length; i++) if (input.consumptionEvent.applies(times[i])) a[i] = input.consumptionEvent.remaining(times[i]);
             }
             return a;
         }
@@ -165,7 +168,7 @@ public final class SpotFractionCalculator {
             List<String> issues = new ArrayList<>();
             boolean excluded = ref != null && ref.kind == ReferenceKind.FAILED_DEPOSIT;
             if (ref != null && ref.kind == ReferenceKind.FULLY_CONSUMED
-                    || !excluded && in.consumptionEvent != null && in.consumptionEvent.entireRecording()) {
+                    || !excluded && in.consumptionEvent != null && in.consumptionEvent.coversWholeRecording()) {
                 double[] raw = in.result.getQuantity(selection.quantity).getRawValues(), factors = new double[raw.length];
                 Arrays.fill(factors, 1);
                 rows.add(new Row(in, key, ref, null, raw, factors, new int[raw.length], Collections.emptyList(), false, 0));

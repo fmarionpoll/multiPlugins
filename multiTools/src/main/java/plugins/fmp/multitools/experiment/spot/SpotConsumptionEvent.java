@@ -4,7 +4,7 @@ import java.util.Objects;
 
 /** User observation on the original camera clock, shared by all measurement methods. */
 public final class SpotConsumptionEvent {
-    public enum Kind { FULLY_CONSUMED_FROM, NO_CONSUMPTION }
+    public enum Kind { FULLY_CONSUMED_FROM, NO_CONSUMPTION, FULLY_CONSUMED_STEP }
     public final Kind kind;
     public final int firstImage;
     /** -1 means the end of the recording. Endpoints of a bounded interval are inclusive. */
@@ -29,7 +29,9 @@ public final class SpotConsumptionEvent {
         if (lastImage == -1 ? lastTimeSeconds != Double.POSITIVE_INFINITY
                 : lastImage < firstImage || !Double.isFinite(lastTimeSeconds) || lastTimeSeconds < timeSeconds)
             throw new IllegalArgumentException("The last camera image must follow the first image");
-        if (kind == Kind.FULLY_CONSUMED_FROM && lastImage != -1) throw new IllegalArgumentException("Full consumption continues to the recording's end");
+        if (kind != Kind.NO_CONSUMPTION && lastImage != -1) throw new IllegalArgumentException("Full consumption continues to the recording's end");
+        if (kind == Kind.FULLY_CONSUMED_STEP && acceptEarlierUnknown)
+            throw new IllegalArgumentException("A consumption step assigns earlier fractions rather than leaving them unknown");
         if (kind == Kind.NO_CONSUMPTION && (acceptEarlierUnknown || lastImage == -1 && (firstImage != 0 || timeSeconds != 0)))
             throw new IllegalArgumentException("No consumption requires the whole recording or a bounded interval");
         this.lastImage = lastImage; this.lastTimeSeconds = lastTimeSeconds;
@@ -44,9 +46,13 @@ public final class SpotConsumptionEvent {
         return new SpotConsumptionEvent(Kind.NO_CONSUMPTION, 0, "WHOLE_RECORDING", 0, -1, Double.POSITIVE_INFINITY, false, comment);
     }
     public boolean entireRecording() { return kind == Kind.NO_CONSUMPTION && firstImage == 0 && timeSeconds == 0 && lastImage == -1; }
+    public boolean coversWholeRecording() { return entireRecording() || kind == Kind.FULLY_CONSUMED_STEP; }
     public double remaining() { return kind == Kind.NO_CONSUMPTION ? 1 : 0; }
-    public boolean applies(double time) { return time >= timeSeconds && time <= lastTimeSeconds; }
+    public double remaining(double time) { return kind == Kind.FULLY_CONSUMED_STEP && time < timeSeconds ? 1 : remaining(); }
+    public boolean applies(double time) { return Double.isFinite(time) && time >= 0 && (kind == Kind.FULLY_CONSUMED_STEP || time >= timeSeconds && time <= lastTimeSeconds); }
     public String describe() {
+        if (kind == Kind.FULLY_CONSUMED_STEP) return "User assigned consumption step at camera T=" + firstImage + " (" + timeSeconds
+                + " s); consumed = 0 before, 1 from this image onward";
         if (kind == Kind.NO_CONSUMPTION) return "No consumption observed — verified by user; "
                 + (entireRecording() ? "whole recording" : "camera T=" + firstImage + "–" + lastImage + " (" + timeSeconds + "–" + lastTimeSeconds + " s)")
                 + "; consumed = 0, remaining = 1";

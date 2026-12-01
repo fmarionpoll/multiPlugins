@@ -50,6 +50,141 @@ import plugins.fmp.multitools.experiment.spot.measurement.SpotProcessingSettings
 import plugins.fmp.multitools.experiment.spot.measurement.SpotSampleFlags;
 
 public class CalculateSpotFractionsPanelTest {
+	@Test public void fractionCagesUseStimulusColorsAndRawGreyFlyTracesWithDeduplicatedLegends() {
+		Spot a = spot("A", 1, false, new double[] {100, 999, 50}, 0, SpotSampleFlags.OCCLUDED, 0);
+		Spot b = spot("B", 1, false, new double[] {100, 75, 50});
+		Spot c = spot("C", 1, false, new double[] {100, 80, 60});
+		a.getProperties().setStimulus("sucrose"); a.getProperties().setColor(java.awt.Color.RED);
+		b.getProperties().setStimulus("sucrose"); b.getProperties().setColor(java.awt.Color.RED);
+		c.getProperties().setStimulus("yeast"); c.getProperties().setColor(java.awt.Color.BLUE);
+		a.getMethodMeasurements().put(new SpotMethodResult(KEY.method, new double[] {0, 60, 120}, new double[] {0, .4, Double.NaN},
+				"covered_fraction", Collections.emptyMap(), Collections.singletonList(new SpotMeasuredQuantity("signal", "intensity",
+						new double[] {100, 999, 50}, new int[] {0, SpotSampleFlags.OCCLUDED, 0}))));
+		List<Input> inputs = inputs(a, b, c); SpotFractionPlan plan = new SpotFractionPlan();
+		List<Row> rows = SpotFractionCalculator.calculate(inputs, KEY, plan);
+		org.jfree.chart.plot.XYPlot plot = SpotFractionChart.createCage(rows, SpotFractionChart.View.FRACTION_CONSUMED, false).getXYPlot();
+		for (int i = 0; i < 6; i++) assertEquals(i < 4 ? java.awt.Color.RED : java.awt.Color.BLUE, plot.getRenderer().getSeriesPaint(i));
+		assertEquals(2, plot.getLegendItems().getItemCount());
+		assertEquals("sucrose", plot.getLegendItems().get(0).getLabel()); assertEquals("yeast", plot.getLegendItems().get(1).getLabel());
+		assertEquals(3, plot.getDataset(1).getSeriesCount());
+		assertEquals(.4, plot.getDataset(1).getYValue(0, 1), 0); assertNull(plot.getDataset(1).getY(0, 2));
+		assertEquals(1, plot.getDataset(1).getXValue(0, 1), 0);
+		assertEquals("Fly presence (covered fraction)", plot.getRangeAxis(1).getLabel());
+		assertSame(plot.getRangeAxis(1), plot.getRangeAxisForDataset(1));
+		assertEquals(java.awt.Color.LIGHT_GRAY, plot.getRenderer(1).getSeriesPaint(0));
+		assertArrayEquals(new float[] {3, 3}, ((java.awt.BasicStroke) plot.getRenderer(1).getSeriesStroke(0)).getDashArray(), 0);
+		assertNull(SpotFractionChart.createCage(rows, SpotFractionChart.View.FRACTION_CONSUMED, false, false).getXYPlot().getDataset(1));
+		assertEquals(java.awt.Color.RED, new Input(inputs.get(0), null).color);
+		plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation.Group group =
+				plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation.build(inputs, rows, KEY, plan).get(0);
+		org.jfree.chart.plot.CombinedDomainXYPlot aggregate = (org.jfree.chart.plot.CombinedDomainXYPlot) SpotFractionAggregateChart.create(group,
+				plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation.Measure.SUM_CONSUMED, rows, true).getPlot();
+		org.jfree.chart.plot.XYPlot totals = (org.jfree.chart.plot.XYPlot) aggregate.getSubplots().get(0);
+		assertEquals(java.awt.Color.RED, totals.getRenderer().getSeriesPaint(0));
+		assertEquals(java.awt.Color.RED, totals.getRenderer().getSeriesPaint(1));
+		assertEquals(2, totals.getDataset(1).getSeriesCount());
+	}
+	@Test public void sectionTabsChartDirectlyWithoutOpeningWorkspaceAndShareSelectionAndAggregates() throws Exception {
+		Path root = folder.newFolder("fraction-section-charts").toPath();
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false, new double[] {100, 50}),
+					spot("B", 1, false, new double[] {100, 75}), spot("C", 4, false, new double[] {100, 20})));
+			JTabbedPane tabs = panel.buildSectionTabs();
+			assertEquals(3, tabs.getTabCount()); assertEquals("Calculate fractions", tabs.getTitleAt(0));
+			assertEquals("Charts", tabs.getTitleAt(1)); assertEquals("Load/save", tabs.getTitleAt(2));
+			FractionChartsPanel charts = (FractionChartsPanel) tabs.getComponentAt(1);
+			find(charts, "Display chart").doClick(); // Calculates without opening the editing workspace.
+			assertNotNull(charts.chart.getChart());
+			assertTrue(charts.chart.getChart().getTitle().getText().startsWith("A"));
+			JComboBox<?> spot = findComboWithModel(charts, charts.spot.getModel());
+			assertNotNull(spot); spot.setSelectedItem("B");
+			assertEquals("B", panel.spotPicker.getSelectedItem());
+			assertTrue(charts.chart.getChart().getTitle().getText().startsWith("B"));
+			panel.rawMeasurements.setSelected(true); charts.refreshChart();
+			assertTrue(charts.chart.getChart().getXYPlot().getRangeAxis().getLabel().startsWith("Fraction"));
+			charts.mode.setSelectedIndex(1);
+			assertFalse(charts.chart.getChart().getPlot() instanceof org.jfree.chart.plot.CombinedDomainXYPlot);
+			assertFalse(findComboWithModel(charts, charts.mode.getModel()).getParent().isVisible());
+			charts.scope.setSelectedIndex(0);
+			assertEquals(2, charts.plots.getComponentCount());
+			assertTrue(charts.chart.getChart().getPlot() instanceof org.jfree.chart.plot.CombinedDomainXYPlot);
+			assertEquals(2, panel.aggregateGroup.getItemCount());
+			assertTrue(findComboWithModel(charts, charts.mode.getModel()).getParent().isVisible());
+			charts.scope.setSelectedIndex(1); charts.cage.setSelectedItem(1);
+			assertEquals(1, charts.plots.getComponentCount());
+			panel.aggregateMeasure.setSelectedItem(plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation.Measure.SUM_CONSUMED);
+			org.jfree.chart.plot.CombinedDomainXYPlot aggregate = (org.jfree.chart.plot.CombinedDomainXYPlot) charts.chart.getChart().getPlot();
+			assertEquals(.75, ((org.jfree.chart.plot.XYPlot) aggregate.getSubplots().get(0)).getDataset().getYValue(0, 1), 0);
+			charts.mode.setSelectedIndex(0);
+			assertEquals(4, charts.chart.getChart().getXYPlot().getDataset().getSeriesCount());
+			charts.cage.setSelectedItem(4);
+			assertEquals(2, charts.chart.getChart().getXYPlot().getDataset().getSeriesCount());
+			assertTrue(charts.chart.getChart().getTitle().getText().contains("4"));
+			charts.scope.setSelectedIndex(0);
+			assertEquals(2, charts.plots.getComponentCount());
+			for (Component component : charts.plots.getComponents()) assertNotNull(((org.jfree.chart.ChartPanel) component).getChart().getXYPlot().getDataset(1));
+			charts.flies.doClick();
+			for (Component component : charts.plots.getComponents()) assertNull(((org.jfree.chart.ChartPanel) component).getChart().getXYPlot().getDataset(1));
+			charts.flies.doClick();
+			charts.scope.setSelectedIndex(2);
+			assertEquals(1, charts.plots.getComponentCount());
+			assertEquals("B", charts.spot.getSelectedItem());
+			charts.cage.setSelectedItem(4);
+			assertEquals("C", panel.spotPicker.getSelectedItem());
+			assertEquals(1, charts.spot.getItemCount());
+			assertTrue(charts.chart.getChart().getTitle().getText().startsWith("C"));
+			find(charts, "Refresh").doClick(); assertNotNull(charts.chart.getChart());
+			panel.unsavedChoiceForTest = UnsavedChoice.DISCARD;
+			panel.method.setSelectedItem(SpotMeasurementMethod.VERTICAL_LINE);
+			assertNull(charts.chart.getChart());
+			assertNotNull(findComboWithModel(charts, panel.quantity.getModel()));
+		});
+	}
+
+	private static JComboBox<?> findComboWithModel(Container root, javax.swing.ComboBoxModel<?> model) {
+		for (Component child : root.getComponents()) {
+			if (child instanceof JComboBox && ((JComboBox<?>) child).getModel() == model) return (JComboBox<?>) child;
+			if (child instanceof Container) { JComboBox<?> found = findComboWithModel((Container) child, model); if (found != null) return found; }
+		}
+		return null;
+	}
+	@Test public void consumptionStepSurvivesNavigationSaveReloadAndRemovalAndDrawsAVerticalBoundary() throws Exception {
+		Path root = folder.newFolder("consumption-step").toPath();
+		Files.write(root.resolve("SpotsDescription.csv"), "#;version;2.0\n".getBytes(java.nio.charset.Charset.defaultCharset()));
+		SwingUtilities.invokeAndWait(() -> {
+			_DlgCalculateFractions_ panel = workspace(root, "", inputs(spot("A", 1, false, new double[] {999, 999, 999}, 1, 1, 1),
+					spot("B", 1, false, new double[] {100, 80, 60})));
+			click(panel, "Preview calculation"); panel.spotFilter.setSelectedItem("All spots"); panel.spotPicker.setSelectedItem("A");
+			panel.referenceSituation.setSelectedItem(_DlgCalculateFractions_.ReferenceSituation.CONSUMED_LATER);
+			panel.acceptEarlierUnknown.doClick(); panel.assignEarlierZero.doClick();
+			assertFalse(panel.acceptEarlierUnknown.isSelected());
+			panel.spotPicker.setSelectedItem("B"); panel.spotPicker.setSelectedItem("A");
+			assertTrue(panel.assignEarlierZero.isSelected());
+			panel.acceptEarlierUnknown.doClick(); assertFalse(panel.assignEarlierZero.isSelected());
+			panel.assignEarlierZero.doClick();
+			panel.applyConsumption(new plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent(
+					plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent.Kind.FULLY_CONSUMED_STEP,
+					26, "frame26.jpg", 1.5, -1, Double.POSITIVE_INFINITY, false, "Assign step"));
+			Row row = panel.testingRow("A");
+			assertArrayEquals(new double[] {0, 0, 1}, row.consumed(), 0); assertTrue(row.issues.isEmpty());
+			for (SpotFractionChart.View view : SpotFractionChart.fractionViews()) {
+				XYSeriesCollection data = SpotFractionChart.data(row, view, false);
+				double before = view == SpotFractionChart.View.FRACTION_CONSUMED ? 0 : 1;
+				assertEquals(1.5 / 60, data.getXValue(1, 2), 0);
+				assertEquals(1.5 / 60, data.getXValue(1, 3), 0);
+				assertEquals(before, data.getYValue(1, 2), 0); assertEquals(1 - before, data.getYValue(1, 3), 0);
+				org.jfree.chart.JFreeChart chart = SpotFractionChart.create(row, view, false);
+				assertTrue(chart.getXYPlot().getRenderer().getToolTipGenerator(1, 4).generateToolTip(data, 1, 4).contains("User assigned consumption step"));
+			}
+			click(panel, "Save fraction settings and references"); assertFalse(panel.testingUnsaved());
+			click(panel, "Restore saved fraction settings and references");
+			assertTrue(panel.assignEarlierZero.isSelected()); assertArrayEquals(new double[] {0, 0, 1}, panel.testingRow("A").consumed(), 0);
+			click(panel, "Remove consumption observation");
+			assertTrue(Double.isNaN(panel.testingRow("A").consumed()[0])); assertFalse(panel.testingRow("A").issues.isEmpty());
+			click(panel, "Save fraction settings and references");
+		});
+		assertTrue(plugins.fmp.multitools.experiment.spots.SpotConsumptionEventsCsv.read(root.resolve("SpotsDescription.csv")).isEmpty());
+	}
 	@Test public void noConsumptionWholeRecordingCanBeValidatedSavedAndRemovedWithoutACameraOrHmax() throws Exception {
 		Path root = folder.newFolder("no-consumption").toPath();
 		Files.write(root.resolve("SpotsDescription.csv"), "#;version;2.0\n".getBytes(java.nio.charset.Charset.defaultCharset()));

@@ -1,5 +1,29 @@
 # Calculate spot fractions
 
+## Direct fraction chart access
+
+The main **Calculate spot fractions** section has **Calculate fractions**,
+**Charts**, and **Load/save** tabs. **Charts** selects the measurement method and
+quantity and opens a separate chart dialog with **Display chart**. The common
+**View** selector offers **Experiment (all cages)**, **Cage**, and **Selected
+spot(s)** in both the section and chart window, as in measurement sections.
+Experiment view shows every cage; cage view shows every spot in the chosen cage.
+Those two views offer individual traces or aggregated sums/means grouped by cage,
+stimulus and concentration, with available versus expected spot counts. The
+selected-spot view shows only individual consumed or remaining fractions and
+hides aggregation controls. Cage and spot selectors follow the chosen view.
+Fraction traces use the stimulus colors saved with the spots, matching measurement
+charts. Cage legends list each stimulus/color once. Estimated and declared
+segments retain that color with dashed strokes. **Show fly presence** overlays
+the selected method's raw fly evidence on a separate axis with the same light
+gray dotted style as measurement charts; unknown evidence remains missing.
+This applies to individual, cage, experiment and aggregate fraction charts.
+Selectors in the dialog and workspace share the same working selection and
+validated decisions. Display calculates from saved measurements when needed;
+**Refresh** recalculates the current working settings. **Axis options** controls
+the time axis and the fraction or coverage axis. **Load/save** opens the workspace's
+existing persistence controls. Charting does not save changes.
+
 ## No consumption observed — verified by user
 
 The **Situation** selector also offers **No consumption observed — verified by
@@ -74,6 +98,20 @@ direct next step than simply lowering the fly-occupancy threshold or treating
 presence as proof of zero consumption.
 
 ## Full consumption identified after an obscured beginning
+
+For a step curve, select **Assign consumed = 0 before this image (step to 1 at
+this image)**, then **Validate consumption observation**. This explicit user
+assignment sets consumed = 0 at all earlier timestamps and consumed = 1 from the
+selected camera image onward, including missing and occluded measurements. For
+example, T=26 at 538 seconds produces zero at T=0–25 and one from T=26 onward.
+The chart draws a vertical step at the acquisition time, even between method
+samples. Reference and gap review are resolved without requiring hmax. The curve
+is labelled as a user declaration; aggregates use the assigned values too.
+This choice and **Accept unavailable earlier fractions as unknown** are mutually
+exclusive. Save on **Load/save** persists the step as event
+`FULLY_CONSUMED_STEP` in the existing version-2 `CONSUMPTION_EVENTS` section.
+Existing declarations retain their earlier-unknown behavior until explicitly
+replaced. Removing the declaration restores ordinary calculation.
 
 In **Find hmax**, the former **At the start** selector is now **Situation**.
 Choose **Initially obscured; full consumption identified later** when image

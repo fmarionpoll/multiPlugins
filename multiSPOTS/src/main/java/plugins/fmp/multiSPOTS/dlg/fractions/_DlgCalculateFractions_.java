@@ -177,6 +177,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 	private final JPanel consumptionRangeRow = row(new JLabel("Last camera image (inclusive)"), consumptionLastImage);
 	private final JTextArea consumptionExplanation = note(2);
 	final JCheckBox acceptEarlierUnknown = new JCheckBox("Accept unavailable earlier fractions as unknown");
+	final JCheckBox assignEarlierZero = new JCheckBox("Assign consumed = 0 before this image (step to 1 at this image)");
 	final JTextField consumptionComment = new JTextField(35);
 	private final JLabel consumptionTime = new JLabel("Choose the first fully consumed camera image.");
 	private final JButton currentImageButton = button("Use current image", this::useCurrentConsumptionImage);
@@ -256,6 +257,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 	private String reviewSpotToSelect;
 	private ChartPick pendingChartPick;
 	private IcyFrame workspace;
+	private FractionChartsPanel fractionCharts;
 	private int acceptedExperimentIndex = -1;
 	private SpotMeasurementMethod acceptedMethod;
 	private String acceptedQuantity;
@@ -305,10 +307,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		this.parent = parent0;
 		PopupPanel popup = new PopupPanel(title);
 		popup.getMainPanel().setLayout(new BorderLayout());
-		JButton open = new JButton("Open calculation workspace");
-		open.addActionListener(event -> openWorkspace());
-		popup.getMainPanel().add(row(new JLabel("Saved measurements, then references, gaps and fractions"), open),
-				BorderLayout.CENTER);
+		popup.getMainPanel().add(buildSectionTabs(), BorderLayout.CENTER);
 		popup.collapse();
 		mainPanel.add(popup);
 		parent.expListComboLazy.addItemListener(e -> {
@@ -341,6 +340,40 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		last.setValue(shown);
 		refreshInputStatus();
 	}
+
+	JTabbedPane buildSectionTabs() {
+		JTabbedPane tabs = new JTabbedPane();
+		JButton open = new JButton("Open calculation workspace");
+		open.addActionListener(event -> { mainTabs.setSelectedIndex(0); openWorkspace(); });
+		tabs.addTab("Calculate fractions", column(note("Saved measurements, then references, gaps and fractions"), row(open)));
+		fractionCharts = new FractionChartsPanel(this);
+		tabs.addTab("Charts", fractionCharts);
+		JButton loadSave = new JButton("Open fraction Load/save");
+		loadSave.addActionListener(event -> { mainTabs.setSelectedIndex(2); openWorkspace(); });
+		tabs.addTab("Load/save", column(note("Restore or save fraction settings, references and consumption observations."), row(loadSave)));
+		return tabs;
+	}
+
+	void prepareFractionCharts(boolean refresh, Runnable display) {
+		if (busy) return;
+		if (!refresh && current != null && current.selection.equals(selection())) { display.run(); return; }
+		run(new Task() {
+			@Override State execute() throws Exception { previewNow(); return current; }
+			@Override void complete(State state) { display.run(); }
+		}, false);
+	}
+
+	org.jfree.chart.JFreeChart fractionChart(boolean aggregated) {
+		return fractionChart(aggregated, true);
+	}
+	org.jfree.chart.JFreeChart fractionChart(boolean aggregated, boolean showFly) {
+		Row row = selectedRow();
+		return aggregated ? aggregateChart.getChart() : row == null ? null
+				: SpotFractionChart.create(row, (SpotFractionChart.View) view.getSelectedItem(), connectSimilar.isSelected(), showFly);
+	}
+	List<Row> fractionRows() { return current == null ? Collections.emptyList() : current.rows; }
+	List<Group> fractionGroups() { return current == null ? Collections.emptyList() : current.groups; }
+
 
 	private void openWorkspace() {
 		if (workspace == null || !workspace.isVisible()) {
@@ -472,6 +505,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		consumptionFields.add(consumptionRangeRow);
 		consumptionFields.add(consumptionTime);
 		consumptionFields.add(acceptEarlierUnknown);
+		consumptionFields.add(assignEarlierZero);
 		consumptionFields.add(row(new JLabel("Comment"), consumptionComment));
 		consumptionFields.add(row(validateConsumptionButton, removeConsumptionButton, resetConsumptionButton));
 		consumptionFields.add(note("Validate previews this spot-level observation for every method. Save on Load/save stores it in SpotsDescription.csv. It does not define hmax."));
@@ -479,6 +513,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		panel.add(consumptionFields);
 		consumptionImage.setToolTipText("Original camera viewer T index, starting at zero. This is not a measurement sample or kymograph bin index.");
 		acceptEarlierUnknown.setToolTipText("Close reference review for the unavailable beginning. Those fractions remain missing and aggregate coverage remains incomplete there.");
+		assignEarlierZero.setToolTipText("Explicit user assignment for every method: consumed = 0 before the selected image, then 1. Resolves reference and gap review without defining hmax.");
 		panel.add(referenceStatus);
 		panel.add(section("Proposed reference", referenceProposal, referenceAdvice));
 		panel.add(row(approveButton, inspectReferenceButton, borrowButton, preconsumedButton, excludeButton));
@@ -674,7 +709,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		consumptionImage.addChangeListener(e -> { if (!loadingConsumption) { updateConsumptionTime(); refreshActionStates(); } });
 		consumptionLastImage.addChangeListener(e -> { if (!loadingConsumption) { updateConsumptionTime(); refreshActionStates(); } });
 		consumptionWholeRecording.addActionListener(e -> { updateReferenceGuidance(); updateConsumptionTime(); refreshActionStates(); });
-		acceptEarlierUnknown.addActionListener(e -> refreshActionStates());
+		acceptEarlierUnknown.addActionListener(e -> { if (acceptEarlierUnknown.isSelected()) assignEarlierZero.setSelected(false); refreshActionStates(); });
+		assignEarlierZero.addActionListener(e -> { if (assignEarlierZero.isSelected()) acceptEarlierUnknown.setSelected(false); updateConsumptionTime(); refreshActionStates(); });
 		consumptionComment.getDocument().addDocumentListener(new DocumentListener() {
 			public void insertUpdate(DocumentEvent e) { changedUpdate(e); }
 			public void removeUpdate(DocumentEvent e) { changedUpdate(e); }
@@ -813,6 +849,11 @@ public final class _DlgCalculateFractions_ extends JPanel {
 					return;
 				if (row.fullyConsumed) {
 					status.setText("This spot is declared fully consumed. No hmax is needed; clear the tag in Define spots if the declaration is incorrect.");
+					return;
+				}
+				if (!rawMeasurements.isSelected() && row.input.consumptionEvent != null
+						&& row.input.consumptionEvent.kind == SpotConsumptionEvent.Kind.FULLY_CONSUMED_STEP) {
+					status.setText("This curve is a user-assigned consumption step. Select Original measurements to choose an observed reference.");
 					return;
 				}
 				int sample = ((XYItemEntity) event.getEntity()).getItem();
@@ -1757,18 +1798,20 @@ public final class _DlgCalculateFractions_ extends JPanel {
 
 	private void updateChart() {
 		Row row = selectedRow();
-		if (row == null) { individualChart.setChart(null); diagnosticsChart.setChart(null); return; }
+		if (row == null) { individualChart.setChart(null); diagnosticsChart.setChart(null); if (fractionCharts != null) fractionCharts.refreshChart(); return; }
 		individualChart.setChart(rawMeasurements.isSelected() ? SpotFractionChart.createRaw(row)
 				: SpotFractionChart.create(row, (SpotFractionChart.View) view.getSelectedItem(), connectSimilar.isSelected()));
 		diagnosticsChart.setChart(
 				SpotFractionChart.create(row, (SpotFractionChart.View) diagnosticView.getSelectedItem(), false));
+		if (fractionCharts != null) fractionCharts.refreshChart();
 	}
 
 	private void updateAggregateChart() {
 		Group group = (Group) aggregateGroup.getSelectedItem();
 		aggregateChart.setChart(group == null ? null
 				: SpotFractionAggregateChart.create(group,
-						(SpotFractionAggregation.Measure) aggregateMeasure.getSelectedItem()));
+						(SpotFractionAggregation.Measure) aggregateMeasure.getSelectedItem(), fractionRows(), true));
+		if (fractionCharts != null) fractionCharts.refreshChart();
 	}
 
 	private Map<String, Input> inputMap() {
@@ -1961,20 +2004,22 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		final int lastImage;
 		final boolean whole;
 		final boolean accept;
+		final boolean zero;
 		final String comment;
-		ConsumptionDraft(int image, int lastImage, boolean whole, boolean accept, String comment) {
-			this.image = image; this.lastImage = lastImage; this.whole = whole; this.accept = accept; this.comment = comment;
+		ConsumptionDraft(int image, int lastImage, boolean whole, boolean accept, boolean zero, String comment) {
+			this.image = image; this.lastImage = lastImage; this.whole = whole; this.accept = accept; this.zero = zero; this.comment = comment;
 		}
 		static ConsumptionDraft from(SpotConsumptionEvent event) {
-			return event == null ? new ConsumptionDraft(0, 0, true, false, "")
-					: new ConsumptionDraft(event.firstImage, Math.max(0, event.lastImage), event.lastImage == -1, event.acceptEarlierUnknown, event.comment);
+			return event == null ? new ConsumptionDraft(0, 0, true, false, false, "")
+					: new ConsumptionDraft(event.firstImage, Math.max(0, event.lastImage), event.lastImage == -1, event.acceptEarlierUnknown,
+							event.kind == SpotConsumptionEvent.Kind.FULLY_CONSUMED_STEP, event.comment);
 		}
-		boolean matches(ConsumptionDraft other) { return image == other.image && lastImage == other.lastImage && whole == other.whole && accept == other.accept && comment.equals(other.comment); }
+		boolean matches(ConsumptionDraft other) { return image == other.image && lastImage == other.lastImage && whole == other.whole && accept == other.accept && zero == other.zero && comment.equals(other.comment); }
 	}
 
 	private ConsumptionDraft consumptionForm() {
 		return new ConsumptionDraft(((Number) consumptionImage.getValue()).intValue(), ((Number) consumptionLastImage.getValue()).intValue(),
-				consumptionWholeRecording.isSelected(), acceptEarlierUnknown.isSelected(), consumptionComment.getText());
+				consumptionWholeRecording.isSelected(), acceptEarlierUnknown.isSelected(), assignEarlierZero.isSelected(), consumptionComment.getText());
 	}
 
 	private boolean consumptionFieldsDirty() {
@@ -1996,7 +2041,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		ConsumptionDraft draft = consumptionDrafts.containsKey(name) ? consumptionDrafts.get(name) : ConsumptionDraft.from(event);
 		loadingConsumption = true;
 		try { consumptionImage.setValue(draft.image); consumptionLastImage.setValue(draft.lastImage); consumptionWholeRecording.setSelected(draft.whole);
-			acceptEarlierUnknown.setSelected(draft.accept); consumptionComment.setText(draft.comment); }
+			acceptEarlierUnknown.setSelected(draft.accept); assignEarlierZero.setSelected(draft.zero); consumptionComment.setText(draft.comment); }
 		finally { loadingConsumption = false; }
 		updateConsumptionTime();
 	}
@@ -2018,6 +2063,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
 			return new SpotConsumptionEvent(SpotConsumptionEvent.Kind.NO_CONSUMPTION, image, Paths.get(file).getFileName().toString(), times[image],
 					end, times[end], false, consumptionComment.getText());
 		}
+		if (assignEarlierZero.isSelected()) return new SpotConsumptionEvent(SpotConsumptionEvent.Kind.FULLY_CONSUMED_STEP,
+				image, Paths.get(file).getFileName().toString(), times[image], -1, Double.POSITIVE_INFINITY, false, consumptionComment.getText());
 		return new SpotConsumptionEvent(image, Paths.get(file).getFileName().toString(), times[image],
 				acceptEarlierUnknown.isSelected(), consumptionComment.getText());
 	}
@@ -2095,8 +2142,9 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		consumptionImage.setVisible(!none || !consumptionWholeRecording.isSelected());
 		consumptionFirstLabel.setVisible(!none || !consumptionWholeRecording.isSelected());
 		acceptEarlierUnknown.setVisible(!none);
+		assignEarlierZero.setVisible(!none);
 		consumptionExplanation.setText(none ? "Declare no consumption over the whole recording or a selected inclusive image interval: consumed = 0, remaining = 1. This is a user observation; hmax is unchanged. One declaration per spot: validating replaces its previous declaration."
-				: "Identify the first image showing full consumption. From that image onward: consumed = 1. Earlier valid fractions are retained; unavailable fractions stay unknown.");
+				: "Identify the first image showing full consumption. From that image onward: consumed = 1. Choose whether to keep earlier fractions (unavailable values stay unknown), accept unknown values, or explicitly assign consumed = 0 before this image.");
 		boolean full = situation == ReferenceSituation.FULLY_CONSUMED || selectedRow() != null && selectedRow().fullyConsumed;
 		approveButton.setVisible(!donor && !failed && !full && !later);
 		inspectReferenceButton.setVisible(!donor && !failed && !full && !later);
@@ -2106,7 +2154,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		borrowButton.setVisible(!full && (situation == ReferenceSituation.HIDDEN || situation == ReferenceSituation.OTHER));
 		switch (situation) {
 		case NO_CONSUMPTION: referenceAdvice.setText("Confirm by inspecting the recording. Only the declared scope is assigned zero consumption; missing values outside it remain unknown. This does not establish hmax."); break;
-		case CONSUMED_LATER: referenceAdvice.setText("A full-consumption observation does not establish hmax. Accept the unavailable beginning as unknown only after inspecting the recording."); break;
+		case CONSUMED_LATER: referenceAdvice.setText("To obtain a 0-to-1 step curve, select Assign consumed = 0 before this image, then Validate consumption observation. This explicitly assigns the earlier interval and resolves review without hmax."); break;
 		case INITIAL: referenceAdvice.setText("Check the proposed measurement, then approve. Choose another observation if it does not represent the intact deposit."); break;
 		case HIDDEN: referenceAdvice.setText("Check the first clear view, or estimate from other spots. A delayed reference cannot recover earlier consumption."); break;
 		case PRECONSUMED: referenceAdvice.setText("For partial consumption, estimate a reference from comparable donors. This is different from the fully-consumed-before-first-image tag."); break;
@@ -2116,6 +2164,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		}
 		Row row = selectedRow();
 		if (none) referenceProposal.setText("No hmax is created by this declaration. The chosen scope is assigned consumed = 0 and remaining = 1 after validation.");
+		else if (later) referenceProposal.setText("No hmax is required for a validated step assignment or an accepted unknown beginning.");
 		else if (row == null && decision(selectedSpotName()) != null && decision(selectedSpotName()).kind == ReferenceKind.FULLY_CONSUMED)
 			referenceProposal.setText("Fully consumed by user declaration. No hmax required; no individual curve is invented when the method has no recorded timeline.");
 		else if (row == null) referenceProposal.setText("Select an experiment and Preview calculation to inspect its spots.");
@@ -2137,6 +2186,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		for (Object[] gap : FractionGapReview.rows(row)) model.addRow(gap);
 		gapStatus.setText(row == null ? "Preview calculation to inspect gaps." : row.input.consumptionEvent != null && row.input.consumptionEvent.entireRecording()
 				? "User verified no consumption throughout the recording; declared consumed = 0 at all timestamps. Gap filling is not needed."
+				: row.input.consumptionEvent != null && row.input.consumptionEvent.kind == SpotConsumptionEvent.Kind.FULLY_CONSUMED_STEP
+				? "User assigned consumed = 0 before the selected image, then 1. Gap filling is not needed."
 				: row.fullyConsumed ? "User-declared consumed fraction is 1 at all timestamps; gap filling is not needed." : row.fractions == null
 				? "Resolve the initial reference and preview to inspect gaps." : model.getRowCount() + " gaps. Endpoint values use measurement units, before normalization.");
 	}
@@ -2652,7 +2703,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 				referenceEstimation, tolerance, maximumGap, median, baselineStart, baselineEnd, first, last, spotOverride,
 				referenceValue, referenceTime, referenceSource, spots, reviews, issues, aggregateGroup, aggregateMeasure,
 				showAdvancedReference, showAdvancedOcclusion, referenceSituation, editReferenceFields, gaps, rawMeasurements, spotFilter,
-				consumptionImage, consumptionLastImage, consumptionWholeRecording, acceptEarlierUnknown, consumptionComment);
+				consumptionImage, consumptionLastImage, consumptionWholeRecording, acceptEarlierUnknown, assignEarlierZero, consumptionComment);
 	}
 
 	private void clearRows() {
@@ -2669,6 +2720,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		updating = was;
 		individualChart.setChart(null);
 		aggregateChart.setChart(null);
+		if (fractionCharts != null) fractionCharts.refreshChart();
 		diagnosticsChart.setChart(null);
 		referenceStatus.setText(" ");
 		spotStatus.setText("No spot selected");
@@ -2678,6 +2730,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 	private void error(Throwable error) {
 		String message = error.getMessage() == null ? error.toString() : error.getMessage();
 		status.setText("Cannot update fractions: " + message);
+		if (fractionCharts != null) fractionCharts.reportError("Cannot display fractions: " + message);
 		report.append(error.toString() + "\n");
 	}
 

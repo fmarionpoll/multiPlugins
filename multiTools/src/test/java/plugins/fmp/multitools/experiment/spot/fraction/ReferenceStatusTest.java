@@ -13,6 +13,39 @@ import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionCalculator.*;
 import plugins.fmp.multitools.experiment.spot.measurement.*;
 
 public class ReferenceStatusTest {
+	@Test public void explicitStepAssignsZeroBeforeBoundaryAndOneAfterAcrossMethods() {
+		for (SpotMeasurementMethod method : SpotMeasurementMethod.values()) {
+			Spot spot = source("A", method, new double[] {999, 999, 999, 999}, new double[] {0, 537, 538, 900},
+					new double[] {1, 1, 1, 1}, new int[] {1, 1, 1, 1});
+			spot.getProperties().setConsumptionEvent(new plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent(
+					plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent.Kind.FULLY_CONSUMED_STEP,
+					26, "frame26.jpg", 538, -1, Double.POSITIVE_INFINITY, false, "Assign step"));
+			SpotFractionPlan plan = new SpotFractionPlan(); Key key = new Key(method, "signal", "");
+			List<Input> inputs = Collections.singletonList(new Input(spot, method));
+			List<Row> rows = SpotFractionCalculator.calculate(inputs, key, plan); Row row = rows.get(0);
+			assertArrayEquals(new double[] {0, 0, 1, 1}, row.consumed(), 0);
+			assertArrayEquals(new double[] {1, 1, 0, 0}, row.remaining(), 0);
+			assertTrue(row.reviewedByUser); assertEquals(ReferenceStatus.NOT_DEFINED, row.referenceStatus);
+			assertTrue(plan.review.isEmpty()); assertTrue(row.issues.isEmpty());
+			SpotFractionAggregation.Group group = SpotFractionAggregation.build(inputs, rows, key, plan).get(0);
+			assertArrayEquals(row.consumed(), group.values(SpotFractionAggregation.Measure.SUM_CONSUMED), 0);
+			assertArrayEquals(new boolean[] {true, true, true, true}, group.estimatedSamples());
+			assertArrayEquals(new double[] {999, 999, 999, 999}, spot.getMethodMeasurements().get(method).getQuantity("signal").getRawValues(), 0);
+		}
+	}
+	@Test public void stepWithoutPrimaryMeasurementsContributesOnTheGroupTimeline() {
+		Spot measured = source(new double[] {100, 75, 50}, new double[3], new int[3]);
+		Spot hidden = new Spot(); hidden.getProperties().setName("hidden"); hidden.getProperties().setCageID(1);
+		hidden.getProperties().setConsumptionEvent(new plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent(
+				plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent.Kind.FULLY_CONSUMED_STEP,
+				26, "frame26.jpg", 1.5, -1, Double.POSITIVE_INFINITY, false, ""));
+		List<Input> inputs = Arrays.asList(new Input(measured, KEY.method), new Input(hidden, KEY.method));
+		SpotFractionPlan plan = new SpotFractionPlan(); List<Row> rows = SpotFractionCalculator.calculate(inputs, KEY, plan);
+		SpotFractionAggregation.Group group = SpotFractionAggregation.build(inputs, rows, KEY, plan).get(0);
+		assertArrayEquals(new int[] {2, 2, 2}, group.availableSpots());
+		assertArrayEquals(new double[] {0, .25, 1.5}, group.values(SpotFractionAggregation.Measure.SUM_CONSUMED), 0);
+		assertTrue(plan.review.isEmpty());
+	}
 	@Test public void noConsumptionWholeRecordingOverridesOcclusionsAcrossEveryMethodWithoutInventingHmax() {
 		for (SpotMeasurementMethod method : SpotMeasurementMethod.values()) {
 			Spot spot = source("A", method, new double[] {999, 999, 999}, new double[] {0, 20, 100}, new double[] {1, 1, 1}, new int[] {1, 1, 1});
