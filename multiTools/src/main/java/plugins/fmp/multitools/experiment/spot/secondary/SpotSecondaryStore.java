@@ -14,6 +14,7 @@ public final class SpotSecondaryStore {
     public static void write(Path directory, Result result) throws IOException {
         Path target = directory.resolve(FILENAME).toAbsolutePath();
         if (Files.exists(target)) read(directory); // Refuse to overwrite unknown or malformed versions.
+        verifyArtifacts(result.descriptor.artifacts);
         Files.createDirectories(directory);
         Path temp = Files.createTempFile(target.getParent(), ".spot-secondary-", ".tmp");
         try {
@@ -111,6 +112,18 @@ public final class SpotSecondaryStore {
         } catch (RuntimeException e) { throw new IOException("Invalid secondary snapshot: " + file + ": " + e.getMessage(), e); }
     }
     private static void equal(double[] a, double[] b) throws IOException { if (!Arrays.equals(a, b)) throw new IOException("Aggregate is not the sum of its referenced fractions"); }
+    private static void verifyArtifacts(Map<String, String> artifacts) throws IOException {
+        for (Map.Entry<String, String> artifact : artifacts.entrySet()) {
+            try {
+                java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+                try (InputStream in = Files.newInputStream(Paths.get(artifact.getKey()))) {
+                    byte[] buffer = new byte[65536]; int n; while ((n = in.read(buffer)) != -1) digest.update(buffer, 0, n);
+                }
+                StringBuilder hash = new StringBuilder(); for (byte b : digest.digest()) hash.append(String.format(Locale.ROOT, "%02x", b & 255));
+                if (!hash.toString().equals(artifact.getValue())) throw new IOException("Primary evidence changed; recalculate before saving: " + artifact.getKey());
+            } catch (java.security.NoSuchAlgorithmException e) { throw new IOException(e); }
+        }
+    }
     private static void array(CSVPrinter out, String key, double[] values) throws IOException {
         List<Object> row = new ArrayList<>(); row.add(key); for (double v : values) row.add(v); out.printRecord(row);
     }

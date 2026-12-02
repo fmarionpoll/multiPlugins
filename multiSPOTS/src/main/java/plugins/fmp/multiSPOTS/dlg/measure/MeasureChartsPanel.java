@@ -398,7 +398,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
                     XYItemEntity item = (XYItemEntity) event.getEntity();
                     Spot spot = spotNamed(spots, item.getDataset().getSeriesKey(item.getSeriesIndex()).toString());
                     if (spot == null) return;
-                    focusClickedSample(current != null ? current : selectedExperiment(), spot, chosen.method,
+                    focusClickedSample(current != null ? current : selectedExperiment(), spot, null,
                             ChartCamFrameNavigation.getTimeMinutesFromXYItem(item));
                     owner.dlgSpots.onMeasureChartSpotClicked(spot);
                 }
@@ -423,12 +423,9 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
     }
 
     private String fractionUnavailableMessage(ChartDisplay choice) {
-        Measure selected = (Measure) measure.getSelectedItem();
-        if (selected != null && (selected.flyOnly || "background".equals(selected.quantity)))
-            return "This measure has no fractions. Raw data is still available.";
         if (choice == ChartDisplay.AGGREGATED && scope.getSelectedIndex() == 2)
-            return "Aggregated fractions are shown for a cage or the whole experiment.";
-        return "No samples for this measure.";
+            return "Consumed quantities are shown for a cage or the whole experiment.";
+        return "Calculate and save common secondary measurements first.";
     }
     public void refreshIfDisplayed(Experiment exp) { if (frame != null && frame.isVisible()) displayChartPanels(exp); }
     public void refreshVisibleCharts() { refreshIfDisplayed(selectedExperiment()); }

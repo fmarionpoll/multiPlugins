@@ -13,11 +13,11 @@ public final class SpotSecondaryPolicy {
                 + "6. A low observation with insect evidence is masked, not automatically consumed. Visible blue portions can support an estimated intact state.\n"
                 + "7. Full loss needs repeated clear empty observations after an intact observation. Consumed spots stay consumed through later masking.\n"
                 + "8. Matching states bridge masking regardless of gap duration. Different states bound a feeding interval; the fraction within that interval stays unknown.\n"
-                + "9. A completely hidden ending, persistent partial quantity, absent input or contradictory clear evidence needs review. Timing-only uncertainty is optional.\n"
+                + "9. A completely hidden ending, persistent partial quantity, absent input or persistent contradictory evidence needs review. Brief disagreement can be bridged only if the participating sources reconverge. Timing-only uncertainty is optional.\n"
                 + "10. New blue color outside the original footprint is excluded from food evidence. Reappearing color after established consumption is flagged.\n"
                 + "11. User decisions are secondary provenance. Save writes only the common secondary snapshot, never images, primary measures or spot descriptions.\n"
                 + "12. Aggregates are sums in spot-equivalents. Missing quantities remain visible as a supported subtotal and lower/upper bounds; no division by pool size.\n\n"
-                + "Spatial defaults: RGB8 blue/cyan excess (G+B)/2-R > 12; dark RGB sum < 90; footprint supported by two adjacent samples in the initial 15% of columns; "
+                + "Spatial defaults: initial RGB8 blue/cyan excess (G+B)/2-R > 12; normalized blue chromaticity reduces sensitivity to shadow; dark RGB sum < 90, with faint blue allowed above sum 40; footprint supported by two adjacent samples in the initial 15% of columns; "
                 + "at least 25% of footprint visible to use color, 85% to establish empty. Other colors and unknown initial footprints need review.\n"
                 + "Original observations are retained. The source mask and flags on every secondary sample explain observed, inferred, partial-visibility and user-assigned values.";
     }

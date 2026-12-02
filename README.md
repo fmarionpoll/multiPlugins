@@ -87,74 +87,24 @@ with different units have separate labelled axes, with consistent ranges across
 the cages in the experiment view. Each measure uses its own native timestamps and
 aggregate computation; this display does not resample or change saved measures.
 
-## Automatic image-filter fractions
+## Common secondary spot measurements
 
-For **Measure: images**, the default initial-reference policy automatically
-classifies filtered-signal curves using comparable spots in the same cage.
-It proposes the median of the whole valid curve for an intact spot, or the median
-before a sustained decline for a spot consumed later. Occluded, missing and
-manually rejected observations do not establish these references. The proposals
-are estimates, not user declarations; inspect and edit them in **Calculate
-fractions > Find hmax**. Approving or editing a proposal makes it an explicit
-reference, which automatic classification does not replace. Existing explicit
-references and consumption declarations take precedence. Saved unreviewed
-first-observation references are replaced when these filtered signals are next
-calculated. Other measurement methods retain their existing defaults.
+**Calculate spot fractions** now uses **Calculate -> Review -> Save**, with external
+zoomable source curves, camera navigation and kymograph evidence. Calculation
+inputs and displayed evidence can each contain one or several primary measures.
 
-Classification compares each curve with the median relative signal of at least
-five other comparable spots. This separates common illumination changes from
-individual losses. The initial heuristic requires three clear observations with
-a decline exceeding the larger of 15% and six robust noise estimates. Temporary
-losses followed by two observations back on the initial plateau within ten
-minutes do not block a reference: their low values are excluded from the reference
-median, and the search continues for later sustained feeding. Raw samples and
-acquisition flags remain unchanged; this does not automatically repair the dips
-in the fractional time series. Early or prolonged losses, insufficient evidence
-and background-like beginnings require review;
-an empty-looking beginning cannot distinguish prior feeding from a failed deposit.
-Automatic classification does not flatten intact curves or correct illumination
-drift in the displayed fractions; illumination correction remains a separate option.
+One common consumed-fraction series is stored per spot, with its method descriptor,
+review decisions and sample provenance. Aggregates sum those fractions in
+**spot-equivalents**, retaining uncertainty for unavailable members. The initial
+policy combines image-filter and spatial blue-deposit evidence, bridges matching
+states across masking intervals, and requests review for unresolved outcomes.
+This first iteration detects intact/empty states; partial consumption is not yet
+calibrated. Earlier method-specific secondary measurements are not recovered.
 
-The empty level `h0` is estimated from at least three separated low-signal peer
-plateaus when at least five intact-signal peers remain. Fractions then use
-`(hmax - signal) / (hmax - h0)`. This is a signal-based background estimate;
-the whole-image background is not stored in existing filter results. Without a
-separated empty-signal cluster, zero is explicitly recorded as an assumed empty
-level. Background estimates and references are saved in `SpotFractionSettings.xml`.
-Negative fractions and missing values remain visible, and aggregates use the same
-fractions with their existing complete-cohort requirement.
-
-A verified **Assign consumed = 0 before this image, then 1** observation gives
-an exact fraction step, including obscured samples. In the filtered raw-signal
-chart, declarations also add separately labelled dashed overlays: a supported
-intact-plateau estimate, and time-weighted visual connections
-between clear observations across occlusion gaps after declared full consumption.
-Those consumed-state connections do not need a duration cutoff because the user
-has established the unchanged consumption state. They remain signal estimates,
-not new measurements; missing images and manual rejections are not connected.
-The original raw samples remain visible and unchanged. Consumed-state connections
-require two clear signal anchors and do not extrapolate leading or trailing gaps.
-The intact overlay uses the median near a stable upper plateau supported by at
-least three consecutive clear samples, rather than a single high point. If no
-such plateau is available it falls back to the median of clear samples in the
-verified intact interval. This limits downward bias from partial overlap.
-
-For the full-ROI **Filtered signal**, insect pixels at the ROI margin need not
-invalidate a visible deposit. When a clear positive observation is available,
-a run of at least three measurements within 10% of that observation can remain
-usable despite the dark-pixel occupancy flag. Substantial losses, unknown insect
-evidence, missing images and manual rejections are not recovered by this rule.
-A clear empty beginning cannot establish a later deposit reference. These
-quantity-specific validity rules are shared by raw charts and fraction calculations;
-recorded acquisition flags and insect pixel counts remain unchanged. The separate
-**Signal on visible pixels** measure retains its original validity policy. Raw
-charts draw isolated valid observations as points so a clear first image is visible
-even when the next image is occluded.
-
-To choose a reference manually, select **Median of whole recording** only after
-verifying no feeding, or **Median of verified pre-feeding period** and set its
-bounds. At least three valid observations and a positive median are required.
-A first fully consumed image alone does not establish a verified pre-feeding period.
+Save writes only `results/SpotsSecondaryMeasurements.csv`. Primary measurements,
+images and spot descriptions are unchanged. See the [workflow and calculation
+rules](multiTools/docs/spot-fraction-workflow.md) for defaults, review semantics,
+provenance and current limits.
 
 ## Experimental kymograph analysis
 

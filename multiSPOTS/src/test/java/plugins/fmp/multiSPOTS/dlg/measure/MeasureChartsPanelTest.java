@@ -440,7 +440,8 @@ public class MeasureChartsPanelTest {
             assertFalse(Color.GRAY.equals(dataColor(panel, MeasureChartsPanel.ChartDisplay.FRACTIONS)));
             assertFalse(Color.GRAY.equals(dataColor(panel, MeasureChartsPanel.ChartDisplay.AGGREGATED)));
             panel.measure.setSelectedItem(missing);
-            assertEquals(Color.GRAY, dataColor(panel, MeasureChartsPanel.ChartDisplay.FRACTIONS));
+            // Secondary results have one common recipe, independent of the primary currently displayed.
+            assertFalse(Color.GRAY.equals(dataColor(panel, MeasureChartsPanel.ChartDisplay.FRACTIONS)));
             panel.measure.setSelectedItem(present);
             panel.scope.setSelectedIndex(2);
             assertEquals(Color.GRAY, dataColor(panel, MeasureChartsPanel.ChartDisplay.AGGREGATED));

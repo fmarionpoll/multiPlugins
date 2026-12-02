@@ -20,7 +20,13 @@ public final class SpotSecondaryMeasurements {
             if (quantity.isEmpty()) throw new IllegalArgumentException("Choose a primary quantity");
         }
         public String id() { return method.name() + ":" + quantity; }
-        @Override public String toString() { return id().replace('_', ' '); }
+        @Override public String toString() {
+            if (method == SpotMeasurementMethod.FILTER && quantity.equals("thresholded_signal")) return "Image filter - filtered signal";
+            if (method == SpotMeasurementMethod.VERTICAL_LINE && quantity.equals("blue_signal")) return "Kymograph - blue deposit footprint";
+            String name = method == SpotMeasurementMethod.COLOR ? "Color selection" : method == SpotMeasurementMethod.VERTICAL_LINE ? "Kymograph"
+                    : method == SpotMeasurementMethod.X_LINES ? "X lines" : method == SpotMeasurementMethod.RIM_LINES ? "Rim lines" : "Image filter";
+            return name + " - " + quantity.replace('_', ' ');
+        }
         @Override public boolean equals(Object other) { return other instanceof Source && id().equals(((Source) other).id()); }
         @Override public int hashCode() { return id().hashCode(); }
         public static Source parse(String id) { int p = id.indexOf(':'); return new Source(SpotMeasurementMethod.valueOf(id.substring(0, p)), id.substring(p + 1)); }

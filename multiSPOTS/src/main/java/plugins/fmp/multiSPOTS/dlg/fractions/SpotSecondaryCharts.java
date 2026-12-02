@@ -15,7 +15,7 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 public final class SpotSecondaryCharts {
     private SpotSecondaryCharts() { }
     public static JFreeChart fractions(List<Fraction> fractions, String title) {
-        XYSeriesCollection data = new XYSeriesCollection(); XYLineAndShapeRenderer renderer = new XYLineAndShapeRenderer(true, false);
+        XYSeriesCollection data = new XYSeriesCollection(); XYLineAndShapeRenderer renderer = isolatedPointRenderer(data);
         java.util.Set<String> legends = new java.util.HashSet<>(); java.util.List<Fraction> plotted = new java.util.ArrayList<>();
         for (Fraction f : fractions) {
             if (f.excluded) continue;
@@ -73,7 +73,7 @@ public final class SpotSecondaryCharts {
                 valid.add(times[i] / 60, flags[i] == 0 && Double.isFinite(values[i]) ? Double.valueOf(values[i]) : null);
             }
             XYSeriesCollection data = new XYSeriesCollection(raw); data.addSeries(valid);
-            XYLineAndShapeRenderer renderer = new XYLineAndShapeRenderer(true, false);
+            XYLineAndShapeRenderer renderer = isolatedPointRenderer(data);
             renderer.setSeriesPaint(0, Color.LIGHT_GRAY); renderer.setSeriesPaint(1, Color.ORANGE.darker());
             renderer.setDefaultToolTipGenerator((d, s, i) -> source.id() + "; " + times[i] + " s; raw " + values[i] + "; flags " + flags[i]);
             XYPlot plot = new XYPlot(data, null, new NumberAxis(source.quantity + " (" + q.getUnit().replace('_', ' ') + ")"), renderer);
@@ -86,6 +86,17 @@ public final class SpotSecondaryCharts {
         }
         combined.add(fractions(java.util.Collections.singletonList(fraction), "").getXYPlot(), 1);
         return new JFreeChart(input.spot.getName() + " - evidence and secondary fraction", JFreeChart.DEFAULT_TITLE_FONT, combined, true);
+    }
+    private static XYLineAndShapeRenderer isolatedPointRenderer(XYSeriesCollection data) {
+        return new XYLineAndShapeRenderer(true, false) {
+            private static final long serialVersionUID = 1L;
+            @Override public boolean getItemShapeVisible(int series, int item) {
+                XYSeries values = data.getSeries(series);
+                return values.getY(item) != null
+                        && (item == 0 || values.getY(item - 1) == null)
+                        && (item + 1 == values.getItemCount() || values.getY(item + 1) == null);
+            }
+        };
     }
     private static BasicStroke dashed() { return new BasicStroke(1.4f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[] {5, 4}, 0); }
 }

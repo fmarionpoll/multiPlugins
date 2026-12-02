@@ -1,0 +1,60 @@
+package plugins.fmp.multitools.experiment.spot.secondary;
+
+import static org.junit.Assert.*;
+import static plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculatorTest.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import org.junit.*;
+import org.junit.rules.TemporaryFolder;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.*;
+
+public class SpotSecondaryStoreTest {
+    @Rule public TemporaryFolder folder = new TemporaryFolder();
+    @Test public void commonTypesDescriptorsMasksAndDecisionsRoundTripWithoutPrimaryWrites() throws Exception {
+        Path directory = folder.getRoot().toPath();
+        Path primary = directory.resolve("SpotsPrimaryFilter.csv"), descriptions = directory.resolve("SpotsDescription.csv");
+        byte[] original = "primary sentinel".getBytes(StandardCharsets.UTF_8); Files.write(primary, original); Files.write(descriptions, original);
+        Input input = input("A,quoted", filter(fill(20, 100), new int[20], new double[20]), blue(fill(20, 100), clock(20, 20), fill(20, 1)));
+        Result calculated = calculate(input);
+        Map<String, Decision> decisions = Collections.singletonMap("A,quoted", new Decision(DecisionKind.INTACT, 0, "Inspected, intact", calculated.descriptor.inputFingerprint));
+        Result reviewed = SpotSecondaryCalculator.calculate(Collections.singletonList(input), Arrays.asList(FILTER, KYMO), Settings.defaults(), decisions);
+        SpotSecondaryStore.write(directory, reviewed); Result loaded = SpotSecondaryStore.read(directory);
+        assertEquals(reviewed.descriptor.inputFingerprint, loaded.descriptor.inputFingerprint);
+        assertEquals(reviewed.descriptor.sources, loaded.descriptor.sources);
+        assertEquals("Inspected, intact", loaded.decisions.get("A,quoted").reason);
+        assertArrayEquals(reviewed.fractions.get(0).sourceMasks, loaded.fractions.get(0).sourceMasks);
+        assertArrayEquals(reviewed.aggregates.get(0).consumed, loaded.aggregates.get(0).consumed, 0);
+        assertArrayEquals(original, Files.readAllBytes(primary)); assertArrayEquals(original, Files.readAllBytes(descriptions));
+        assertFalse(Files.exists(directory.resolve("SpotFractionSettings.xml")));
+    }
+    @Test public void aggregateTamperingAndUnknownVersionsAreRejectedAndNotOverwritten() throws Exception {
+        Path directory = folder.getRoot().toPath(); Result result = calculate(input("A", filter(fill(20, 100), new int[20], new double[20]), blue(fill(20, 100), clock(20, 20), fill(20, 1))));
+        SpotSecondaryStore.write(directory, result); Path file = directory.resolve(SpotSecondaryStore.FILENAME);
+        String text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+        Files.write(file, text.replace("SPOT_SECONDARY_MEASUREMENTS,1", "SPOT_SECONDARY_MEASUREMENTS,99").getBytes(StandardCharsets.UTF_8));
+        byte[] future = Files.readAllBytes(file);
+        try { SpotSecondaryStore.write(directory, result); fail("Future formats must not be overwritten"); } catch (java.io.IOException expected) { }
+        assertArrayEquals(future, Files.readAllBytes(file));
+        int aggregate = text.indexOf("AGGREGATE,");
+        String changed = text.substring(0, aggregate) + text.substring(aggregate).replaceFirst("SUBTOTAL,0.0", "SUBTOTAL,1.0");
+        Files.write(file, changed.getBytes(StandardCharsets.UTF_8));
+        try { SpotSecondaryStore.read(directory); fail("Stored aggregates must equal their member sum"); } catch (java.io.IOException expected) { }
+    }
+    @Test public void changedPrimaryArtifactsPreventSavingAnOutdatedCalculation() throws Exception {
+        Path directory = folder.getRoot().toPath(), primary = directory.resolve("primary.csv");
+        Files.write(primary, new byte[] {1, 2, 3});
+        java.security.MessageDigest hash = java.security.MessageDigest.getInstance("SHA-256");
+        StringBuilder digest = new StringBuilder();
+        for (byte b : hash.digest(Files.readAllBytes(primary))) digest.append(String.format(Locale.ROOT, "%02x", b & 255));
+        Result calculated = calculate(input("A", filter(fill(20, 100), new int[20], new double[20]), blue(fill(20, 100), clock(20, 20), fill(20, 1))));
+        Descriptor old = calculated.descriptor;
+        Result guarded = new Result(new Descriptor(old.id, old.policy, old.inputFingerprint, old.sources, old.settings,
+                Collections.singletonMap(primary.toAbsolutePath().toString(), digest.toString())), calculated.fractions, calculated.decisions);
+        SpotSecondaryStore.write(directory, guarded);
+        Path target = directory.resolve(SpotSecondaryStore.FILENAME); byte[] saved = Files.readAllBytes(target);
+        Files.write(primary, new byte[] {4, 5, 6});
+        try { SpotSecondaryStore.write(directory, guarded); fail("Changed evidence needs recalculation"); } catch (java.io.IOException expected) { }
+        assertArrayEquals(saved, Files.readAllBytes(target));
+    }
+}

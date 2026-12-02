@@ -99,6 +99,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
         reviewTable.getSelectionModel().addListSelectionListener(e -> { if (!e.getValueIsAdjusting()) selectRow(); });
         reviewTable.addMouseListener(new MouseAdapter() { @Override public void mouseClicked(MouseEvent e) { if (e.getClickCount() == 2) showEvidence(); } });
         decisionKind.addActionListener(e -> frame.setEnabled(decisionKind.getSelectedItem() == DecisionKind.CONSUMED_FROM));
+        calculationInputs.addListSelectionListener(e -> { if (!e.getValueIsAdjusting()) recipeChanged(); });
+        intactPercent.addChangeListener(e -> recipeChanged()); emptyPercent.addChangeListener(e -> recipeChanged()); confirmations.addChangeListener(e -> recipeChanged());
         frame.setEnabled(false);
         evidenceChart.addChartMouseListener(new ChartMouseListener() {
             @Override public void chartMouseMoved(ChartMouseEvent e) { }
@@ -157,6 +159,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
         if (dirty && JOptionPane.showConfirmDialog(this, "Recalculate using these inputs and keep the working review decisions? Changed evidence requires revalidation.",
                 "Recalculate", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
         try {
+            intactPercent.commitEdit(); emptyPercent.commitEdit(); confirmations.commitEdit();
             Experiment exp = parent.expListComboLazy.getSelectedItem();
             if (exp == null || exp.getResultsDirectory() == null) throw new IllegalArgumentException("Open an experiment first");
             List<Source> selected = new ArrayList<>(calculationInputs.getSelectedValuesList());
@@ -241,6 +244,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
     }
     private void saveNow(Runnable after) {
         if (result == null || busy) return;
+        if (!recipeCurrent()) { summary.setText("Calculate again with the selected inputs and rules before saving."); return; }
         long unresolved = result.fractions.stream().filter(f -> f.review == Review.REQUIRED).count();
         if (unresolved > 0 && JOptionPane.showConfirmDialog(this, unresolved + " spots still require review. Save with unresolved quantities explicitly marked unknown?",
                 "Save secondary measurements", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
@@ -328,10 +332,21 @@ public final class _DlgCalculateFractions_ extends JPanel {
         }.execute();
     }
     private void refreshActions() {
-        calculate.setEnabled(!busy); save.setEnabled(!busy && result != null && dirty);
+        calculate.setEnabled(!busy); save.setEnabled(!busy && result != null && dirty && recipeCurrent());
         boolean selected = !busy && selectedFraction() != null;
-        inspect.setEnabled(selected); evidence.setEnabled(selected); apply.setEnabled(selected); clearDecision.setEnabled(selected);
+        inspect.setEnabled(selected); evidence.setEnabled(selected); apply.setEnabled(selected && recipeCurrent()); clearDecision.setEnabled(selected && recipeCurrent());
         aggregates.setEnabled(!busy && result != null); calculationInputs.setEnabled(!busy); evidenceInputs.setEnabled(!busy);
+    }
+    private boolean recipeCurrent() {
+        return result == null || usedSources.equals(calculationInputs.getSelectedValuesList())
+                && usedSettings.intactRatio == ((Number) intactPercent.getValue()).doubleValue() / 100
+                && usedSettings.emptyRatio == ((Number) emptyPercent.getValue()).doubleValue() / 100
+                && usedSettings.confirmations == ((Number) confirmations.getValue()).intValue();
+    }
+    private void recipeChanged() {
+        if (result != null && !busy) summary.setText(recipeCurrent() ? "Calculated recipe restored. " + (dirty ? "Unsaved calculation." : "Saved.")
+                : "Calculation inputs or rules changed. Calculate again before saving or applying decisions.");
+        refreshActions();
     }
     private void error(Throwable e) { summary.setText(e.getMessage() == null ? e.toString() : e.getMessage()); }
     static String decisionLabel(DecisionKind kind) {

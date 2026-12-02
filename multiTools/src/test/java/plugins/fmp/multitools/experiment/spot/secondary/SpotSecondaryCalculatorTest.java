@@ -1,0 +1,149 @@
+package plugins.fmp.multitools.experiment.spot.secondary;
+
+import static org.junit.Assert.*;
+import java.util.*;
+import org.junit.Test;
+import plugins.fmp.multitools.experiment.spot.Spot;
+import plugins.fmp.multitools.experiment.spot.measurement.*;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.*;
+
+public class SpotSecondaryCalculatorTest {
+    static final Source FILTER = SpotSecondaryInputLoader.FILTER, KYMO = SpotSecondaryInputLoader.KYMO;
+    static double[] fill(int count, double value) { double[] a = new double[count]; Arrays.fill(a, value); return a; }
+    static double[] clock(int count, double step) { double[] a = new double[count]; for (int i = 0; i < count; i++) a[i] = i * step; return a; }
+    static Spot spot(String name) {
+        Spot spot = new Spot(); spot.getProperties().setName(name); spot.getProperties().setCageID(0);
+        spot.getProperties().setStimulus("sucrose"); spot.getProperties().setConcentration("70 mM"); return spot;
+    }
+    static SpotMethodResult filter(double[] values, int[] flags, double[] fly) {
+        Map<String, String> parameters = new HashMap<>(); parameters.put("minimum_fly_pixels", "10"); parameters.put("spot_threshold", "35");
+        return new SpotMethodResult(SpotMeasurementMethod.FILTER, clock(values.length, 20), fly, "covered_pixels", parameters,
+                Collections.singletonList(new SpotMeasuredQuantity(FILTER.quantity, "intensity", values, flags)));
+    }
+    static SpotMethodResult blue(double[] values, double[] times, double[] visibility) {
+        int[] flags = new int[values.length]; double[] fly = new double[values.length];
+        for (int i = 0; i < flags.length; i++) { flags[i] = visibility[i] < .25 ? SpotSampleFlags.OCCLUDED : 0; fly[i] = 1 - visibility[i]; }
+        return new SpotMethodResult(SpotMeasurementMethod.VERTICAL_LINE, times, fly, "footprint_occupancy_fraction", Collections.emptyMap(), Arrays.asList(
+                new SpotMeasuredQuantity(KYMO.quantity, "color_units", values, flags),
+                new SpotMeasuredQuantity("blue_visibility", "fraction", visibility, flags),
+                new SpotMeasuredQuantity("new_blue_fraction", "fraction", new double[values.length], new int[values.length])));
+    }
+    static Input input(String name, SpotMethodResult filter, SpotMethodResult blue) {
+        Map<Source, SpotMethodResult> primary = new LinkedHashMap<>(); if (filter != null) primary.put(FILTER, filter); if (blue != null) primary.put(KYMO, blue);
+        return new Input(spot(name), primary);
+    }
+    static Result calculate(Input... inputs) {
+        return SpotSecondaryCalculator.calculate(Arrays.asList(inputs), Arrays.asList(FILTER, KYMO), Settings.defaults(), Collections.emptyMap());
+    }
+    @Test public void clearIntactToEmptyTransitionProducesOneSpotConsumed() {
+        double[] a = fill(20, 100); Arrays.fill(a, 10, 20, 0);
+        Result result = calculate(input("feeding", filter(a, new int[20], new double[20]), blue(a, clock(20, 20), fill(20, 1))));
+        Fraction f = result.fractions.get(0);
+        assertEquals(0, f.consumed[9], 0); assertEquals(1, f.consumed[10], 0); assertEquals(1, f.consumed[19], 0);
+        assertEquals(Review.RESOLVED, f.review); assertEquals(1, result.aggregates.get(0).consumed[19], 0);
+        assertEquals(3, f.sourceMasks[0]);
+    }
+    @Test public void spatialEvidenceBridgesLongFilterMaskingOnDifferentNativeClocks() {
+        double[] a = fill(20, 50); a[0] = 100;
+        int[] flags = new int[20]; Arrays.fill(flags, 1, 20, SpotSampleFlags.OCCLUDED);
+        double[] fly = fill(20, 20); fly[0] = 0;
+        Result result = calculate(input("masked intact", filter(a, flags, fly), blue(fill(7, 100), clock(7, 60), fill(7, .5))));
+        Fraction f = result.fractions.get(0);
+        assertArrayEquals(new double[f.times.length], f.consumed, 0);
+        assertEquals(Review.OPTIONAL, f.review);
+        assertTrue(Arrays.stream(f.flags).anyMatch(v -> (v & SpotSecondaryMeasurements.PARTIAL_VISIBILITY) != 0));
+    }
+    @Test public void repeatedShortCrossingsAreNotFeedingAndDoNotChangePrimaryValues() {
+        double[] a = fill(20, 100), fly = new double[20];
+        for (int i : new int[] {4, 8, 12, 16}) { a[i] = 20; fly[i] = 3; }
+        SpotMethodResult primary = filter(a, new int[20], fly);
+        Result result = SpotSecondaryCalculator.calculate(Collections.singletonList(input("crossings", primary, null)),
+                Collections.singletonList(FILTER), Settings.defaults(), Collections.emptyMap());
+        assertArrayEquals(new double[20], result.fractions.get(0).consumed, 0);
+        assertArrayEquals(a, primary.getQuantity(FILTER.quantity).getRawValues(), 0);
+    }
+    @Test public void consumedStateContinuesAcrossFurtherOcclusions() {
+        double[] a = fill(20, 100); Arrays.fill(a, 7, 20, 0);
+        int[] flags = new int[20]; double[] fly = new double[20];
+        Arrays.fill(flags, 10, 18, SpotSampleFlags.OCCLUDED); Arrays.fill(fly, 10, 18, 30);
+        Result r = SpotSecondaryCalculator.calculate(Collections.singletonList(input("consumed", filter(a, flags, fly), null)),
+                Collections.singletonList(FILTER), Settings.defaults(), Collections.emptyMap());
+        for (int i = 7; i < 20; i++) assertEquals(1, r.fractions.get(0).consumed[i], 0);
+    }
+    @Test public void hiddenTransitionHasBoundsButKnownFinalQuantity() {
+        double[] a = fill(20, 100); Arrays.fill(a, 5, 20, 0);
+        int[] flags = new int[20]; Arrays.fill(flags, 5, 10, SpotSampleFlags.OCCLUDED);
+        double[] fly = new double[20]; Arrays.fill(fly, 5, 10, 30);
+        Result r = SpotSecondaryCalculator.calculate(Collections.singletonList(input("hidden transition", filter(a, flags, fly), null)),
+                Collections.singletonList(FILTER), Settings.defaults(), Collections.emptyMap());
+        Fraction f = r.fractions.get(0); assertTrue(Double.isNaN(f.consumed[7]));
+        assertEquals(0, f.lower[7], 0); assertEquals(1, f.upper[7], 0);
+        assertEquals(1, f.consumed[19], 0); assertEquals(Review.OPTIONAL, f.review);
+        assertEquals(1, r.aggregates.get(0).unresolved[7]); assertTrue(Double.isNaN(r.aggregates.get(0).consumed[7]));
+    }
+    @Test public void conflictingClearInputsAndFullyHiddenEndingNeedReview() {
+        double[] a = fill(20, 100); Arrays.fill(a, 10, 20, 0);
+        Fraction conflict = calculate(input("conflict", filter(a, new int[20], new double[20]), blue(fill(20, 100), clock(20, 20), fill(20, 1)))).fractions.get(0);
+        assertEquals(Review.REQUIRED, conflict.review); assertTrue(Double.isNaN(conflict.consumed[19]));
+        int[] flags = new int[20]; Arrays.fill(flags, 5, 20, 1); double[] fly = new double[20]; Arrays.fill(fly, 5, 20, 20);
+        double[] hidden = fill(20, 50); Arrays.fill(hidden, 0, 5, 100);
+        Result r = SpotSecondaryCalculator.calculate(Collections.singletonList(input("hidden ending", filter(hidden, flags, fly), null)),
+                Collections.singletonList(FILTER), Settings.defaults(), Collections.emptyMap());
+        assertEquals(Review.REQUIRED, r.fractions.get(0).review); assertTrue(Double.isNaN(r.fractions.get(0).consumed[19]));
+    }
+    @Test public void initialAbsenceDoesNotBecomeAReferenceToLaterContamination() {
+        double[] a = new double[20]; Arrays.fill(a, 10, 20, 100);
+        Result r = SpotSecondaryCalculator.calculate(Collections.singletonList(input("new deposit", filter(a, new int[20], new double[20]), null)),
+                Collections.singletonList(FILTER), Settings.defaults(), Collections.emptyMap());
+        assertEquals(Review.REQUIRED, r.fractions.get(0).review); assertTrue(Double.isNaN(r.fractions.get(0).consumed[19]));
+    }
+    @Test public void aggregatesKeepUnknownMembersAndDecisionsRequireUnchangedInputs() {
+        Input known = input("known", filter(fill(20, 100), new int[20], new double[20]), blue(fill(20, 100), clock(20, 20), fill(20, 1)));
+        Input unknown = input("unknown", filter(new double[20], new int[20], new double[20]), blue(new double[20], clock(20, 20), fill(20, 1)));
+        Result initial = calculate(known, unknown); Aggregate group = initial.aggregates.get(0);
+        assertEquals(2, group.expectedSpots); assertEquals(0, group.subtotal[19], 0); assertEquals(1, group.upper[19], 0);
+        assertEquals(1, group.unresolved[19]); assertTrue(Double.isNaN(group.consumed[19]));
+        Map<String, Decision> decisions = Collections.singletonMap("unknown", new Decision(DecisionKind.INTACT, 0, "Inspected", initial.descriptor.inputFingerprint));
+        Result reviewed = SpotSecondaryCalculator.calculate(Arrays.asList(known, unknown), Arrays.asList(FILTER, KYMO), Settings.defaults(), decisions);
+        assertEquals(0, reviewed.aggregates.get(0).consumed[19], 0);
+        Input changed = input("known", filter(fill(20, 90), new int[20], new double[20]), blue(fill(20, 100), clock(20, 20), fill(20, 1)));
+        Result stale = SpotSecondaryCalculator.calculate(Arrays.asList(changed, unknown), Arrays.asList(FILTER, KYMO), Settings.defaults(), decisions);
+        assertEquals(Review.REQUIRED, stale.fractions.get(1).review); assertTrue(Double.isNaN(stale.fractions.get(1).consumed[19]));
+    }
+    @Test public void exactNativeTimesAreRetainedWithoutInventingMatchingFrameIndices() {
+        Input in = input("native clocks", filter(fill(8, 100), new int[8], new double[8]), blue(fill(3, 100), new double[] {0, 60, 125}, fill(3, 1)));
+        Fraction f = calculate(in).fractions.get(0); int i = Arrays.binarySearch(f.times, 125);
+        assertTrue(i >= 0); assertEquals(2, f.sourceMasks[i]); assertEquals(0, f.consumed[i], 0);
+    }
+    @Test public void briefDisagreementRequiresTheSameSourcesToReconverge() {
+        double[] a = fill(20, 100); a[7] = a[8] = 50;
+        Fraction f = calculate(input("temporary disagreement", filter(a, new int[20], new double[20]),
+                blue(fill(20, 100), clock(20, 20), fill(20, 1)))).fractions.get(0);
+        assertArrayEquals(new double[20], f.consumed, 0); assertEquals(Review.OPTIONAL, f.review);
+        a[9] = 50;
+        Fraction persistent = calculate(input("persistent disagreement", filter(a, new int[20], new double[20]),
+                blue(fill(20, 100), clock(20, 20), fill(20, 1)))).fractions.get(0);
+        assertEquals(Review.REQUIRED, persistent.review); assertTrue(Double.isNaN(persistent.consumed[8]));
+    }
+    @Test public void threeInputsAreSupportedAndKeepingUnknownDoesNotEraseKnownSamples() {
+        Source third = new Source(SpotMeasurementMethod.FILTER, "fly_pixel_excluded_signal");
+        SpotMethodResult camera = filter(fill(20, 100), new int[20], new double[20]);
+        SpotMethodResult extra = new SpotMethodResult(SpotMeasurementMethod.FILTER, clock(20, 20), new double[20], "covered_pixels",
+                Collections.emptyMap(), Collections.singletonList(new SpotMeasuredQuantity(third.quantity, "intensity", fill(20, 100), new int[20])));
+        Map<Source, SpotMethodResult> primary = new LinkedHashMap<>(input("three", camera, blue(fill(20, 100), clock(20, 20), fill(20, 1))).primary);
+        primary.put(third, extra);
+        Result three = SpotSecondaryCalculator.calculate(Collections.singletonList(new Input(spot("three"), primary)),
+                Arrays.asList(FILTER, KYMO, third), Settings.defaults(), Collections.emptyMap());
+        assertEquals(7, three.fractions.get(0).sourceMasks[0]);
+        double[] a = fill(20, 100), fly = new double[20]; int[] flags = new int[20];
+        Arrays.fill(a, 5, 20, 40); Arrays.fill(fly, 5, 20, 30); Arrays.fill(flags, 5, 20, SpotSampleFlags.OCCLUDED);
+        Input hidden = input("hidden", filter(a, flags, fly), null);
+        List<Source> sources = Collections.singletonList(FILTER);
+        Result initial = SpotSecondaryCalculator.calculate(Collections.singletonList(hidden), sources, Settings.defaults(), Collections.emptyMap());
+        Result reviewed = SpotSecondaryCalculator.calculate(Collections.singletonList(hidden), sources, Settings.defaults(),
+                Collections.singletonMap("hidden", new Decision(DecisionKind.KEEP_UNKNOWN, 0, "Inspected hidden ending", initial.descriptor.inputFingerprint)));
+        assertEquals(0, reviewed.fractions.get(0).consumed[0], 0);
+        assertTrue(Double.isNaN(reviewed.fractions.get(0).consumed[19]));
+        assertEquals(1, reviewed.aggregates.get(0).unresolved[19]);
+    }
+}

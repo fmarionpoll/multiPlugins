@@ -45,17 +45,20 @@ public final class KymoDepositEvidence {
         SpotMethodRecording recording = new SpotMethodRecording(SpotMeasurementMethod.VERTICAL_LINE, seconds, "footprint_occupancy_fraction")
                 .parameter("implementation", "KymoDepositEvidence_v1").parameter("image_sha256", imageFingerprint)
                 .parameter("footprint", "two adjacent blue/cyan samples per row in initial 15 percent of columns; ring shapes allowed")
-                .parameter("blue_metric", "max(0,(G+B)/2-R-12), RGB8")
+                .parameter("blue_metric", "255*max(0,((G+B)/2-R)/(R+G+B)-0.04), RGB8")
                 .parameter("dark_rgb_sum", "90").parameter("minimum_visible_fraction", "0.25")
+                .parameter("faint_blue_visibility", "RGB sum >= 40 and blue excess / RGB sum > 0.06")
                 .parameter("footprint_rows", Integer.toString(footprintRows))
-                .quantity(QUANTITY, "color_units_per_visible_footprint_row")
+                .quantity(QUANTITY, "chromaticity_units_per_visible_footprint_row")
                 .quantity("blue_visibility", "fraction").quantity("new_blue_fraction", "fraction");
         for (int x = 0; x < width; x++) {
             int visible = 0, novel = 0; double sum = 0;
             for (int row = 0; row < height; row++) {
                 int p = (row + y0) * width + x;
-                boolean dark = red[p] + green[p] + blue[p] < 90;
-                double color = Math.max(0, (green[p] + blue[p]) / 2.0 - red[p] - 12);
+                double brightness = red[p] + green[p] + blue[p];
+                double excess = brightness > 0 ? ((green[p] + blue[p]) / 2.0 - red[p]) / brightness : 0;
+                boolean dark = brightness < 90 && !(brightness >= 40 && excess > .06);
+                double color = 255 * Math.max(0, excess - .04);
                 if (footprint[row] && !dark) { visible++; sum += color; }
                 if (!footprint[row] && !dark && color > 0) novel++;
             }

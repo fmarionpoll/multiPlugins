@@ -1,5 +1,7 @@
 package plugins.fmp.multitools.experiment.spot.secondary;
 
+import static plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.*;
+
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -93,6 +95,21 @@ public final class SpotSecondaryCalculator {
             else if (partial) evidence[t] = PARTIAL;
             else if (present || weakPresent) { evidence[t] = PRESENT; weak[t] = !present; }
         }
+        int transientDisagreements = 0;
+        for (int t = 0; t < n; t++) if (evidence[t] == DISAGREEMENT) {
+            long involved = masks[t]; int before = t - 1, after = t + 1;
+            // Both participating inputs must reconverge. Other sources' intervening
+            // timestamps cannot turn a persistent disagreement into isolated spikes.
+            while (before >= 0 && !(evidence[before] == PRESENT && !weak[before] && (masks[before] & involved) == involved)) before--;
+            while (after < n && !(evidence[after] == PRESENT && !weak[after] && (masks[after] & involved) == involved)) after++;
+            if (before < 0 || after == n) continue;
+            int disagreements = 0;
+            for (int i = before + 1; i < after; i++)
+                if (evidence[i] == DISAGREEMENT && (masks[i] & involved) == involved) disagreements++;
+            if (disagreements < descriptor.settings.confirmations) {
+                evidence[t] = NONE; flags[t] |= INFERRED; transientDisagreements++;
+            }
+        }
         double[] values = new double[n], lower = new double[n], upper = new double[n];
         Arrays.fill(values, Double.NaN); Arrays.fill(upper, 1);
         int lastPresent = -1, firstEmpty = -1, emptyRun = 0, runStart = -1;
@@ -142,13 +159,16 @@ public final class SpotSecondaryCalculator {
             inferred |= (flags[t] & (INFERRED | UNKNOWN)) != 0;
         }
         required |= quantityUnknownAtEnd;
-        Review review = required ? Review.REQUIRED : inferred || novelColor ? Review.OPTIONAL : Review.RESOLVED;
+        boolean unavailableReference = curves.stream().anyMatch(c -> !(c.reference > 0));
+        Review review = required ? Review.REQUIRED : inferred || novelColor || unavailableReference ? Review.OPTIONAL : Review.RESOLVED;
         String explanation = !everPresent ? "No usable intact reference: inspect initial masking, failed deposit or prior consumption. "
                 : contradiction ? "Clear primary evidence disagrees, or color reappears after confirmed loss; inspect masking or new material. "
                 : quantityUnknownAtEnd ? "The ending is unobserved or partly consumed; final quantity requires review. "
                 : firstEmpty >= 0 ? "Persistent loss after an intact observation; the consumed state continues through later masking. Transition timing can remain bounded. "
                 : "No persistent deposit loss; matching intact evidence bridges masking intervals. ";
         if (novelColor) explanation += "New color outside the original footprint is excluded from food evidence. ";
+        if (transientDisagreements > 0) explanation += "Brief input disagreement was bridged only after the participating sources returned to the same intact state. ";
+        if (unavailableReference) explanation += "An input without a usable intact reference did not contribute state evidence. ";
         explanation += references;
         if (curves.size() != descriptor.sources.size()) explanation = "One or more selected primary inputs are unavailable for this spot. " + explanation;
         boolean excluded = false;
