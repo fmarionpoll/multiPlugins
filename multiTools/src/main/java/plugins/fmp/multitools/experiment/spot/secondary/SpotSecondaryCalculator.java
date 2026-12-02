@@ -1,0 +1,253 @@
+package plugins.fmp.multitools.experiment.spot.secondary;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.*;
+import plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent;
+import plugins.fmp.multitools.experiment.spot.measurement.*;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.*;
+
+/** Versioned binary-state first iteration. Partial quantities require review, never arbitrary averaging. */
+public final class SpotSecondaryCalculator {
+    private SpotSecondaryCalculator() { }
+    private static final int NONE = 0, PRESENT = 1, EMPTY = 2, PARTIAL = 3, DISAGREEMENT = 4;
+    private static final class Curve {
+        final Source source;
+        final SpotMethodResult result;
+        final double[] times, raw, fly, visibility;
+        final int[] flags;
+        final double reference;
+        Curve(Source source, SpotMethodResult result) {
+            this.source = source; this.result = result; times = result.getTimesSeconds();
+            raw = result.getQuantity(source.quantity).getRawValues(); fly = result.getFlyEvidence();
+            flags = FilteredSignalValidity.flags(result, source.quantity);
+            visibility = result.getQuantities().containsKey("blue_visibility") ? result.getQuantity("blue_visibility").getRawValues() : null;
+            reference = reference(source, result, raw, flags);
+        }
+        boolean hardInvalid(int i) { return !Double.isFinite(raw[i]) || (flags[i] & ~SpotSampleFlags.OCCLUDED) != 0; }
+        boolean weak(int i) { return flags[i] != 0 || visibility != null && visibility[i] < .85; }
+    }
+    public static Result calculate(List<Input> inputs, List<Source> sources, Settings settings, Map<String, Decision> decisions) {
+        if (sources.isEmpty() || sources.size() > 63 || new HashSet<>(sources).size() != sources.size())
+            throw new IllegalArgumentException("Select between one and 63 distinct primary inputs");
+        String fingerprint = fingerprint(inputs, sources, settings);
+        Map<String, String> artifacts = new TreeMap<>();
+        for (Input input : inputs) for (Source source : sources) {
+            SpotMethodResult r = input.primary.get(source); if (r == null) continue;
+            r.getParameters().forEach((key, value) -> { if (key.startsWith("artifact:")) artifacts.put(key.substring(9), value); });
+        }
+        Descriptor descriptor = new Descriptor("active", SpotSecondaryMeasurements.POLICY, fingerprint, sources, settings, artifacts);
+        TreeSet<Double> clock = new TreeSet<>(); Map<String, List<Curve>> curves = new LinkedHashMap<>();
+        for (Input input : inputs) {
+            if (curves.containsKey(input.spot.getName())) throw new IllegalArgumentException("Duplicate spot name");
+            List<Curve> available = new ArrayList<>();
+            for (Source source : sources) {
+                SpotMethodResult r = input.primary.get(source);
+                if (r != null && r.getQuantities().containsKey(source.quantity)) {
+                    Curve curve = new Curve(source, r); available.add(curve); for (double t : curve.times) clock.add(t);
+                }
+            }
+            curves.put(input.spot.getName(), available);
+        }
+        if (clock.isEmpty()) throw new IllegalArgumentException("No selected primary measurements available; acquire measurements first");
+        double[] times = clock.stream().mapToDouble(Double::doubleValue).toArray();
+        Map<Source, Map<Double, Double>> drift = commonDrift(curves.values(), sources);
+        List<Fraction> fractions = new ArrayList<>();
+        for (Input input : inputs) fractions.add(infer(input, curves.get(input.spot.getName()), descriptor, times, drift, decisions.get(input.spot.getName())));
+        return new Result(descriptor, fractions, decisions);
+    }
+    private static Fraction infer(Input input, List<Curve> curves, Descriptor descriptor, double[] times,
+            Map<Source, Map<Double, Double>> drift, Decision decision) {
+        int n = times.length; int[] evidence = new int[n], flags = new int[n]; long[] masks = new long[n];
+        boolean[] weak = new boolean[n]; boolean novelColor = false;
+        StringBuilder references = new StringBuilder();
+        for (Curve c : curves) references.append(c.source.id()).append(" reference=").append(c.reference).append("; ");
+        for (int t = 0; t < n; t++) {
+            boolean present = false, empty = false, partial = false, weakPresent = false;
+            for (Curve c : curves) {
+                // Exact native timestamps only: no nearest-frame conversion or invented bin precision.
+                int i = Arrays.binarySearch(c.times, times[t]); if (i < 0 || c.hardInvalid(i)) continue;
+                if (c.result.getQuantities().containsKey("new_blue_fraction")) {
+                    double value = c.result.getQuantity("new_blue_fraction").getRawValues()[i];
+                    novelColor |= Double.isFinite(value) && value > .15;
+                }
+                if (!(c.reference > 0)) continue;
+                double factor = drift.getOrDefault(c.source, Collections.emptyMap()).getOrDefault(times[t], 1.0);
+                double ratio = c.raw[i] / c.reference / factor;
+                long bit = 1L << descriptor.sources.indexOf(c.source);
+                boolean obscured = c.weak(i);
+                if (ratio >= descriptor.settings.intactRatio) {
+                    masks[t] |= bit; if (obscured) weakPresent = true; else present = true;
+                } else if (obscured || c.visibility == null && (!Double.isFinite(c.fly[i]) || c.fly[i] > 0)) {
+                    // A low reading with insect evidence is not evidence that the deposit vanished.
+                    continue;
+                } else {
+                    masks[t] |= bit;
+                    if (ratio <= descriptor.settings.emptyRatio) empty = true; else partial = true;
+                }
+            }
+            if (present && (empty || partial)) evidence[t] = DISAGREEMENT;
+            else if (empty && partial) evidence[t] = DISAGREEMENT;
+            else if (empty) evidence[t] = EMPTY;
+            else if (partial) evidence[t] = PARTIAL;
+            else if (present || weakPresent) { evidence[t] = PRESENT; weak[t] = !present; }
+        }
+        double[] values = new double[n], lower = new double[n], upper = new double[n];
+        Arrays.fill(values, Double.NaN); Arrays.fill(upper, 1);
+        int lastPresent = -1, firstEmpty = -1, emptyRun = 0, runStart = -1;
+        boolean everPresent = false, contradiction = false;
+        for (int t = 0; t < n; t++) {
+            if (evidence[t] == PRESENT) {
+                everPresent = true; lastPresent = t; emptyRun = 0;
+                if (firstEmpty >= 0) { contradiction = true; flags[t] |= CONFLICT; }
+                else { values[t] = 0; upper[t] = 0; flags[t] |= weak[t] ? INFERRED | PARTIAL_VISIBILITY : OBSERVED; }
+            } else if (evidence[t] == EMPTY && everPresent) {
+                if (emptyRun++ == 0) runStart = t;
+                if (emptyRun >= descriptor.settings.confirmations && firstEmpty < 0) firstEmpty = runStart;
+            } else if (evidence[t] != NONE) emptyRun = 0;
+            if (evidence[t] == DISAGREEMENT) { contradiction = true; flags[t] |= CONFLICT; }
+        }
+        if (firstEmpty >= 0) for (int t = firstEmpty; t < n; t++) {
+            values[t] = lower[t] = upper[t] = 1;
+            flags[t] |= evidence[t] == EMPTY ? OBSERVED : INFERRED;
+        }
+        for (int t = 0; t < n; t++) if ((flags[t] & CONFLICT) != 0) {
+            values[t] = Double.NaN; lower[t] = 0; upper[t] = 1;
+        }
+        // Same supported state on both sides: bridge arbitrary masking duration, without writing primary values.
+        int left = -1;
+        for (int t = 0; t < n; t++) if (Double.isFinite(values[t])) {
+            if (left >= 0 && values[left] == values[t]) for (int j = left + 1; j < t; j++)
+                if ((flags[j] & CONFLICT) == 0) {
+                    values[j] = lower[j] = upper[j] = values[t]; flags[j] |= INFERRED; masks[j] = masks[left] | masks[t];
+                }
+            left = t;
+        }
+        // Different native clocks can finish one sampling interval apart. Carry only that
+        // sampling-scale edge, not an arbitrarily hidden ending.
+        double cadence = 0;
+        for (Curve c : curves) if (c.times.length > 1) {
+            List<Double> steps = new ArrayList<>(); for (int i = 1; i < c.times.length; i++) steps.add(c.times[i] - c.times[i - 1]);
+            cadence = Math.max(cadence, quantile(steps, .5));
+        }
+        if (left >= 0 && values[left] == 0 && times[n - 1] - times[left] <= cadence)
+            for (int t = left + 1; t < n; t++) if (evidence[t] == NONE && (flags[t] & CONFLICT) == 0) {
+                values[t] = lower[t] = upper[t] = 0; flags[t] |= INFERRED; masks[t] = masks[left];
+            }
+        boolean required = !everPresent || contradiction || curves.size() != descriptor.sources.size();
+        boolean inferred = false, quantityUnknownAtEnd = n > 0 && !Double.isFinite(values[n - 1]);
+        for (int t = 0; t < n; t++) {
+            if (!Double.isFinite(values[t])) flags[t] |= UNKNOWN;
+            inferred |= (flags[t] & (INFERRED | UNKNOWN)) != 0;
+        }
+        required |= quantityUnknownAtEnd;
+        Review review = required ? Review.REQUIRED : inferred || novelColor ? Review.OPTIONAL : Review.RESOLVED;
+        String explanation = !everPresent ? "No usable intact reference: inspect initial masking, failed deposit or prior consumption. "
+                : contradiction ? "Clear primary evidence disagrees, or color reappears after confirmed loss; inspect masking or new material. "
+                : quantityUnknownAtEnd ? "The ending is unobserved or partly consumed; final quantity requires review. "
+                : firstEmpty >= 0 ? "Persistent loss after an intact observation; the consumed state continues through later masking. Transition timing can remain bounded. "
+                : "No persistent deposit loss; matching intact evidence bridges masking intervals. ";
+        if (novelColor) explanation += "New color outside the original footprint is excluded from food evidence. ";
+        explanation += references;
+        if (curves.size() != descriptor.sources.size()) explanation = "One or more selected primary inputs are unavailable for this spot. " + explanation;
+        boolean excluded = false;
+        SpotConsumptionEvent event = input.spot.getProperties().getConsumptionEvent();
+        if (input.spot.isConsumedBeforeRecording() || event != null) {
+            for (int i = 0; i < n; i++) if (input.spot.isConsumedBeforeRecording() || event.applies(times[i])) {
+                values[i] = input.spot.isConsumedBeforeRecording() ? 1 : 1 - event.remaining(times[i]);
+                lower[i] = upper[i] = values[i]; flags[i] = USER;
+            }
+            if (input.spot.isConsumedBeforeRecording() || event.coversWholeRecording() || allKnown(values)) review = Review.RESOLVED;
+            explanation = "Existing user observation: " + (input.spot.isConsumedBeforeRecording() ? "consumed before recording" : event.describe()) + ". " + explanation;
+        }
+        if (decision != null) {
+            if (!decision.fingerprint.equals(descriptor.inputFingerprint)) {
+                review = Review.REQUIRED; explanation = "Primary inputs or policy changed: revalidate the saved decision. " + explanation;
+            } else if (decision.kind == DecisionKind.ACCEPT) {
+                if (review != Review.REQUIRED) review = Review.RESOLVED;
+            } else if (decision.kind == DecisionKind.KEEP_UNKNOWN) {
+                for (int i = 0; i < n; i++) if (!Double.isFinite(values[i])) flags[i] |= USER;
+                review = Review.RESOLVED;
+            } else {
+                excluded = decision.kind == DecisionKind.EXCLUDE;
+                for (int i = 0; i < n; i++) {
+                    values[i] = decision.kind == DecisionKind.INTACT ? 0
+                            : decision.kind == DecisionKind.CONSUMED_FROM ? (times[i] < decision.timeSeconds ? 0 : 1) : Double.NaN;
+                    lower[i] = Double.isFinite(values[i]) ? values[i] : 0; upper[i] = Double.isFinite(values[i]) ? values[i] : 1;
+                    flags[i] = USER | (Double.isFinite(values[i]) ? 0 : UNKNOWN);
+                }
+                review = Review.RESOLVED;
+            }
+            explanation = "User decision: " + decision.reason + ". " + explanation;
+        }
+        return new Fraction(input.spot.getName(), input.spot.getProperties().getCageID(), input.spot.getProperties().getStimulus(),
+                input.spot.getProperties().getConcentration(), descriptor.id, review, excluded, explanation, times, values, lower, upper, flags, masks);
+    }
+    private static boolean allKnown(double[] values) { for (double v : values) if (!Double.isFinite(v)) return false; return true; }
+    private static double reference(Source source, SpotMethodResult result, double[] raw, int[] flags) {
+        double floor = source.quantity.equals("blue_signal") ? 1 : source.quantity.contains("fraction") ? .02 : 1;
+        if (source.method == SpotMeasurementMethod.FILTER) try {
+            floor = Math.max(floor, Double.parseDouble(result.getParameters().getOrDefault("spot_threshold", "0")) * .15);
+        } catch (NumberFormatException ignored) { }
+        List<Double> candidates = new ArrayList<>();
+        int first = -1;
+        for (int i = 0; i < raw.length; i++) if (flags[i] == 0 && Double.isFinite(raw[i])) { first = i; break; }
+        if (first < 0 || raw[first] <= floor) return Double.NaN;
+        double end = result.getTimesSeconds()[first] + Math.max(120, (result.getTimesSeconds()[raw.length - 1] - result.getTimesSeconds()[0]) * .15);
+        double[] times = result.getTimesSeconds();
+        for (int i = first; i < raw.length && times[i] <= end; i++)
+            if (flags[i] == 0 && Double.isFinite(raw[i]) && raw[i] > floor) candidates.add(raw[i]);
+        // Upper supported observations tolerate initial partial overlap; no global recording maximum.
+        return candidates.isEmpty() ? Double.NaN : quantile(candidates, .7);
+    }
+    private static Map<Source, Map<Double, Double>> commonDrift(Collection<List<Curve>> spots, List<Source> sources) {
+        Map<Source, Map<Double, List<Double>>> samples = new LinkedHashMap<>();
+        for (List<Curve> curves : spots) for (Curve c : curves) if (c.reference > 0) {
+            List<Double> observed = new ArrayList<>();
+            for (int i = 0; i < c.raw.length; i++) if (c.flags[i] == 0 && Double.isFinite(c.raw[i])) observed.add(c.raw[i]);
+            if (observed.size() < 5 || quantile(observed, .2) < .6 * c.reference
+                    || quantile(observed, .8) - quantile(observed, .2) > .25 * c.reference) continue;
+            for (int i = 0; i < c.raw.length; i++) if (c.flags[i] == 0 && Double.isFinite(c.raw[i]))
+                samples.computeIfAbsent(c.source, k -> new TreeMap<>()).computeIfAbsent(c.times[i], k -> new ArrayList<>()).add(c.raw[i] / c.reference);
+        }
+        Map<Source, Map<Double, Double>> factors = new LinkedHashMap<>();
+        samples.forEach((source, clock) -> clock.forEach((time, values) -> {
+            if (values.size() >= 5) factors.computeIfAbsent(source, k -> new TreeMap<>()).put(time, quantile(values, .5));
+        }));
+        return factors;
+    }
+    public static double quantile(List<Double> values, double fraction) {
+        if (values.isEmpty()) return Double.NaN;
+        List<Double> sorted = new ArrayList<>(values); Collections.sort(sorted);
+        double p = fraction * (sorted.size() - 1); int a = (int) p, b = (int) Math.ceil(p);
+        return sorted.get(a) + (p - a) * (sorted.get(b) - sorted.get(a));
+    }
+    public static String fingerprint(List<Input> inputs, List<Source> sources, Settings settings) {
+        try {
+            MessageDigest hash = MessageDigest.getInstance("SHA-256"); ByteBuffer bytes = ByteBuffer.allocate(8);
+            hash.update((SpotSecondaryMeasurements.POLICY + ":" + settings.intactRatio + ":" + settings.emptyRatio + ":" + settings.confirmations).getBytes(StandardCharsets.UTF_8));
+            for (Source source : sources) hash.update(source.id().getBytes(StandardCharsets.UTF_8));
+            List<Input> sorted = new ArrayList<>(inputs); sorted.sort(Comparator.comparing(in -> in.spot.getName()));
+            for (Input input : sorted) {
+                hash.update((input.spot.getName() + ":" + input.spot.getProperties().getCageID() + ":" + input.spot.getProperties().getStimulus()
+                        + ":" + input.spot.getProperties().getConcentration() + ":" + input.spot.isConsumedBeforeRecording()
+                        + ":" + (input.spot.getProperties().getConsumptionEvent() == null ? "" : input.spot.getProperties().getConsumptionEvent().describe())).getBytes(StandardCharsets.UTF_8));
+                for (Source source : sources) {
+                    SpotMethodResult r = input.primary.get(source); if (r == null) { hash.update((byte) 0); continue; }
+                    hash.update(new TreeMap<>(r.getParameters()).toString().getBytes(StandardCharsets.UTF_8));
+                    hash.update(r.getFlyEvidenceUnit().getBytes(StandardCharsets.UTF_8));
+                    for (double[] a : new double[][] {r.getTimesSeconds(), r.getFlyEvidence(), r.getQuantity(source.quantity).getRawValues()})
+                        for (double v : a) { bytes.clear(); bytes.putDouble(v); hash.update(bytes.array()); }
+                    for (SpotMeasuredQuantity q : r.getQuantities().values()) {
+                        hash.update(q.getId().getBytes(StandardCharsets.UTF_8));
+                        hash.update(q.getUnit().getBytes(StandardCharsets.UTF_8));
+                        for (double v : q.getRawValues()) { bytes.clear(); bytes.putDouble(v); hash.update(bytes.array()); }
+                        for (int flag : q.getEffectiveFlags()) { bytes.clear(); bytes.putLong(flag); hash.update(bytes.array()); }
+                    }
+                }
+            }
+            StringBuilder out = new StringBuilder(); for (byte b : hash.digest()) out.append(String.format(Locale.ROOT, "%02x", b & 255)); return out.toString();
+        } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+}

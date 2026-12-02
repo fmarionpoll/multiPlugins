@@ -1,0 +1,24 @@
+package plugins.fmp.multitools.experiment.spot.secondary;
+
+/** User-readable policy lives beside the shared calculator and is versioned with its results. */
+public final class SpotSecondaryPolicy {
+    private SpotSecondaryPolicy() { }
+    public static String description() {
+        return "Policy: " + SpotSecondaryMeasurements.POLICY + "\n\n"
+                + "1. Inputs are primary measurements on their own recorded clocks. Calculation inputs and displayed evidence are independent selections.\n"
+                + "2. The first iteration detects intact and empty states. It does not claim calibrated partial consumption.\n"
+                + "3. Each input has its own early positive reference. Clear empty beginnings require review, never a later invented deposit reference.\n"
+                + "4. For blue/cyan kymographs, an initial spatial footprint separates blue material from dark insect rows. Ring-shaped footprints are allowed.\n"
+                + "5. Stable peer medians can remove common illumination changes when at least five stable spots support the estimate.\n"
+                + "6. A low observation with insect evidence is masked, not automatically consumed. Visible blue portions can support an estimated intact state.\n"
+                + "7. Full loss needs repeated clear empty observations after an intact observation. Consumed spots stay consumed through later masking.\n"
+                + "8. Matching states bridge masking regardless of gap duration. Different states bound a feeding interval; the fraction within that interval stays unknown.\n"
+                + "9. A completely hidden ending, persistent partial quantity, absent input or contradictory clear evidence needs review. Timing-only uncertainty is optional.\n"
+                + "10. New blue color outside the original footprint is excluded from food evidence. Reappearing color after established consumption is flagged.\n"
+                + "11. User decisions are secondary provenance. Save writes only the common secondary snapshot, never images, primary measures or spot descriptions.\n"
+                + "12. Aggregates are sums in spot-equivalents. Missing quantities remain visible as a supported subtotal and lower/upper bounds; no division by pool size.\n\n"
+                + "Spatial defaults: RGB8 blue/cyan excess (G+B)/2-R > 12; dark RGB sum < 90; footprint supported by two adjacent samples in the initial 15% of columns; "
+                + "at least 25% of footprint visible to use color, 85% to establish empty. Other colors and unknown initial footprints need review.\n"
+                + "Original observations are retained. The source mask and flags on every secondary sample explain observed, inferred, partial-visibility and user-assigned values.";
+    }
+}

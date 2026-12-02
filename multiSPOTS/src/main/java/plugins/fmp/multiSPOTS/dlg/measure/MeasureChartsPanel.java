@@ -28,19 +28,8 @@ import org.jfree.data.Range;
 import org.jfree.data.xy.XYDataset;
 import org.jfree.data.xy.XYSeriesCollection;
 import plugins.fmp.multiSPOTS.MultiSPOTS;
-import plugins.fmp.multiSPOTS.dlg.fractions.SpotFractionAggregateChart;
-import plugins.fmp.multiSPOTS.dlg.fractions.SpotFractionChart;
 import plugins.fmp.multiSPOTS.dlg.measure_imageFilters.AxisOptions;
 import plugins.fmp.multitools.experiment.Experiment;
-import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation;
-import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionCalculator;
-import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionData;
-import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan;
-import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionStore;
-import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionAggregation.Group;
-import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionCalculator.Input;
-import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionCalculator.Row;
-import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.Key;
 import plugins.fmp.multitools.experiment.cage.Cage;
 import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasurementMethod;
@@ -305,84 +294,48 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
     private void displayFractionCharts(Experiment exp, Measure chosen, ChartDisplay mode, boolean single,
             boolean experimentView, List<Spot> selected) {
         plots.removeAll(); frameCursors.clear(); activeChart = null;
-        String band = parameterBand(chosen.label, mode == ChartDisplay.AGGREGATED ? "sum of fraction consumed" : "fraction consumed");
-        String described = mode == ChartDisplay.AGGREGATED
-                ? "Sum of fraction consumed for each stimulus group, using the saved fraction settings."
-                : "Fraction consumed for each spot, using the saved fraction settings.";
-        if (flies.isSelected()) described += " Light gray dashed traces show fly presence.";
+        String band = mode == ChartDisplay.AGGREGATED ? "Consumed quantity (spot-equivalents)" : "Spot consumption (fraction consumed)";
+        plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Result saved;
+        try {
+            saved = plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryStore.read(Paths.get(exp.getResultsDirectory()));
+            if (saved == null) throw new IllegalStateException("Calculate and save common secondary measurements first.");
+        } catch (Exception ex) {
+            String message = ex.getMessage() == null ? "Cannot read common secondary measurements." : ex.getMessage();
+            finishDisplay(exp, single, experimentView, null, new TreeMap<Integer, ChartPanel>(), chartSize(chartScalePercent), band, message, message);
+            return;
+        }
         if (!fractionChoiceAvailable(mode)) {
             String message = fractionUnavailableMessage(mode);
-            finishDisplay(exp, single, experimentView, null, new TreeMap<Integer, ChartPanel>(), chartSize(chartScalePercent),
-                    band, message, message);
+            finishDisplay(exp, single, experimentView, null, new TreeMap<Integer, ChartPanel>(), chartSize(chartScalePercent), band, message, message);
             return;
         }
-        List<Row> rows;
-        List<Group> groups;
-        try {
-            List<Input> inputs = SpotFractionData.fromSpots(exp.getSpots().getSpotList(), chosen.method);
-            SpotFractionPlan plan = savedPlan(exp, chosen.method).copy();
-            Key key = new Key(chosen.method, chosen.quantity, "");
-            rows = SpotFractionCalculator.calculate(inputs, key, plan);
-            groups = SpotFractionAggregation.build(inputs, rows, key, plan);
-        } catch (RuntimeException ex) {
-            String message = "Fractions could not be calculated for this measure.";
-            if (ex.getMessage() != null && !ex.getMessage().isEmpty()) message = message + " " + ex.getMessage();
-            finishDisplay(exp, single, experimentView, null, new TreeMap<Integer, ChartPanel>(), chartSize(chartScalePercent),
-                    band, message, message);
-            return;
+        String spotName = spotChoice.getSelectedItem() instanceof Spot ? ((Spot) spotChoice.getSelectedItem()).getName() : null;
+        Integer cageId = (Integer) cage.getSelectedItem();
+        Map<Integer, List<plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Fraction>> fractions = new TreeMap<>();
+        Map<Integer, List<plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Aggregate>> aggregates = new TreeMap<>();
+        for (plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Fraction f : saved.fractions) {
+            if (f.excluded || single && !Objects.equals(f.spot, spotName)
+                    || !single && scope.getSelectedIndex() == 1 && !Objects.equals(f.cage, cageId)) continue;
+            fractions.computeIfAbsent(f.cage, key -> new ArrayList<>()).add(f);
         }
-        Set<Integer> cageIds = new TreeSet<>();
-        List<Row> visibleRows = rowsInView(rows, single);
-        List<Group> visibleGroups = groupsInView(groups);
-        if (mode == ChartDisplay.AGGREGATED) for (Group group : visibleGroups) cageIds.add(group.cage);
-        else for (Row row : visibleRows) cageIds.add(row.input.cage);
-        Dimension screen = screenSize();
-        CageChartGrid grid = experimentView ? experimentGrid(exp, cageIds) : null;
-        if (experimentView && grid.columns > 0 && !honorChartScale) {
-            int fit = percentThatFits(grid.columns, grid.rows, chartScalePercent, screen);
-            if (fit != chartScalePercent) {
-                updating = true;
-                chartScalePercent = fit;
-                if (chartScale != null) chartScale.setValue(fit);
-                updating = false;
-            }
+        for (plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Aggregate a : saved.aggregates) {
+            if (scope.getSelectedIndex() == 1 && !Objects.equals(a.cage, cageId)) continue;
+            aggregates.computeIfAbsent(a.cage, key -> new ArrayList<>()).add(a);
         }
-        Dimension chartPx = experimentView ? experimentChartSize(chartScalePercent, screen) : chartSize(chartScalePercent);
-        float titleSize = experimentView ? Math.max(8f, 16f * chartPx.width / (float) CHART_BASE_WIDTH)
-                : Math.max(11f, 16f * chartScalePercent / 100f);
+        Set<Integer> ids = mode == ChartDisplay.AGGREGATED ? aggregates.keySet() : fractions.keySet();
+        CageChartGrid grid = experimentView ? experimentGrid(exp, ids) : null;
+        Dimension size = experimentView ? experimentChartSize(chartScalePercent, screenSize()) : chartSize(chartScalePercent);
         Map<Integer, ChartPanel> charts = new TreeMap<>();
-        boolean showFly = flies.isSelected();
-        if (mode == ChartDisplay.AGGREGATED) {
-            Map<Integer, List<Group>> byCage = new TreeMap<>();
-            for (Group group : visibleGroups) byCage.computeIfAbsent(group.cage, key -> new ArrayList<>()).add(group);
-            for (Map.Entry<Integer, List<Group>> entry : byCage.entrySet()) {
-                JFreeChart chart = SpotFractionAggregateChart.createCage(entry.getValue(),
-                        SpotFractionAggregation.Measure.SUM_CONSUMED, rows, showFly);
-                if (chart == null) continue;
-                ChartPanel panel = styledChart(chart, chartPx, experimentView, titleSize, spotsInCage(selected, entry.getKey()), chosen);
-                charts.put(entry.getKey(), panel);
-                if (activeChart == null) activeChart = panel;
-            }
-        } else if (single) {
-            if (!visibleRows.isEmpty()) {
-                Row row = visibleRows.get(0);
-                JFreeChart chart = SpotFractionChart.create(row, SpotFractionChart.View.FRACTION_CONSUMED, true, showFly);
-                ChartPanel panel = styledChart(chart, chartPx, experimentView, titleSize, selected, chosen);
-                charts.put(row.input.cage, panel);
-                activeChart = panel;
-            }
-        } else {
-            Map<Integer, List<Row>> byCage = new TreeMap<>();
-            for (Row row : visibleRows) byCage.computeIfAbsent(row.input.cage, key -> new ArrayList<>()).add(row);
-            for (Map.Entry<Integer, List<Row>> entry : byCage.entrySet()) {
-                JFreeChart chart = SpotFractionChart.createCage(entry.getValue(), SpotFractionChart.View.FRACTION_CONSUMED, true, showFly);
-                ChartPanel panel = styledChart(chart, chartPx, experimentView, titleSize, spotsInCage(selected, entry.getKey()), chosen);
-                charts.put(entry.getKey(), panel);
-                if (activeChart == null) activeChart = panel;
-            }
+        for (Integer id : ids) {
+            JFreeChart chart = mode == ChartDisplay.AGGREGATED
+                    ? plugins.fmp.multiSPOTS.dlg.fractions.SpotSecondaryCharts.aggregates(aggregates.get(id), "Cage " + id)
+                    : plugins.fmp.multiSPOTS.dlg.fractions.SpotSecondaryCharts.fractions(fractions.get(id), single ? spotName : "Cage " + id);
+            ChartPanel panel = styledChart(chart, size, experimentView, 11f, spotsInCage(selected, id), chosen);
+            charts.put(id, panel); if (activeChart == null) activeChart = panel;
         }
-        String empty = mode == ChartDisplay.AGGREGATED ? "No aggregated fractions for this view." : "No fractions for this measure.";
-        finishDisplay(exp, single, experimentView, grid, charts, chartPx, band, empty, described);
+        String described = "Common secondary result: " + saved.descriptor.policy + "; inputs " + saved.descriptor.sources
+                + ". Dashed traces are inferred or user-assigned. Aggregates expose unresolved contribution bounds.";
+        finishDisplay(exp, single, experimentView, grid, charts, size, band, "No saved secondary results for this view.", described);
     }
 
     private void finishDisplay(Experiment exp, boolean single, boolean experimentView, CageChartGrid grid,
@@ -463,45 +416,9 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         return null;
     }
 
-    private List<Row> rowsInView(List<Row> rows, boolean single) {
-        List<Row> kept = new ArrayList<>();
-        Integer cageId = (Integer) cage.getSelectedItem();
-        Spot spot = spotChoice.getSelectedItem() instanceof Spot ? (Spot) spotChoice.getSelectedItem() : null;
-        for (Row row : rows) {
-            if (row.excluded) continue;
-            if (single) {
-                if (spot != null && Objects.equals(spot.getName(), row.input.name)) kept.add(row);
-            } else if (scope.getSelectedIndex() == 1) {
-                if (cageId != null && cageId.intValue() == row.input.cage) kept.add(row);
-            } else kept.add(row);
-        }
-        return kept;
-    }
-
-    private List<Group> groupsInView(List<Group> groups) {
-        if (scope.getSelectedIndex() != 1) return groups;
-        Integer cageId = (Integer) cage.getSelectedItem();
-        List<Group> kept = new ArrayList<>();
-        for (Group group : groups) if (cageId != null && cageId.intValue() == group.cage) kept.add(group);
-        return kept;
-    }
-
-    private SpotFractionPlan savedPlan(Experiment exp, SpotMeasurementMethod method) {
-        try {
-            String directory = exp.getSpotMeasurementsDirectory(method);
-            if (directory == null || directory.isEmpty()) return new SpotFractionPlan();
-            return SpotFractionStore.read(Paths.get(directory));
-        } catch (Exception ex) {
-            return new SpotFractionPlan();
-        }
-    }
 
     private boolean fractionChoiceAvailable(ChartDisplay choice) {
         if (choice == null || choice == ChartDisplay.RAW) return true;
-        Measure selected = (Measure) measure.getSelectedItem();
-        if (selected == null || selected.flyOnly || "background".equals(selected.quantity)) return false;
-        Experiment exp = chartExperiment();
-        if (exp != null && !hasSamples(exp, selected)) return false;
         return choice != ChartDisplay.AGGREGATED || scope.getSelectedIndex() != 2;
     }
 

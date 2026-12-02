@@ -1,0 +1,125 @@
+package plugins.fmp.multitools.experiment.spot.secondary;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import org.apache.commons.csv.*;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.*;
+
+/** One atomic active snapshot for both secondary types, descriptors and review decisions. No primary writes. */
+public final class SpotSecondaryStore {
+    public static final String FILENAME = "SpotsSecondaryMeasurements.csv";
+    private SpotSecondaryStore() { }
+    public static void write(Path directory, Result result) throws IOException {
+        Path target = directory.resolve(FILENAME).toAbsolutePath();
+        if (Files.exists(target)) read(directory); // Refuse to overwrite unknown or malformed versions.
+        Files.createDirectories(directory);
+        Path temp = Files.createTempFile(target.getParent(), ".spot-secondary-", ".tmp");
+        try {
+            try (Writer writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8); CSVPrinter out = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+                out.printRecord("SPOT_SECONDARY_MEASUREMENTS", "1"); Descriptor d = result.descriptor;
+                out.printRecord("DESCRIPTOR", d.id, d.policy, d.inputFingerprint, d.settings.intactRatio, d.settings.emptyRatio, d.settings.confirmations);
+                for (Source source : d.sources) out.printRecord("INPUT", source.id());
+                for (Map.Entry<String, String> a : d.artifacts.entrySet()) out.printRecord("ARTIFACT", a.getKey(), a.getValue());
+                out.printRecord("END_DESCRIPTOR");
+                for (Map.Entry<String, Decision> entry : result.decisions.entrySet()) {
+                    Decision v = entry.getValue(); out.printRecord("DECISION", entry.getKey(), v.kind, v.timeSeconds, v.reason, v.fingerprint);
+                }
+                for (Fraction f : result.fractions) {
+                    out.printRecord("FRACTION", f.spot, f.cage, f.stimulus, f.concentration, f.descriptorId, f.review, f.excluded, f.explanation);
+                    array(out, "TIMES", f.times); array(out, "CONSUMED", f.consumed); array(out, "LOWER", f.lower); array(out, "UPPER", f.upper);
+                    List<Object> flags = new ArrayList<>(); flags.add("FLAGS"); for (int v : f.flags) flags.add(v); out.printRecord(flags);
+                    List<Object> masks = new ArrayList<>(); masks.add("SOURCES"); for (long v : f.sourceMasks) masks.add(v); out.printRecord(masks);
+                    out.printRecord("END_FRACTION");
+                }
+                for (Aggregate a : result.aggregates) {
+                    out.printRecord("AGGREGATE", a.cage, a.stimulus, a.concentration, "sum_of_consumed_fractions", "spot_equivalents");
+                    List<Object> members = new ArrayList<>(); members.add("MEMBERS"); members.addAll(a.members); out.printRecord(members);
+                    array(out, "TIMES", a.times); array(out, "CONSUMED", a.consumed); array(out, "SUBTOTAL", a.subtotal);
+                    array(out, "LOWER", a.lower); array(out, "UPPER", a.upper);
+                    List<Object> unresolved = new ArrayList<>(); unresolved.add("UNRESOLVED"); for (int v : a.unresolved) unresolved.add(v); out.printRecord(unresolved);
+                    out.printRecord("END_AGGREGATE");
+                }
+                out.printRecord("END_FILE");
+            }
+            // Validate the exact candidate before replacing the active snapshot.
+            readFile(temp);
+            try { Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+            catch (AtomicMoveNotSupportedException e) { Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING); }
+        } finally { Files.deleteIfExists(temp); }
+    }
+    public static Result read(Path directory) throws IOException {
+        Path file = directory.resolve(FILENAME); return Files.exists(file) ? readFile(file) : null;
+    }
+    private static Result readFile(Path file) throws IOException {
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8); CSVParser parser = CSVFormat.DEFAULT.parse(reader)) {
+            Iterator<CSVRecord> it = parser.iterator(); CSVRecord header = next(it, "SPOT_SECONDARY_MEASUREMENTS", 2);
+            if (!header.get(1).equals("1")) throw new IOException("Unsupported secondary snapshot version");
+            CSVRecord d = next(it, "DESCRIPTOR", 7); List<Source> sources = new ArrayList<>(); CSVRecord row = next(it);
+            while (row.get(0).equals("INPUT")) { require(row, "INPUT", 2); sources.add(Source.parse(row.get(1))); row = next(it); }
+            Map<String, String> artifacts = new TreeMap<>();
+            while (row.get(0).equals("ARTIFACT")) {
+                require(row, "ARTIFACT", 3); if (artifacts.put(row.get(1), row.get(2)) != null) throw new IOException("Duplicate input artifact"); row = next(it);
+            }
+            require(row, "END_DESCRIPTOR", 1);
+            if (sources.isEmpty() || sources.size() > 63 || new HashSet<>(sources).size() != sources.size()) throw new IOException("Invalid input descriptor");
+            Descriptor descriptor = new Descriptor(d.get(1), d.get(2), d.get(3), sources,
+                    new Settings(Double.parseDouble(d.get(4)), Double.parseDouble(d.get(5)), Integer.parseInt(d.get(6))), artifacts);
+            Map<String, Decision> decisions = new LinkedHashMap<>(); List<Fraction> fractions = new ArrayList<>();
+            Set<String> names = new HashSet<>(); row = next(it);
+            while (row.get(0).equals("DECISION")) {
+                require(row, "DECISION", 6);
+                if (decisions.put(row.get(1), new Decision(DecisionKind.valueOf(row.get(2)), Double.parseDouble(row.get(3)), row.get(4), row.get(5))) != null)
+                    throw new IOException("Duplicate review decision");
+                row = next(it);
+            }
+            while (row.get(0).equals("FRACTION")) {
+                require(row, "FRACTION", 9); if (!names.add(row.get(1))) throw new IOException("Duplicate spot fraction");
+                if (!descriptor.id.equals(row.get(5)) || !row.get(7).matches("true|false")) throw new IOException("Invalid fraction descriptor or exclusion");
+                double[] times = doubles(next(it, "TIMES", -1)), consumed = doubles(next(it, "CONSUMED", times.length + 1));
+                double[] low = doubles(next(it, "LOWER", times.length + 1)), high = doubles(next(it, "UPPER", times.length + 1));
+                CSVRecord flagsRow = next(it, "FLAGS", times.length + 1), maskRow = next(it, "SOURCES", times.length + 1);
+                int[] flags = new int[times.length]; long[] masks = new long[times.length];
+                for (int i = 0; i < times.length; i++) {
+                    flags[i] = Integer.parseInt(flagsRow.get(i + 1)); masks[i] = Long.parseLong(maskRow.get(i + 1));
+                    if (flags[i] < 0 || flags[i] > 63 || masks[i] < 0 || sources.size() < 63 && masks[i] >>> sources.size() != 0)
+                        throw new IOException("Invalid sample provenance");
+                }
+                next(it, "END_FRACTION", 1);
+                fractions.add(new Fraction(row.get(1), Integer.parseInt(row.get(2)), row.get(3), row.get(4), row.get(5),
+                        Review.valueOf(row.get(6)), Boolean.parseBoolean(row.get(7)), row.get(8), times, consumed, low, high, flags, masks));
+                row = next(it);
+            }
+            Result result = new Result(descriptor, fractions, decisions); int group = 0;
+            while (row.get(0).equals("AGGREGATE")) {
+                require(row, "AGGREGATE", 6); if (group >= result.aggregates.size()) throw new IOException("Unexpected aggregate");
+                Aggregate a = result.aggregates.get(group++);
+                if (a.cage != Integer.parseInt(row.get(1)) || !Objects.equals(a.stimulus, row.get(2)) || !Objects.equals(a.concentration, row.get(3))
+                        || !row.get(4).equals("sum_of_consumed_fractions") || !row.get(5).equals("spot_equivalents")) throw new IOException("Aggregate membership mismatch");
+                CSVRecord members = next(it, "MEMBERS", a.members.size() + 1);
+                for (int i = 0; i < a.members.size(); i++) if (!a.members.get(i).equals(members.get(i + 1))) throw new IOException("Aggregate member mismatch");
+                equal(doubles(next(it, "TIMES", -1)), a.times); equal(doubles(next(it, "CONSUMED", -1)), a.consumed);
+                equal(doubles(next(it, "SUBTOTAL", -1)), a.subtotal); equal(doubles(next(it, "LOWER", -1)), a.lower); equal(doubles(next(it, "UPPER", -1)), a.upper);
+                CSVRecord unknown = next(it, "UNRESOLVED", a.unresolved.length + 1);
+                for (int i = 0; i < a.unresolved.length; i++) if (a.unresolved[i] != Integer.parseInt(unknown.get(i + 1))) throw new IOException("Aggregate uncertainty mismatch");
+                next(it, "END_AGGREGATE", 1); row = next(it);
+            }
+            if (group != result.aggregates.size()) throw new IOException("Missing aggregate results");
+            require(row, "END_FILE", 1); if (it.hasNext()) throw new IOException("Unexpected records after secondary snapshot");
+            return result;
+        } catch (RuntimeException e) { throw new IOException("Invalid secondary snapshot: " + file + ": " + e.getMessage(), e); }
+    }
+    private static void equal(double[] a, double[] b) throws IOException { if (!Arrays.equals(a, b)) throw new IOException("Aggregate is not the sum of its referenced fractions"); }
+    private static void array(CSVPrinter out, String key, double[] values) throws IOException {
+        List<Object> row = new ArrayList<>(); row.add(key); for (double v : values) row.add(v); out.printRecord(row);
+    }
+    private static double[] doubles(CSVRecord row) {
+        double[] a = new double[row.size() - 1]; for (int i = 0; i < a.length; i++) a[i] = Double.parseDouble(row.get(i + 1)); return a;
+    }
+    private static CSVRecord next(Iterator<CSVRecord> it) throws IOException { if (!it.hasNext()) throw new IOException("Truncated secondary snapshot"); return it.next(); }
+    private static CSVRecord next(Iterator<CSVRecord> it, String key, int size) throws IOException { CSVRecord r = next(it); require(r, key, size); return r; }
+    private static void require(CSVRecord r, String key, int size) throws IOException {
+        if (r.size() == 0 || !r.get(0).equals(key) || size >= 0 && r.size() != size) throw new IOException("Expected " + key);
+    }
+}
