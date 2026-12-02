@@ -7,7 +7,7 @@ import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.experiment.spot.measurement.*;
 import plugins.fmp.multitools.tools.chart.SpotChartMeasures.Family;
 
-/** Acquisition-only catalog and series. Never normalizes, fills gaps or substitutes a legacy shared fly series. */
+/** Original samples with quantity-specific visibility. Never normalizes, fills gaps or substitutes legacy fly evidence. */
 public final class SpotAcquisitionCharts {
     public static final class Measure {
         public final SpotMeasurementMethod method;
@@ -57,7 +57,7 @@ public final class SpotAcquisitionCharts {
             SpotMethodResult result = spot.getMethodMeasurements().get(measure.method);
             if (result == null || (!fly && !result.getQuantities().containsKey(measure.quantity))) continue;
             double[] values = fly ? result.getFlyEvidence() : result.getQuantity(measure.quantity).getRawValues();
-            int[] flags = fly ? null : result.getQuantity(measure.quantity).getEffectiveFlags();
+            int[] flags = fly ? null : FilteredSignalValidity.flags(result, measure.quantity);
             double[] times = result.getTimesSeconds();
             XYSeries series = new XYSeries(spot.getName(), false);
             for (int i = 0; i < times.length; i++) series.add(times[i] / 60,

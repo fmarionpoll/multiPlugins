@@ -11,6 +11,15 @@ import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.*;
 import plugins.fmp.multitools.experiment.spot.measurement.*;
 
 public class SpotFractionStoreTest {
+    @Test public void automaticReferenceAndEmptyLevelSurviveReload() throws Exception {
+        SpotFractionPlan plan = new SpotFractionPlan();
+        plan.references.put(KEY.forSpot("A"), new Reference(ReferenceKind.AUTOMATIC_MEDIAN, 100, 0,
+                "Automatic intact median", true, "test", Collections.emptyList(), ReferenceStatus.ESTIMATED, false).withEmptyLevel(2));
+        SpotFractionStore.write(folder.getRoot().toPath(), plan);
+        Reference restored = SpotFractionStore.read(folder.getRoot().toPath()).references.get(KEY.forSpot("A"));
+        assertEquals(ReferenceKind.AUTOMATIC_MEDIAN, restored.kind);
+        assertEquals(100, restored.value, 0); assertEquals(2, restored.emptyLevel, 0); assertFalse(restored.reviewedByUser);
+    }
     @Test public void baselineRecipeSurvivesReloadAndVersionOneKeepsItsInitialReferencePolicy() throws Exception {
         Path directory = folder.getRoot().toPath();
         SpotFractionPlan plan = new SpotFractionPlan();

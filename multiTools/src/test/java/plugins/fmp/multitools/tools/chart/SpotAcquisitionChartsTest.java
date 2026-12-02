@@ -47,4 +47,18 @@ public class SpotAcquisitionChartsTest {
         Spot spot = new Spot(); spot.getRoiNormalizedGreySignal().setValues(new double[] {1, .5});
         assertEquals(0, SpotAcquisitionCharts.data(Collections.singletonList(spot), SpotAcquisitionCharts.measures(Family.FILTER).get(0), false).getSeriesCount());
     }
+    @Test public void stableFullRoiSignalIsShownWhileInsectEvidenceIsRetained() {
+        Spot spot = new Spot(); spot.getProperties().setName("A");
+        SpotMethodResult result = new SpotMethodResult(SpotMeasurementMethod.FILTER, new double[] {0, 20, 40, 60, 80},
+                new double[] {0, 20, 20, 20, 20}, "covered_pixels", Collections.singletonMap("minimum_fly_pixels", "10"),
+                Collections.singletonList(new SpotMeasuredQuantity("thresholded_signal", "intensity",
+                        new double[] {100, 98, 99, 97, 40}, new int[] {0, 1, 1, 1, 1})));
+        spot.getMethodMeasurements().put(result);
+        Measure measure = SpotAcquisitionCharts.measures(Family.FILTER).get(0);
+        XYSeriesCollection data = SpotAcquisitionCharts.data(Collections.singletonList(spot), measure, false);
+        assertEquals(100, data.getYValue(0, 0), 0); assertEquals(98, data.getYValue(0, 1), 0);
+        assertEquals(97, data.getYValue(0, 3), 0); assertNull(data.getY(0, 4));
+        assertEquals(20, SpotAcquisitionCharts.data(Collections.singletonList(spot), measure, true).getYValue(0, 1), 0);
+        assertEquals(1, result.getQuantity(measure.quantity).getAcquisitionFlags()[1]);
+    }
 }

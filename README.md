@@ -87,6 +87,60 @@ with different units have separate labelled axes, with consistent ranges across
 the cages in the experiment view. Each measure uses its own native timestamps and
 aggregate computation; this display does not resample or change saved measures.
 
+## Automatic image-filter fractions
+
+For **Measure: images**, the default initial-reference policy automatically
+classifies filtered-signal curves using comparable spots in the same cage.
+It proposes the median of the whole valid curve for an intact spot, or the median
+before a sustained decline for a spot consumed later. Occluded, missing and
+manually rejected observations do not establish these references. The proposals
+are estimates, not user declarations; inspect and edit them in **Calculate
+fractions > Find hmax**. Approving or editing a proposal makes it an explicit
+reference, which automatic classification does not replace. Existing explicit
+references and consumption declarations take precedence. Saved unreviewed
+first-observation references are replaced when these filtered signals are next
+calculated. Other measurement methods retain their existing defaults.
+
+Classification compares each curve with the median relative signal of at least
+five other comparable spots. This separates common illumination changes from
+individual losses. The initial heuristic requires three clear observations with
+a decline exceeding the larger of 15% and six robust noise estimates. Temporary
+losses followed by two observations back on the initial plateau within ten
+minutes do not block a reference: their low values are excluded from the reference
+median, and the search continues for later sustained feeding. Raw samples and
+acquisition flags remain unchanged; this does not automatically repair the dips
+in the fractional time series. Early or prolonged losses, insufficient evidence
+and background-like beginnings require review;
+an empty-looking beginning cannot distinguish prior feeding from a failed deposit.
+Automatic classification does not flatten intact curves or correct illumination
+drift in the displayed fractions; illumination correction remains a separate option.
+
+The empty level `h0` is estimated from at least three separated low-signal peer
+plateaus when at least five intact-signal peers remain. Fractions then use
+`(hmax - signal) / (hmax - h0)`. This is a signal-based background estimate;
+the whole-image background is not stored in existing filter results. Without a
+separated empty-signal cluster, zero is explicitly recorded as an assumed empty
+level. Background estimates and references are saved in `SpotFractionSettings.xml`.
+Negative fractions and missing values remain visible, and aggregates use the same
+fractions with their existing complete-cohort requirement.
+
+For the full-ROI **Filtered signal**, insect pixels at the ROI margin need not
+invalidate a visible deposit. When a clear positive observation is available,
+a run of at least three measurements within 10% of that observation can remain
+usable despite the dark-pixel occupancy flag. Substantial losses, unknown insect
+evidence, missing images and manual rejections are not recovered by this rule.
+A clear empty beginning cannot establish a later deposit reference. These
+quantity-specific validity rules are shared by raw charts and fraction calculations;
+recorded acquisition flags and insect pixel counts remain unchanged. The separate
+**Signal on visible pixels** measure retains its original validity policy. Raw
+charts draw isolated valid observations as points so a clear first image is visible
+even when the next image is occluded.
+
+To choose a reference manually, select **Median of whole recording** only after
+verifying no feeding, or **Median of verified pre-feeding period** and set its
+bounds. At least three valid observations and a positive median are required.
+A first fully consumed image alone does not establish a verified pre-feeding period.
+
 ## Experimental kymograph analysis
 
 In **Measure: lines > Kymo**, the existing **Analyze** button runs the original

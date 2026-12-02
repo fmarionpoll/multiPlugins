@@ -13,6 +13,7 @@ import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.Referenc
 import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.Review;
 import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.Settings;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasuredQuantity;
+import plugins.fmp.multitools.experiment.spot.measurement.FilteredSignalValidity;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasurementMethod;
 
 /**
@@ -99,7 +100,7 @@ final class FractionSession {
 	}
 
 	private static String describe(Reference reference) {
-		return reference.kind + "|" + reference.value + "|" + reference.timeSeconds + "|" + reference.source + "|"
+		return reference.kind + "|" + reference.value + "|" + reference.emptyLevel + "|" + reference.timeSeconds + "|" + reference.source + "|"
 				+ reference.approved + "|" + reference.status + "|" + reference.reviewedByUser + "|" + reference.fingerprint + "|" + reference.donors;
 	}
 
@@ -126,7 +127,7 @@ final class FractionSession {
 			return null;
 		SpotMeasuredQuantity quantity = row.input.result.getQuantity(row.key.quantity);
 		double[] raw = quantity.getRawValues();
-		int[] flags = quantity.getEffectiveFlags();
+		int[] flags = FilteredSignalValidity.flags(row.input.result, row.key.quantity);
 		if (sample >= raw.length || flags[sample] != 0 || !Double.isFinite(raw[sample]) || raw[sample] <= 0)
 			return null;
 		double[] times = row.input.result.getTimesSeconds();

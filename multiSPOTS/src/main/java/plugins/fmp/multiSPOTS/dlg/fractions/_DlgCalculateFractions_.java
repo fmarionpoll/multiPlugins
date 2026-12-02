@@ -6,6 +6,7 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.ItemSelectable;
 import java.awt.event.ItemEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -318,10 +319,13 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		sectionPopup.getMainPanel().add(buildSectionTabs(), BorderLayout.CENTER);
 		sectionPopup.collapse();
 		mainPanel.add(sectionPopup);
-		sectionPopup.getTitlePanel().addItemListener(e -> {
-			if (e.getStateChange() == ItemEvent.SELECTED)
-				showSelectedMeasureOnCharts();
-		});
+		for (Component child : sectionPopup.getComponents()) {
+			if (child instanceof ItemSelectable)
+				((ItemSelectable) child).addItemListener(e -> {
+					if (e.getStateChange() == ItemEvent.SELECTED)
+						SwingUtilities.invokeLater(this::showSelectedMeasureOnCharts);
+				});
+		}
 		parent.expListComboLazy.addItemListener(e -> {
 			if (updating || busy || e.getStateChange() != ItemEvent.SELECTED)
 				return;
@@ -523,7 +527,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		consumptionFields.add(assignEarlierZero);
 		consumptionFields.add(row(new JLabel("Comment"), consumptionComment));
 		consumptionFields.add(row(validateConsumptionButton, removeConsumptionButton, resetConsumptionButton));
-		consumptionFields.add(note("Validate previews this spot-level observation for every method. Save on Load/save stores it in SpotsDescription.csv. It does not define hmax."));
+		consumptionFields.add(note("Validate previews this observation for every method. Save on Load/save stores it in SpotsDescription.csv. Filtered-image references can use the median of a verified intact scope."));
 		consumptionFields.setVisible(false);
 		panel.add(consumptionFields);
 		consumptionImage.setToolTipText("Original camera viewer T index, starting at zero. This is not a measurement sample or kymograph bin index.");
@@ -553,16 +557,18 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		removeOverrideButton.setToolTipText(
 				"Delete the selected spot's settings override. It then inherits the experiment settings.");
 		showAdvancedReference.setToolTipText(
-				"Maximum-observation and baseline-median estimators are optional. Saved experiments keep whichever estimator was stored.");
+				"Choose a whole-recording median only after verifying no feeding, or a verified pre-feeding period for a spot consumed later.");
 		advancedReference.setLayout(new BoxLayout(advancedReference, BoxLayout.Y_AXIS));
+		advancedReference.add(note(
+				"Image-filter signals automatically propose intact or consumed-later spots using comparable spots in the same cage. Automatic references remain editable; ambiguous signals require review. An empty-looking beginning can also be a failed deposit."));
 		advancedReference.add(note(
 				"Maximum valid observation is the largest valid sample, not hmax. Earlier consumption is ignored, and a later peak can overstate the original deposit."));
 		advancedReference.add(note(
-				"Baseline median uses the chosen no-feeding period. It needs at least three valid samples and a positive median. It does not replace a missing first frame."));
+				"For an intact spot, choose Median of whole recording after verifying no feeding. For a spot consumed later, choose Median of verified pre-feeding period and set its bounds. Both require at least three valid observations and a positive median."));
 		advancedReference.add(row(new JLabel("Estimate reference"), referenceEstimation));
 		advancedReference.add(row(new JLabel("Baseline period (minutes)"), baselineStart, new JLabel("to"), baselineEnd));
 		referenceEstimation.setToolTipText(
-				"These estimators use valid raw observations only, before gap filling or smoothing. Explicit and borrowed references remain in effect.");
+				"Medians use valid raw observations before gap filling or smoothing. Filtered-image Initial valid observation also uses the median of a saved verified no-consumption interval. Explicit and borrowed references remain in effect.");
 		baselineStart.setToolTipText(
 				"Choose a verified period with no feeding. At least three unflagged observations and a positive median are required per spot.");
 		baselineEnd.setToolTipText(baselineStart.getToolTipText());
@@ -1025,7 +1031,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		boolean enabled = !busy && referenceEstimation.getSelectedItem() == ReferenceEstimation.BASELINE_MEDIAN;
 		baselineStart.setEnabled(enabled);
 		baselineEnd.setEnabled(enabled);
-		String why = enabled ? baselineStart.getToolTipText()
+		String why = enabled ? "Choose a verified intact period before feeding. At least three valid observations and a positive median are required."
 				: "The baseline period is used only by the baseline-median estimator.";
 		baselineStart.setToolTipText(why);
 		baselineEnd.setToolTipText(why);
@@ -1816,6 +1822,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
 			return "Maximum-observation estimate, " + approval + ". This is not the original unconsumed deposit.";
 		case BASELINE_MEDIAN:
 			return "Baseline-median estimate, " + approval + ". It uses the chosen period, not the first frame.";
+		case AUTOMATIC_MEDIAN:
+			return ref.source + ". Reference hmax=" + ref.value + ", empty level h0=" + ref.emptyLevel + "; " + approval + ".";
 		default:
 			return "Failed deposit.";
 		}
@@ -1890,7 +1898,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 					? row.reference.kind
 					: ReferenceKind.EXPLICIT;
 			if (kind == ReferenceKind.FAILED_DEPOSIT || kind == ReferenceKind.OBSERVED_MAXIMUM
-					|| kind == ReferenceKind.BASELINE_MEDIAN)
+					|| kind == ReferenceKind.BASELINE_MEDIAN || kind == ReferenceKind.AUTOMATIC_MEDIAN)
 				kind = ReferenceKind.EXPLICIT;
 			if (kind == ReferenceKind.INITIAL
 					&& (row.input.result.getQuantity(row.key.quantity).getRawValues()[0] != value
@@ -1909,6 +1917,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 					|| pickedLater)
 				updated = new Reference(updated.kind, updated.value, updated.timeSeconds, updated.source, true,
 						updated.fingerprint, updated.donors, ReferenceStatus.ESTIMATED, true);
+			if (row.reference != null) updated = updated.withEmptyLevel(row.reference.emptyLevel);
 			current.plan.references.put(row.key, updated);
 			referenceDrafts.remove(row.input.name);
 			recalculateStaged("Reference validated in the working calculation. Save on Load/save to write it.");
@@ -1952,7 +1961,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		List<String> candidates = new ArrayList<>();
 		for (Row other : current.rows)
 			if (!other.input.name.equals(row.input.name) && other.input.cage == row.input.cage && other.reference != null
-					&& other.reference.kind == ReferenceKind.INITIAL && other.reference.approved && other.issues.isEmpty())
+					&& SpotFractionCalculator.canDonate(other.reference) && other.issues.isEmpty())
 				candidates.add(other.input.name);
 		if (candidates.isEmpty()) {
 			error(new IllegalArgumentException("No approved initial-reference donors in this cage"));
@@ -2218,7 +2227,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		consumptionFirstLabel.setVisible(!none || !consumptionWholeRecording.isSelected());
 		acceptEarlierUnknown.setVisible(!none);
 		assignEarlierZero.setVisible(!none);
-		consumptionExplanation.setText(none ? "Declare no consumption over the whole recording or a selected inclusive image interval: consumed = 0, remaining = 1. This is a user observation; hmax is unchanged. One declaration per spot: validating replaces its previous declaration."
+		consumptionExplanation.setText(none ? "Declare no consumption over the whole recording or a selected inclusive image interval: consumed = 0, remaining = 1. For filtered images with initial-reference estimation, hmax is the median of valid observations in this scope. One declaration per spot: validating replaces its previous declaration."
 				: "Identify the first image showing full consumption. From that image onward: consumed = 1. Choose whether to keep earlier fractions (unavailable values stay unknown), accept unknown values, or explicitly assign consumed = 0 before this image.");
 		boolean full = situation == ReferenceSituation.FULLY_CONSUMED || selectedRow() != null && selectedRow().fullyConsumed;
 		approveButton.setVisible(!donor && !failed && !full && !later);
@@ -2228,7 +2237,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		excludeButton.setVisible(failed && !full);
 		borrowButton.setVisible(!full && (situation == ReferenceSituation.HIDDEN || situation == ReferenceSituation.OTHER));
 		switch (situation) {
-		case NO_CONSUMPTION: referenceAdvice.setText("Confirm by inspecting the recording. Only the declared scope is assigned zero consumption; missing values outside it remain unknown. This does not establish hmax."); break;
+		case NO_CONSUMPTION: referenceAdvice.setText("Confirm by inspecting the recording. Only the declared scope is assigned zero consumption. Filtered images also estimate hmax from at least three valid observations in this scope when using initial-reference estimation."); break;
 		case CONSUMED_LATER: referenceAdvice.setText("To obtain a 0-to-1 step curve, select Assign consumed = 0 before this image, then Validate consumption observation. This explicitly assigns the earlier interval and resolves review without hmax."); break;
 		case INITIAL: referenceAdvice.setText("Check the proposed measurement, then approve. Choose another observation if it does not represent the intact deposit."); break;
 		case HIDDEN: referenceAdvice.setText("Check the first clear view, or estimate from other spots. A delayed reference cannot recover earlier consumption."); break;
@@ -2238,7 +2247,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		default: referenceAdvice.setText("Choose a valid observation on the chart, or enter a positive value, time and justification below. Approve to use it."); break;
 		}
 		Row row = selectedRow();
-		if (none) referenceProposal.setText("No hmax is created by this declaration. The chosen scope is assigned consumed = 0 and remaining = 1 after validation.");
+		if (none) referenceProposal.setText("The chosen scope is assigned consumed = 0 and remaining = 1. Filtered-image initial-reference estimation uses the valid-observation median in this scope as hmax when available.");
 		else if (later) referenceProposal.setText("No hmax is required for a validated step assignment or an accepted unknown beginning.");
 		else if (row == null && decision(selectedSpotName()) != null && decision(selectedSpotName()).kind == ReferenceKind.FULLY_CONSUMED)
 			referenceProposal.setText("Fully consumed by user declaration. No hmax required; no individual curve is invented when the method has no recorded timeline.");
@@ -2994,6 +3003,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
 			return "Maximum observation";
 		if (value == ReferenceKind.BASELINE_MEDIAN)
 			return "Baseline median";
+		if (value == ReferenceKind.AUTOMATIC_MEDIAN)
+			return "Automatic median (editable)";
 		if ("color_integral".equals(value))
 			return "Color integral (vertical line)";
 		if (value instanceof ReferenceEstimation || value instanceof Group)

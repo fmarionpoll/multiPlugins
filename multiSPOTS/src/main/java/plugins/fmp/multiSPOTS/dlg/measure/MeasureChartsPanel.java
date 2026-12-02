@@ -213,7 +213,14 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
             XYSeriesCollection data = SpotAcquisitionCharts.data(spots, chosen, chosen.flyOnly);
             if (data.getSeriesCount() == 0) continue;
             NumberAxis time = new NumberAxis("Elapsed time (minutes)"); time.setAutoRangeIncludesZero(false);
-            XYLineAndShapeRenderer renderer = new XYLineAndShapeRenderer(true, false);
+            XYLineAndShapeRenderer renderer = new XYLineAndShapeRenderer(true, false) {
+                @Override public boolean getItemShapeVisible(int series, int item) {
+                    // A clear first image can otherwise disappear when the next image is occluded.
+                    return data.getY(series, item) != null
+                            && (item == 0 || data.getY(series, item - 1) == null)
+                            && (item + 1 == data.getItemCount(series) || data.getY(series, item + 1) == null);
+                }
+            };
             renderer.setDefaultToolTipGenerator(new StandardXYToolTipGenerator());
             paintByStimulus(renderer, spots, data.getSeriesCount(), true);
             XYPlot plot = new XYPlot(data, time, new NumberAxis(chosen.label + " (" + SpotAcquisitionCharts.unit(spots, chosen, chosen.flyOnly) + ")"), renderer);
@@ -930,7 +937,16 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         if (quantity == null) return false;
         Measure match = measureFor(method, quantity);
         if (match == null || !quantity.equals(match.quantity)) return false;
-        if (match != measure.getSelectedItem()) measure.setSelectedItem(match);
+        updating = true;
+        try {
+            measure.setSelectedItem(match);
+            if (chartMeasure != null) chartMeasure.setSelectedItem(match);
+        } finally {
+            updating = false;
+        }
+        Experiment exp = chartExperiment();
+        if (exp == null) exp = selectedExperiment();
+        if (frame != null && frame.isVisible() && exp != null) displayChartPanels(exp);
         return true;
     }
 

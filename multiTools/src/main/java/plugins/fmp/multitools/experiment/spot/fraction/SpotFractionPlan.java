@@ -9,7 +9,7 @@ import plugins.fmp.multitools.experiment.spot.measurement.SpotProcessingSettings
 public final class SpotFractionPlan {
     public enum Tolerance { PERCENT_REFERENCE, ABSOLUTE, ROBUST_NOISE }
     public enum Illumination { NONE, CAGE, EXPERIMENT }
-    public enum ReferenceKind { INITIAL, DELAYED, EXPLICIT, BORROWED, PRECONSUMED, FAILED_DEPOSIT, OBSERVED_MAXIMUM, BASELINE_MEDIAN, UNDEFINED, FULLY_CONSUMED }
+    public enum ReferenceKind { INITIAL, DELAYED, EXPLICIT, BORROWED, PRECONSUMED, FAILED_DEPOSIT, OBSERVED_MAXIMUM, BASELINE_MEDIAN, AUTOMATIC_MEDIAN, UNDEFINED, FULLY_CONSUMED }
     public enum ReferenceStatus {
         DEFINED("Defined"), ESTIMATED("Reasonably estimated"), NOT_DEFINED("Not defined");
         private final String label;
@@ -17,8 +17,9 @@ public final class SpotFractionPlan {
         @Override public String toString() { return label; }
     }
     public enum ReferenceEstimation {
-        INITIAL_OBSERVATION("Initial valid observation"), OBSERVED_MAXIMUM("Maximum valid observation (hmax / signal max)"),
-        BASELINE_MEDIAN("Median of baseline period (at least 3 valid samples)");
+        INITIAL_OBSERVATION("Initial reference (automatic for image-filter signals)"), OBSERVED_MAXIMUM("Maximum valid observation (hmax / signal max)"),
+        BASELINE_MEDIAN("Median of verified pre-feeding period (at least 3 valid samples)"),
+        INTACT_RECORDING_MEDIAN("Median of whole recording (verify no feeding)");
         private final String label;
         ReferenceEstimation(String label) { this.label = label; }
         @Override public String toString() { return label; }
@@ -75,7 +76,7 @@ public final class SpotFractionPlan {
 
     public static final class Reference {
         public final ReferenceKind kind;
-        public final double value, timeSeconds;
+        public final double value, timeSeconds, emptyLevel;
         public final String source, fingerprint;
         public final boolean approved;
         public final ReferenceStatus status;
@@ -90,12 +91,18 @@ public final class SpotFractionPlan {
         }
         public Reference(ReferenceKind kind, double value, double seconds, String source, boolean approved,
                 String fingerprint, List<String> donors, ReferenceStatus status, boolean reviewedByUser) {
+            this(kind, value, seconds, source, approved, fingerprint, donors, status, reviewedByUser, 0);
+        }
+        private Reference(ReferenceKind kind, double value, double seconds, String source, boolean approved,
+                String fingerprint, List<String> donors, ReferenceStatus status, boolean reviewedByUser, double emptyLevel) {
             this.kind = Objects.requireNonNull(kind); this.source = Objects.requireNonNull(source);
             this.fingerprint = Objects.requireNonNull(fingerprint); this.approved = approved;
             if (kind != ReferenceKind.FAILED_DEPOSIT && kind != ReferenceKind.FULLY_CONSUMED && kind != ReferenceKind.UNDEFINED && (!Double.isFinite(value) || value <= 0
                     || !Double.isFinite(seconds) || source.trim().isEmpty()))
                 throw new IllegalArgumentException("A reference needs a positive value, time and source");
-            this.value = value; this.timeSeconds = seconds;
+            this.value = value; this.timeSeconds = seconds; this.emptyLevel = emptyLevel;
+            if (!Double.isFinite(emptyLevel) || emptyLevel < 0 || status != ReferenceStatus.NOT_DEFINED && value <= emptyLevel)
+                throw new IllegalArgumentException("The intact reference must exceed its finite nonnegative empty level");
             this.donors = Collections.unmodifiableList(new ArrayList<>(donors));
             this.status = Objects.requireNonNull(status);
             this.reviewedByUser = reviewedByUser;
@@ -107,6 +114,9 @@ public final class SpotFractionPlan {
                 throw new IllegalArgumentException("Reference usability and status disagree");
             if (kind == ReferenceKind.FULLY_CONSUMED && !reviewedByUser)
                 throw new IllegalArgumentException("Fully consumed is an explicit user declaration");
+        }
+        public Reference withEmptyLevel(double level) {
+            return new Reference(kind, value, timeSeconds, source, approved, fingerprint, donors, status, reviewedByUser, level);
         }
         public static ReferenceStatus statusFor(ReferenceKind kind, boolean usable) {
             if (!usable || kind == ReferenceKind.FAILED_DEPOSIT || kind == ReferenceKind.FULLY_CONSUMED || kind == ReferenceKind.UNDEFINED)

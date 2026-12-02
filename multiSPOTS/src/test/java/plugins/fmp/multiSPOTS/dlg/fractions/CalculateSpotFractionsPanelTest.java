@@ -487,6 +487,10 @@ public class CalculateSpotFractionsPanelTest {
 			panel.baselineEnd.setValue(15.0);
 			assertEquals(300, panel.controls().baselineStartSeconds, 0);
 			assertEquals(900, panel.controls().baselineEndSeconds, 0);
+			panel.referenceEstimation.setSelectedItem(ReferenceEstimation.INTACT_RECORDING_MEDIAN);
+			assertEquals(ReferenceEstimation.INTACT_RECORDING_MEDIAN, panel.controls().referenceEstimation);
+			assertFalse(panel.baselineStart.isEnabled());
+			assertFalse(panel.baselineEnd.isEnabled());
 			assertEquals(2, panel.view.getItemCount());
 			assertEquals(SpotFractionChart.View.FRACTION_REMAINING, panel.view.getItemAt(0));
 			assertEquals(SpotFractionChart.View.FRACTION_CONSUMED, panel.view.getItemAt(1));

@@ -95,19 +95,36 @@ public final class SpotFractionCalculator {
                 if (!in.acceptsUnknownPrefix() && (ref == null || ref.kind != ReferenceKind.FAILED_DEPOSIT && ref.kind != ReferenceKind.FULLY_CONSUMED)) {
                     if (ref != null && !ref.fingerprint.equals(fingerprint(in, selection.quantity, Collections.emptyList(), Collections.emptyMap())))
                         plan.references.put(key, new Reference(ref.kind, ref.value, ref.timeSeconds, ref.source, false,
-                                ref.fingerprint, ref.donors, ReferenceStatus.NOT_DEFINED, false));
+                                ref.fingerprint, ref.donors, ReferenceStatus.NOT_DEFINED, false).withEmptyLevel(ref.emptyLevel));
                     plan.review.add(new Review(selection.forSpot(in.name), "Primary measurements unavailable; collect measurements again"));
                 }
             }
         }
         if (inputs.isEmpty()) plan.review.add(new Review(selection.forSpot(""), "No spots or primary measurements available"));
         Map<String, Input> byName = new LinkedHashMap<>(); for (Input in : available) byName.put(in.name, in);
+        Map<String, FilteredSpotClassifier.Proposal> proposals = new HashMap<>();
+        if (selection.method == SpotMeasurementMethod.FILTER && ("thresholded_signal".equals(selection.quantity)
+                || "fly_pixel_excluded_signal".equals(selection.quantity)))
+            proposals = FilteredSpotClassifier.classify(available, selection.quantity, 600);
         // Establish visible initial references first so donor selection does not depend on spot order.
         for (Input in : available) {
             Key key = selection.forSpot(in.name);
             Settings settings = plan.settingsFor(key);
             Reference existing = plan.references.get(key);
-            if (existing != null && automatic(existing.kind) && !sameReferenceRecipe(existing, settings)) {
+            FilteredSpotClassifier.Proposal proposal = proposals.get(in.name);
+            if (proposal != null && (in.consumptionEvent == null
+                    || in.consumptionEvent.kind == SpotConsumptionEvent.Kind.FULLY_CONSUMED_FROM) && !in.preconsumed
+                    && settings.referenceEstimation == ReferenceEstimation.INITIAL_OBSERVATION
+                    && (existing == null || existing.kind == ReferenceKind.UNDEFINED
+                            || automatic(existing.kind) && !existing.reviewedByUser)) {
+                plan.references.remove(key);
+                if (proposal.usable() && (in.consumptionEvent == null || proposal.baselineEnd < in.consumptionEvent.timeSeconds))
+                    plan.references.put(key, reference(in, selection.quantity,
+                        ReferenceKind.AUTOMATIC_MEDIAN, proposal.hmax, proposal.time, proposal.source,
+                        true, Collections.emptyList(), byName, false).withEmptyLevel(proposal.h0));
+                continue;
+            }
+            if (existing != null && automatic(existing.kind) && !sameReferenceRecipe(in, existing, settings)) {
                 plan.references.remove(key);
             }
             // Mark reviewed may have stored an UNDEFINED placeholder. It is not a chosen reference,
@@ -115,9 +132,15 @@ public final class SpotFractionCalculator {
             // Keep the placeholder if no candidate is found; never replace an explicit decision here.
             if ((!plan.references.containsKey(key) || existing != null && existing.kind == ReferenceKind.UNDEFINED) && !in.preconsumed) {
                 double[] raw = in.result.getQuantity(selection.quantity).getRawValues();
-                int[] flags = in.result.getQuantity(selection.quantity).getEffectiveFlags();
-                if (settings.referenceEstimation == ReferenceEstimation.INITIAL_OBSERVATION) {
-                    int first = firstClearPositive(in, raw, flags, in.result.getFlyEvidence());
+                int[] flags = FilteredSignalValidity.flags(in.result, selection.quantity);
+                MedianWindow window = medianWindow(in, settings);
+                if (window != null) {
+                    double baseline = baselineMedian(in, selection.quantity, raw, flags, window);
+                    if (Double.isFinite(baseline) && baseline > 0) plan.references.put(key,
+                            reference(in, selection.quantity, ReferenceKind.BASELINE_MEDIAN, baseline,
+                                    window.start, window.source, true, Collections.emptyList(), byName, false));
+                } else if (settings.referenceEstimation == ReferenceEstimation.INITIAL_OBSERVATION) {
+                    int first = firstClearPositive(in, selection.quantity, raw, flags, in.result.getFlyEvidence());
                     if (first >= 0 && (in.consumptionEvent == null || in.consumptionEvent.kind == SpotConsumptionEvent.Kind.NO_CONSUMPTION || in.result.getTimesSeconds()[first] < in.consumptionEvent.timeSeconds)) {
                         boolean usable = first == 0 || initiallyOccluded(in, flags, in.result.getFlyEvidence(), first);
                         plan.references.put(key, reference(in, selection.quantity, first == 0 ? ReferenceKind.INITIAL : ReferenceKind.DELAYED,
@@ -134,11 +157,6 @@ public final class SpotFractionCalculator {
                     if (peak >= 0) plan.references.put(key, reference(in, selection.quantity, ReferenceKind.OBSERVED_MAXIMUM,
                             raw[peak], in.result.getTimesSeconds()[peak], "Maximum valid observation; not an estimate of the original deposit",
                             true, Collections.emptyList(), byName, false));
-                } else {
-                    double baseline = baselineMedian(raw, flags, in.result.getTimesSeconds(), settings);
-                    if (Double.isFinite(baseline) && baseline > 0) plan.references.put(key,
-                            reference(in, selection.quantity, ReferenceKind.BASELINE_MEDIAN, baseline,
-                                    settings.baselineStartSeconds, baselineSource(settings), true, Collections.emptyList(), byName, false));
                 }
             }
         }
@@ -150,11 +168,11 @@ public final class SpotFractionCalculator {
                 boolean matched = matches(ref, in, selection.quantity, byName);
                 if (!matched) {
                     ref = new Reference(ref.kind, ref.value, ref.timeSeconds, ref.source, false, ref.fingerprint, ref.donors,
-                            ReferenceStatus.NOT_DEFINED, false);
+                            ReferenceStatus.NOT_DEFINED, false).withEmptyLevel(ref.emptyLevel);
                     plan.references.put(selection.forSpot(in.name), ref);
                 } else if (ref.kind == ReferenceKind.DELAYED && !ref.approved && !ref.reviewedByUser) {
                     int index = Arrays.binarySearch(in.result.getTimesSeconds(), ref.timeSeconds);
-                    if (index >= 0 && initiallyOccluded(in, in.result.getQuantity(selection.quantity).getEffectiveFlags(), in.result.getFlyEvidence(), index)) {
+                    if (index >= 0 && initiallyOccluded(in, FilteredSignalValidity.flags(in.result, selection.quantity), in.result.getFlyEvidence(), index)) {
                         ref = new Reference(ref.kind, ref.value, ref.timeSeconds, ref.source, true, ref.fingerprint, ref.donors,
                                 ReferenceStatus.ESTIMATED, false);
                         plan.references.put(selection.forSpot(in.name), ref);
@@ -179,14 +197,22 @@ public final class SpotFractionCalculator {
             }
             boolean matched = Boolean.TRUE.equals(unchanged.get(in.name));
             if (!excluded && !in.acceptsUnknownPrefix()) {
-                if (ref == null || ref.kind == ReferenceKind.UNDEFINED) issues.add(settings.referenceEstimation == ReferenceEstimation.BASELINE_MEDIAN
-                                ? "Baseline needs at least three valid observed samples and a positive median; review the baseline period"
+                FilteredSpotClassifier.Proposal proposal = proposals.get(in.name);
+                if ((ref == null || ref.kind == ReferenceKind.UNDEFINED) && proposal != null
+                        && settings.referenceEstimation == ReferenceEstimation.INITIAL_OBSERVATION
+                        && in.consumptionEvent == null) issues.add(proposal.source);
+                else if (ref == null || ref.kind == ReferenceKind.UNDEFINED) issues.add(settings.referenceEstimation == ReferenceEstimation.BASELINE_MEDIAN
+                                || settings.referenceEstimation == ReferenceEstimation.INTACT_RECORDING_MEDIAN
+                                ? "Reference needs a verified intact period, at least three valid observed samples and a positive median; do not include feeding"
                                 : "No usable initial reference: inspect original measurements or identify failed deposit, pre-consumption or another reference");
                 else if (!matched) issues.add("Primary measurements or donor measurements changed; reapprove the reference");
                 else if (!ref.approved) issues.add("Initial reference is delayed or provisional; review required");
             }
             double[] values = in.result.getQuantity(selection.quantity).getRawValues();
-            int[] flags = in.result.getQuantity(selection.quantity).getEffectiveFlags();
+            int[] flags = FilteredSignalValidity.flags(in.result, selection.quantity);
+            FilteredSpotClassifier.Proposal proposal = proposals.get(in.name);
+            double emptyLevel = ref == null ? 0 : ref.emptyLevel;
+            for (int i = 0; i < values.length; i++) values[i] -= emptyLevel;
             if (ref != null && ref.kind == ReferenceKind.DELAYED) {
                 double[] times = in.result.getTimesSeconds(), fly = in.result.getFlyEvidence();
                 for (int i = 0; i < times.length && times[i] < ref.timeSeconds; i++)
@@ -218,12 +244,17 @@ public final class SpotFractionCalculator {
             SpotDerivedSeries derived = null;
             int changes = 0;
             if (ref != null && !excluded) {
-                double normalizedReference = ref.value;
+                double normalizedReference = ref.value - emptyLevel;
                 if (settings.illumination != Illumination.NONE) {
                     double[] clock = in.result.getTimesSeconds();
                     int referenceSample = Arrays.binarySearch(clock, ref.timeSeconds);
-                    if (ref.kind == ReferenceKind.BASELINE_MEDIAN) {
-                        normalizedReference = baselineMedian(values, flags, clock, settings);
+                    if (ref.kind == ReferenceKind.BASELINE_MEDIAN || ref.kind == ReferenceKind.AUTOMATIC_MEDIAN) {
+                        MedianWindow window = ref.kind == ReferenceKind.AUTOMATIC_MEDIAN && proposal != null
+                                ? new MedianWindow(proposal.time, proposal.baselineEnd, proposal.source) : medianWindow(in, settings);
+                        int[] referenceFlags = flags.clone();
+                        if (ref.kind == ReferenceKind.AUTOMATIC_MEDIAN && proposal != null)
+                            for (int sample : proposal.referenceExclusions) referenceFlags[sample] |= SpotSampleFlags.MANUALLY_REJECTED;
+                        normalizedReference = baselineMedian(in, selection.quantity, values, referenceFlags, window);
                         if (!(normalizedReference > 0)) issues.add("Illumination correction is unavailable for the baseline period");
                     } else if (referenceSample >= 0) {
                         if (Double.isFinite(factors[referenceSample])) normalizedReference /= factors[referenceSample];
@@ -276,22 +307,28 @@ public final class SpotFractionCalculator {
 
     public static Reference markReviewed(Input input, String quantity, Reference existing, Map<String, Input> inputs) {
         if (existing != null && (existing.kind == ReferenceKind.FULLY_CONSUMED || existing.kind == ReferenceKind.FAILED_DEPOSIT)) return existing;
-        return reference(input, quantity, existing == null ? ReferenceKind.UNDEFINED : existing.kind,
+        return reference(input, quantity, existing == null ? ReferenceKind.UNDEFINED
+                        : existing.kind == ReferenceKind.AUTOMATIC_MEDIAN ? ReferenceKind.EXPLICIT : existing.kind,
                 existing == null ? Double.NaN : existing.value, existing == null ? 0 : existing.timeSeconds,
                 existing == null ? "Inspected by user; no usable reference defined" : existing.source,
-                existing != null && existing.approved, existing == null ? Collections.emptyList() : existing.donors, inputs, true);
+                existing != null && existing.approved, existing == null ? Collections.emptyList() : existing.donors, inputs, true)
+                .withEmptyLevel(existing == null ? 0 : existing.emptyLevel);
     }
 
     private static boolean automatic(ReferenceKind kind) {
         return kind == ReferenceKind.INITIAL || kind == ReferenceKind.DELAYED
-                || kind == ReferenceKind.OBSERVED_MAXIMUM || kind == ReferenceKind.BASELINE_MEDIAN;
+                || kind == ReferenceKind.OBSERVED_MAXIMUM || kind == ReferenceKind.BASELINE_MEDIAN
+                || kind == ReferenceKind.AUTOMATIC_MEDIAN;
     }
 
-    private static boolean sameReferenceRecipe(Reference ref, Settings settings) {
+    private static boolean sameReferenceRecipe(Input input, Reference ref, Settings settings) {
+        MedianWindow window = medianWindow(input, settings);
+        if (window != null) return ref.kind == ReferenceKind.BASELINE_MEDIAN && ref.source.equals(window.source);
         switch (settings.referenceEstimation) {
         case INITIAL_OBSERVATION: return ref.kind == ReferenceKind.INITIAL || ref.kind == ReferenceKind.DELAYED;
         case OBSERVED_MAXIMUM: return ref.kind == ReferenceKind.OBSERVED_MAXIMUM;
-        case BASELINE_MEDIAN: return ref.kind == ReferenceKind.BASELINE_MEDIAN && ref.source.equals(baselineSource(settings));
+        case BASELINE_MEDIAN:
+        case INTACT_RECORDING_MEDIAN: return false;
         default: throw new IllegalArgumentException("Unknown reference estimation");
         }
     }
@@ -301,11 +338,48 @@ public final class SpotFractionCalculator {
                 + settings.baselineEndSeconds + " seconds (at least 3 samples)";
     }
 
-    private static double baselineMedian(double[] raw, int[] flags, double[] times, Settings settings) {
+    private static final class MedianWindow {
+        final double start, end;
+        final String source;
+        MedianWindow(double start, double end, String source) {
+            this.start = start; this.end = end; this.source = source;
+        }
+    }
+
+    private static MedianWindow medianWindow(Input input, Settings settings) {
+        SpotConsumptionEvent event = input.consumptionEvent;
+        if (input.result.getMethod() == SpotMeasurementMethod.FILTER
+                && settings.referenceEstimation == ReferenceEstimation.INITIAL_OBSERVATION
+                && event != null && event.kind == SpotConsumptionEvent.Kind.NO_CONSUMPTION) {
+            return new MedianWindow(event.timeSeconds, event.lastTimeSeconds,
+                    "Median of user-verified intact observations from " + event.timeSeconds + " to "
+                            + event.lastTimeSeconds + " seconds (at least 3 samples)");
+        }
+        if (settings.referenceEstimation == ReferenceEstimation.INTACT_RECORDING_MEDIAN) {
+            // A whole-recording reference contradicts a recorded consumption event.
+            if (event != null && !event.entireRecording()) return null;
+            return new MedianWindow(0, Double.POSITIVE_INFINITY,
+                    "Median of whole recording, verified intact by estimator selection (at least 3 samples)");
+        }
+        if (settings.referenceEstimation == ReferenceEstimation.BASELINE_MEDIAN) {
+            // Full consumption is not feeding onset; the user must verify this selected period.
+            if (event != null && event.kind != SpotConsumptionEvent.Kind.NO_CONSUMPTION
+                    && settings.baselineEndSeconds >= event.timeSeconds) return null;
+            return new MedianWindow(settings.baselineStartSeconds, settings.baselineEndSeconds, baselineSource(settings));
+        }
+        return null;
+    }
+
+    private static double baselineMedian(Input input, String quantity, double[] raw, int[] flags, MedianWindow window) {
+        if (window == null) return Double.NaN;
+        double[] times = input.result.getTimesSeconds(), fly = input.result.getFlyEvidence();
         double[] samples = new double[raw.length]; int n = 0;
         for (int i = 0; i < raw.length; i++)
-            if (times[i] >= settings.baselineStartSeconds && times[i] <= settings.baselineEndSeconds
-                    && flags[i] == 0 && Double.isFinite(raw[i])) samples[n++] = raw[i];
+            if (times[i] >= window.start && times[i] <= window.end
+                    && flags[i] == 0 && Double.isFinite(raw[i])
+                    && (input.result.getMethod() != SpotMeasurementMethod.FILTER
+                            || FilteredSignalValidity.supports(input.result, quantity) || clearFlyEvidence(input, fly[i])))
+                samples[n++] = raw[i];
         return n >= 3 ? median(Arrays.copyOf(samples, n)) : Double.NaN;
     }
 
@@ -318,9 +392,9 @@ public final class SpotFractionCalculator {
         for (int i = 0; i < values.length; i++) {
             Reference ref = plan.references.get(selection.forSpot(donors.get(i)));
             Input donor = inputs.get(donors.get(i));
-            if (donor == null || donor.cage != target.cage || ref == null || !ref.approved
-                    || ref.kind != ReferenceKind.INITIAL || !matches(ref, donor, selection.quantity, inputs))
-                throw new IllegalArgumentException("Donors need approved, unchanged initial observations in the same cage");
+            if (donor == null || donor.cage != target.cage || !canDonate(ref)
+                    || !matches(ref, donor, selection.quantity, inputs))
+                throw new IllegalArgumentException("Donors need usable, unchanged intact references in the same cage");
             values[i] = ref.value;
         }
         return reference(target, selection.quantity, ReferenceKind.BORROWED,
@@ -328,9 +402,16 @@ public final class SpotFractionCalculator {
                 "Median initial reference from " + String.join(", ", donors), true, donors, inputs);
     }
 
-    private static int firstClearPositive(Input in, double[] values, int[] flags, double[] fly) {
+    public static boolean canDonate(Reference ref) {
+        return ref != null && ref.approved && (ref.kind == ReferenceKind.INITIAL
+                || ref.kind == ReferenceKind.BASELINE_MEDIAN || ref.kind == ReferenceKind.AUTOMATIC_MEDIAN
+                || ref.kind == ReferenceKind.EXPLICIT && ref.reviewedByUser);
+    }
+
+    private static int firstClearPositive(Input in, String quantity, double[] values, int[] flags, double[] fly) {
         // The first clear view may show an empty spot. A later deposit must not become its initial reference.
-        for (int i = 0; i < values.length; i++) if (flags[i] == 0 && Double.isFinite(values[i]) && clearFlyEvidence(in, fly[i])) return values[i] > 0 ? i : -1;
+        for (int i = 0; i < values.length; i++) if (flags[i] == 0 && Double.isFinite(values[i])
+                && (FilteredSignalValidity.supports(in.result, quantity) || clearFlyEvidence(in, fly[i]))) return values[i] > 0 ? i : -1;
         return -1;
     }
 
@@ -341,7 +422,7 @@ public final class SpotFractionCalculator {
     }
 
     /** Camera methods record the occupancy gate used to flag occlusions; sub-threshold pixels are not an occlusion. */
-    private static boolean clearFlyEvidence(Input in, double fly) {
+    static boolean clearFlyEvidence(Input in, double fly) {
         if (!Double.isFinite(fly) || fly < 0) return false;
         if (fly == 0) return true;
         if ((in.result.getMethod() == SpotMeasurementMethod.FILTER || in.result.getMethod() == SpotMeasurementMethod.COLOR)
@@ -380,7 +461,7 @@ public final class SpotFractionCalculator {
                     || !Arrays.equals(clock, in.result.getTimesSeconds())) continue;
             double[] raw = in.result.getQuantity(selection.quantity).getRawValues();
             for (int i = 0; i < raw.length; i++) raw[i] /= ref.value;
-            signals.add(raw); flags.add(in.result.getQuantity(selection.quantity).getEffectiveFlags()); cages.add(in.cage);
+            signals.add(raw); flags.add(FilteredSignalValidity.flags(in.result, selection.quantity)); cages.add(in.cage);
         }
         int minimum = 4 * Math.max(1, cages.size()) + 1; // Strict majority even if two spots per cage change.
         for (int t = 1; t < clock.length; t++) {
@@ -414,9 +495,9 @@ public final class SpotFractionCalculator {
         if (ref.kind == ReferenceKind.FAILED_DEPOSIT) return true;
         if (ref.kind == ReferenceKind.INITIAL || ref.kind == ReferenceKind.DELAYED) {
             int sample = Arrays.binarySearch(in.result.getTimesSeconds(), ref.timeSeconds);
-            if (sample < 0 || in.result.getQuantity(quantity).getEffectiveFlags()[sample] != 0
+            if (sample < 0 || FilteredSignalValidity.flags(in.result, quantity)[sample] != 0
                     || in.result.getQuantity(quantity).getRawValues()[sample] != ref.value
-                    || !clearFlyEvidence(in, in.result.getFlyEvidence()[sample])
+                    || !(FilteredSignalValidity.supports(in.result, quantity) || clearFlyEvidence(in, in.result.getFlyEvidence()[sample]))
                     || (ref.kind == ReferenceKind.INITIAL && sample != 0)) return false;
         }
         return ref.fingerprint.equals(ref.fingerprint.startsWith("v3:") ? fingerprint(in, quantity, ref.donors, all)

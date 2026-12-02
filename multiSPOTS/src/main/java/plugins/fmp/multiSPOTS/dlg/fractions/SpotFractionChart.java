@@ -70,7 +70,7 @@ public final class SpotFractionChart {
     public static JFreeChart createRaw(Row row) {
         SpotMeasuredQuantity quantity = row.input.result.getQuantity(row.key.quantity);
         double[] times = row.input.result.getTimesSeconds(), raw = quantity.getRawValues();
-        int[] flags = quantity.getEffectiveFlags();
+        int[] flags = FilteredSignalValidity.flags(row.input.result, row.key.quantity);
         XYSeries series = new XYSeries("Valid original observations", false);
         for (int i = 0; i < raw.length; i++)
             series.add(times[i] / 60, flags[i] == 0 && Double.isFinite(raw[i]) ? Double.valueOf(raw[i]) : null);
@@ -154,12 +154,17 @@ public final class SpotFractionChart {
                 : view == View.FRACTION_REMAINING ? "Fraction remaining (signal/reference)"
                 : view == View.ILLUMINATION_FACTOR ? "Estimated multiplicative drift factor"
                 : "Supporting spots (count)";
+        if (row.reference != null && row.reference.emptyLevel != 0) {
+            if (view == View.FRACTION_CONSUMED) label = "Fraction consumed ((hmax - signal)/(hmax - h0))";
+            else if (view == View.FRACTION_REMAINING) label = "Fraction remaining ((signal - h0)/(hmax - h0))";
+        }
         if ((row.fullyConsumed || row.input.consumptionEvent != null) && (view == View.FRACTION_CONSUMED || view == View.FRACTION_REMAINING))
             label = view == View.FRACTION_CONSUMED ? "Fraction consumed (user assigned)" : "Fraction remaining (user assigned)";
         XYLineAndShapeRenderer renderer = new XYLineAndShapeRenderer(true, false);
         renderer.setSeriesPaint(0, SpotChartStyle.color(row.input.color)); renderer.setSeriesPaint(1, SpotChartStyle.color(row.input.color));
         renderer.setSeriesStroke(1, new BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[] { 5, 4 }, 0));
-        int[] flags = row.input.result.getQuantity(row.key.quantity).getEffectiveFlags();
+        int[] flags = row.fractions == null ? FilteredSignalValidity.flags(row.input.result, row.key.quantity)
+                : row.fractions.getObservationFlags();
         renderer.setDefaultToolTipGenerator((dataset, series, item) -> "Time " + dataset.getXValue(series, item)
                 + " min; value " + dataset.getY(series, item) + "; "
                 + (row.input.consumptionEvent != null && row.input.consumptionEvent.applies(dataset.getXValue(series, item) * 60)

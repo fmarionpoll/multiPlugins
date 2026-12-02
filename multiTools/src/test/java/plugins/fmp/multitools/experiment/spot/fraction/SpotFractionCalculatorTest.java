@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 import java.util.*;
 import org.junit.Test;
 import plugins.fmp.multitools.experiment.spot.Spot;
+import plugins.fmp.multitools.experiment.spot.SpotConsumptionEvent;
 import plugins.fmp.multitools.experiment.spot.measurement.*;
 import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionPlan.*;
 import plugins.fmp.multitools.experiment.spot.fraction.SpotFractionCalculator.*;
@@ -11,6 +12,78 @@ import plugins.fmp.multitools.experiment.spot.measurement.SpotProcessingSettings
 import plugins.fmp.multitools.experiment.spot.measurement.SpotProcessingSettings.TailPolicy;
 
 public class SpotFractionCalculatorTest {
+    @Test public void verifiedIntactFilterReplacesInitialReferenceWithObservedMedian() {
+        Spot source = spot("A", 1, false, new double[] {150, 100, 100, 100, 999}, 0, 0, 0, 0, SpotSampleFlags.OCCLUDED);
+        SpotFractionPlan plan = new SpotFractionPlan();
+        assertEquals(150, calculate(plan, source).get(0).reference.value, 0);
+        source.getProperties().setConsumptionEvent(SpotConsumptionEvent.noConsumptionEntireRecording("Verified intact"));
+        Row row = calculate(plan, source).get(0);
+        assertEquals(100, row.reference.value, 0);
+        assertEquals(ReferenceKind.BASELINE_MEDIAN, row.reference.kind);
+        assertTrue(row.reference.source.contains("user-verified intact"));
+        // The existing explicit declaration still assigns zero, including occluded samples.
+        assertArrayEquals(new double[5], row.consumed(), 0);
+        assertEquals(100, calculate(plan, source).get(0).reference.value, 0);
+        source.getProperties().setConsumptionEvent(null);
+        assertEquals(ReferenceKind.INITIAL, calculate(plan, source).get(0).reference.kind);
+    }
+
+    @Test public void intactRecordingMedianCentersNoiseWithoutFillingMissingObservations() {
+        SpotFractionPlan plan = new SpotFractionPlan();
+        plan.settings.put(KEY, referenceSettings(ReferenceEstimation.INTACT_RECORDING_MEDIAN, 0, 1));
+        Spot source = spot("A", 1, false, new double[] {150, 99, 100, 101, 999, Double.NaN},
+                0, 0, 0, 0, SpotSampleFlags.OCCLUDED, SpotSampleFlags.MISSING_IMAGE);
+        Row row = calculate(plan, source).get(0);
+        assertEquals(100.5, row.reference.value, 0);
+        assertEquals(1 - 99 / 100.5, row.consumed()[1], 1e-12);
+        assertEquals(1 - 101 / 100.5, row.consumed()[3], 1e-12);
+        assertTrue(Double.isNaN(row.consumed()[5]));
+        assertArrayEquals(source.getMethodMeasurements().get(KEY.method).getQuantity("signal").getRawValues(),
+                new double[] {150, 99, 100, 101, 999, Double.NaN}, 0);
+    }
+
+    @Test public void verifiedIntactIntervalDoesNotUseLaterConsumedSamples() {
+        Spot source = spot("A", 1, false, new double[] {150, 99, 100, 101, 0, 0, 0});
+        source.getProperties().setConsumptionEvent(new SpotConsumptionEvent(SpotConsumptionEvent.Kind.NO_CONSUMPTION,
+                1, "frame1.jpg", 1, 3, 3, false, "Verified intact before feeding"));
+        Row row = calculate(new SpotFractionPlan(), source).get(0);
+        assertEquals(100, row.reference.value, 0);
+        assertEquals(1, row.consumed()[6], 0);
+    }
+
+    @Test public void preFeedingMedianUsesSelectedPeriodAndRejectsFullConsumptionBoundary() {
+        Spot source = spot("A", 1, false, new double[] {150, 99, 100, 101, 50, 0});
+        source.getProperties().setConsumptionEvent(new SpotConsumptionEvent(5, "frame5.jpg", 5, false, "Consumed later"));
+        SpotFractionPlan plan = new SpotFractionPlan();
+        plan.settings.put(KEY, referenceSettings(ReferenceEstimation.BASELINE_MEDIAN, 1, 3));
+        Row row = calculate(plan, source).get(0);
+        assertEquals(100, row.reference.value, 0);
+        assertEquals(.5, row.consumed()[4], 0);
+        assertEquals(1, row.consumed()[5], 0);
+        plan.settings.put(KEY, referenceSettings(ReferenceEstimation.BASELINE_MEDIAN, 1, 5));
+        row = calculate(plan, source).get(0);
+        assertNull(row.reference);
+        assertFalse(row.issues.isEmpty());
+        plan.settings.put(KEY, referenceSettings(ReferenceEstimation.INTACT_RECORDING_MEDIAN, 0, 1));
+        row = calculate(plan, source).get(0);
+        assertNull(row.reference);
+        assertTrue(Double.isNaN(row.consumed()[4]));
+        assertEquals(1, row.consumed()[5], 0);
+    }
+
+    @Test public void intactMedianNeedsThreeObservedSamplesAndPreservesExplicitReference() {
+        Spot source = spot("A", 1, false, new double[] {100, 999, 100}, 0, SpotSampleFlags.OCCLUDED, 0);
+        SpotFractionPlan plan = new SpotFractionPlan();
+        Row initial = calculate(plan, source).get(0);
+        plan.settings.put(KEY, referenceSettings(ReferenceEstimation.INTACT_RECORDING_MEDIAN, 0, 1));
+        Row row = calculate(plan, source).get(0);
+        assertNull(row.reference);
+        assertFalse(row.issues.isEmpty());
+        plan.references.put(initial.key, SpotFractionCalculator.reference(initial.input, KEY.quantity, ReferenceKind.EXPLICIT,
+                120, 0, "User reference", true, Collections.emptyList(), Collections.singletonMap("A", initial.input)));
+        assertEquals(120, calculate(plan, source).get(0).reference.value, 0);
+    }
+
     private static Settings referenceSettings(ReferenceEstimation estimation, double start, double end) {
         return new Settings(GapPolicy.LINEAR, GapPolicy.LINEAR, TailPolicy.KEEP_MISSING, 600,
                 Tolerance.PERCENT_REFERENCE, 8, 0, Illumination.NONE, estimation, start, end);
