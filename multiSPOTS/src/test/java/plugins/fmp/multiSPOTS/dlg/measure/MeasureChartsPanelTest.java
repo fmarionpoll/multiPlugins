@@ -193,6 +193,30 @@ public class MeasureChartsPanelTest {
             });
         } finally { sequence.close(); }
     }
+    @Test public void kymographPickSelectsThatSpotWhenTheChartIsAlreadyOpen() throws Exception {
+        Experiment exp = new Experiment(); Sequence sequence = new Sequence();
+        try {
+            Spot later = named(exp, sequence, "spot_b", 2, "yeast", "10 mM");
+            named(exp, sequence, "spot_a", 2, "sucrose", "70 mM");
+            SwingUtilities.invokeAndWait(() -> {
+                MeasureChartsPanel panel = new MeasureChartsPanel(null, Family.LINES);
+                panel.scope.setSelectedIndex(0);
+                panel.presentation.setSelectedItem(MeasureChartsPanel.ChartDisplay.AGGREGATED);
+                Measure before = (Measure) panel.measure.getSelectedItem();
+                assertFalse(panel.focusOpenChartOnSpot(exp, later));
+                assertEquals(0, panel.scope.getSelectedIndex());
+                assertSame(before, panel.measure.getSelectedItem());
+                assertTrue(panel.chooseSingleSpot(exp, later));
+                assertEquals(2, panel.scope.getSelectedIndex());
+                assertEquals(Integer.valueOf(2), panel.cage.getSelectedItem());
+                assertSame(later, panel.spotChoice.getSelectedItem());
+                assertTrue(panel.spotChoice.isVisible());
+                assertEquals(MeasureChartsPanel.ChartDisplay.FRACTIONS, panel.presentation.getSelectedItem());
+                assertSame(before, panel.measure.getSelectedItem());
+                panel.closeAllCharts();
+            });
+        } finally { sequence.close(); }
+    }
     @Test public void cageChartKeepsMeasureAndCagePickersAndHidesTheSpotPicker() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             MeasureChartsPanel panel = new MeasureChartsPanel(null, Family.FILTER);

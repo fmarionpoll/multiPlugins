@@ -124,6 +124,21 @@ level. Background estimates and references are saved in `SpotFractionSettings.xm
 Negative fractions and missing values remain visible, and aggregates use the same
 fractions with their existing complete-cohort requirement.
 
+A verified **Assign consumed = 0 before this image, then 1** observation gives
+an exact fraction step, including obscured samples. In the filtered raw-signal
+chart, declarations also add separately labelled dashed overlays: a supported
+intact-plateau estimate, and time-weighted visual connections
+between clear observations across occlusion gaps after declared full consumption.
+Those consumed-state connections do not need a duration cutoff because the user
+has established the unchanged consumption state. They remain signal estimates,
+not new measurements; missing images and manual rejections are not connected.
+The original raw samples remain visible and unchanged. Consumed-state connections
+require two clear signal anchors and do not extrapolate leading or trailing gaps.
+The intact overlay uses the median near a stable upper plateau supported by at
+least three consecutive clear samples, rather than a single high point. If no
+such plateau is available it falls back to the median of clear samples in the
+verified intact interval. This limits downward bias from partial overlap.
+
 For the full-ROI **Filtered signal**, insect pixels at the ROI margin need not
 invalidate a visible deposit. When a clear positive observation is available,
 a run of at least three measurements within 10% of that observation can remain

@@ -224,6 +224,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
             renderer.setDefaultToolTipGenerator(new StandardXYToolTipGenerator());
             paintByStimulus(renderer, spots, data.getSeriesCount(), true);
             XYPlot plot = new XYPlot(data, time, new NumberAxis(chosen.label + " (" + SpotAcquisitionCharts.unit(spots, chosen, chosen.flyOnly) + ")"), renderer);
+            if (!chosen.flyOnly) addVerifiedSignalTraces(plot, spots, chosen);
             ValueMarker cursor = new ValueMarker(Double.NaN, Color.BLACK, FRAME_CURSOR);
             cursor.setAlpha(0f);
             plot.addDomainMarker(cursor);
@@ -273,8 +274,32 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         String band = parameterBand(chosen.label, SpotAcquisitionCharts.unit(selected, chosen, chosen.flyOnly));
         String described = chosen.flyOnly ? "Fly evidence for this method; unknown values remain missing."
                 : flies.isSelected() ? "Valid observations only. Light gray dashed traces show this method's fly evidence."
-                : "Valid observations only; no normalization, smoothing or gap filling.";
+                : "Valid observations only; original values are unchanged.";
+        if (!chosen.flyOnly && chosen.method == SpotMeasurementMethod.FILTER && "thresholded_signal".equals(chosen.quantity))
+            described += " Colored dashed traces, when present, are verified intact plateau estimates or visual joins across consumed-state occlusions.";
         finishDisplay(exp, single, experimentView, grid, charts, chartPx, band, empty, described);
+    }
+
+    private static void addVerifiedSignalTraces(XYPlot plot, List<Spot> spots, Measure chosen) {
+        for (int type = 0; type < 2; type++) {
+            boolean plateau = type == 0;
+            XYSeriesCollection estimates = SpotAcquisitionCharts.verifiedData(spots, chosen, plateau);
+            if (estimates.getSeriesCount() == 0) continue;
+            List<Spot> matching = new ArrayList<>();
+            for (int s = 0; s < estimates.getSeriesCount(); s++)
+                for (Spot spot : spots) if (spot.getName().equals(estimates.getSeriesKey(s))) { matching.add(spot); break; }
+            XYLineAndShapeRenderer renderer = new XYLineAndShapeRenderer(true, false);
+            paintByStimulus(renderer, matching, estimates.getSeriesCount(), true);
+            XYSeriesLabelGenerator labels = renderer.getLegendItemLabelGenerator();
+            String description = plateau ? "verified intact plateau estimate" : "consumed-state occlusion connection";
+            renderer.setLegendItemLabelGenerator((dataset, series) -> labels.generateLabel(dataset, series) + " - " + description);
+            for (int s = 0; s < estimates.getSeriesCount(); s++)
+                renderer.setSeriesStroke(s, new BasicStroke(1.7f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10,
+                        plateau ? new float[] {7, 4} : new float[] {3, 3}, 0));
+            renderer.setDefaultToolTipGenerator((dataset, series, item) -> dataset.getSeriesKey(series) + "; " + description
+                    + "; time " + dataset.getX(series, item) + " min; estimated signal " + dataset.getY(series, item));
+            plot.setDataset(type + 2, estimates); plot.setRenderer(type + 2, renderer); plot.mapDatasetToRangeAxis(type + 2, 0);
+        }
     }
 
     private void displayFractionCharts(Experiment exp, Measure chosen, ChartDisplay mode, boolean single,
@@ -948,6 +973,63 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         if (exp == null) exp = selectedExperiment();
         if (frame != null && frame.isVisible() && exp != null) displayChartPanels(exp);
         return true;
+    }
+
+    /**
+     * If this chart window is already open, show {@code spot} alone and select it.
+     * The measure already on screen stays selected. An aggregated view becomes per-spot fractions,
+     * which is the single-spot chart for that measure. A closed chart stays closed.
+     */
+    public boolean focusOpenChartOnSpot(Experiment exp, Spot spot) {
+        if (exp == null || spot == null || frame == null || !frame.isVisible() || current != exp)
+            return false;
+        if (!chooseSingleSpot(exp, spot))
+            return false;
+        displayChartPanels(exp);
+        return spotChoice.getSelectedItem() == spot;
+    }
+
+    boolean chooseSingleSpot(Experiment exp, Spot spot) {
+        if (exp == null || spot == null)
+            return false;
+        bindExperiment(exp);
+        int cageId = spot.getProperties() == null ? Integer.MIN_VALUE : spot.getProperties().getCageID();
+        updating = true;
+        try {
+            if (presentation.getSelectedItem() == ChartDisplay.AGGREGATED)
+                presentation.setSelectedItem(ChartDisplay.FRACTIONS);
+            scope.setSelectedIndex(2);
+            cageCaption.setVisible(true);
+            cage.setVisible(true);
+            spotCaption.setVisible(true);
+            spotChoice.setVisible(true);
+            if (cageId != Integer.MIN_VALUE) {
+                Integer cageKey = Integer.valueOf(cageId);
+                boolean known = false;
+                for (int i = 0; i < cage.getItemCount(); i++)
+                    if (cageKey.equals(cage.getItemAt(i)))
+                        known = true;
+                if (!known)
+                    cage.addItem(cageKey);
+                cage.setSelectedItem(cageKey);
+            }
+            spotChoice.removeAllItems();
+            if (cageId != Integer.MIN_VALUE) {
+                for (Spot candidate : spotsInCage(exp.getSpots().getSpotList(), cageId))
+                    spotChoice.addItem(candidate);
+            }
+            boolean listed = false;
+            for (int i = 0; i < spotChoice.getItemCount(); i++)
+                if (spotChoice.getItemAt(i) == spot)
+                    listed = true;
+            if (!listed)
+                spotChoice.addItem(spot);
+            spotChoice.setSelectedItem(spot);
+        } finally {
+            updating = false;
+        }
+        presentation.repaint();
+        return spotChoice.getSelectedItem() == spot;
     }
 
     /**

@@ -101,14 +101,18 @@ public final class CageKymographViewerUtil {
 
 	/**
 	 * @param onSpotPickedFromKymograph when non-null, invoked after a stacked kymograph click moves the
-	 *                                  camera viewer (e.g. plugin infos-table sync).
+	 *                                  camera viewer (e.g. plugin infos-table sync). A null argument
+	 *                                  leaves a callback already installed by the plugin in place, so a
+	 *                                  later rebuild can reopen the viewer without dropping that hook.
 	 */
 	public static void openIfPresent(Experiment exp, XMLPreferences geometryPrefs, IcyFrame pluginMainFrame,
 			Consumer<Spot> onSpotPickedFromKymograph) {
 		if (exp == null) {
 			return;
 		}
-		spotPickUiCallback = onSpotPickedFromKymograph;
+		if (onSpotPickedFromKymograph != null) {
+			spotPickUiCallback = onSpotPickedFromKymograph;
+		}
 		if (exp.isCageKymographDiskRewriteInProgress()) {
 			return;
 		}

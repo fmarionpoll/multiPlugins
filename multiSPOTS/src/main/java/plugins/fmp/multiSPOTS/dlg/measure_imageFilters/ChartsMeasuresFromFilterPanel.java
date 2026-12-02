@@ -29,4 +29,7 @@ public class ChartsMeasuresFromFilterPanel extends JPanel {
     public void showSpot(Experiment exp, SpotMeasurementMethod method, String quantity, Spot spot) {
         if (charts != null) charts.showSpot(exp, method, quantity, spot);
     }
+    public boolean focusOpenChartOnSpot(Experiment exp, Spot spot) {
+        return charts != null && charts.focusOpenChartOnSpot(exp, spot);
+    }
 }

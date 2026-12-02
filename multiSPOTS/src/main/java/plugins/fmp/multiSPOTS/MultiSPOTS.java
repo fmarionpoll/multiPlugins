@@ -23,6 +23,7 @@ import plugins.fmp.multiSPOTS.dlg.measure_imageColors._DlgMeasureUsingColors_;
 import plugins.fmp.multiSPOTS.dlg.measure_imageFilters._DlgMeasureUsingFilters_;
 import plugins.fmp.multiSPOTS.dlg.measure_imageLines._DlgMeasureUsingLines_;
 import plugins.fmp.multitools.experiment.Experiment;
+import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.experiment.ui.FrameGeometryPreferences;
 import plugins.fmp.multitools.series.CageKymographViewerUtil;
 import plugins.fmp.multitools.tools.DescriptorIndex;
@@ -63,7 +64,27 @@ public class MultiSPOTS extends PluginActionable {
 	 */
 	public void openCageKymographViewer(Experiment exp) {
 		CageKymographViewerUtil.openIfPresent(exp, getPreferences("gui"), mainFrame,
-				dlgSpots::onMeasureChartSpotClicked);
+				this::onCageKymographSpotPicked);
+	}
+
+	/**
+	 * Stacked kymograph click: keep the infos table in sync, and if a measure chart is
+	 * already open, show that spot alone.
+	 */
+	private void onCageKymographSpotPicked(Spot spot) {
+		if (dlgSpots != null)
+			dlgSpots.onMeasureChartSpotClicked(spot);
+		Experiment exp = expListComboLazy == null ? null : (Experiment) expListComboLazy.getSelectedItem();
+		focusOpenMeasureChartsOnSpot(exp, spot);
+	}
+
+	private void focusOpenMeasureChartsOnSpot(Experiment exp, Spot spot) {
+		if (dlgMeasure != null && dlgMeasure.chartsPanel != null)
+			dlgMeasure.chartsPanel.focusOpenChartOnSpot(exp, spot);
+		if (dlgMeasureColor != null && dlgMeasureColor.chartsColorPanel != null)
+			dlgMeasureColor.chartsColorPanel.focusOpenChartOnSpot(exp, spot);
+		if (dlgKymos != null && dlgKymos.tabKymoGraph != null)
+			dlgKymos.tabKymoGraph.focusOpenChartOnSpot(exp, spot);
 	}
 
 	/**
