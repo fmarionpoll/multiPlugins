@@ -37,8 +37,10 @@ Open **Calculate spot fractions > Calculate / review spot consumption**.
    Keeping an unknown value reviewed does not make it known or complete an aggregate.
 5. Click **Save** to replace the common secondary snapshot. Saving unresolved cases
    requires acknowledging that their unavailable quantities remain unknown.
-   Closing an unsaved workspace offers Save, Discard and Cancel. Changing experiment
-   requires explicitly discarding an unsaved working calculation; there is no autosave.
+   Calculation alone does not trigger a discard prompt when browsing experiments
+   or closing the workspace. Unsaved review decisions do: closing offers Save,
+   Discard and Cancel, and changing experiment requires confirming their discard.
+   Calculated results remain available to Save; there is no autosave.
 
 The saved result appears in the measurement charts' **Measure** selector as
 **Fractions** and **Aggregated**, following the primary measurements. Fractions are

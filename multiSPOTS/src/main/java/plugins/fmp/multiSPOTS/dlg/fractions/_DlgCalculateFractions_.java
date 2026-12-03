@@ -52,6 +52,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
     private Result result;
     private final Map<String, Decision> decisions = new LinkedHashMap<>();
     private boolean busy, dirty, selectingExperiment, closing;
+    // Calculated results can be saved without treating calculation alone as a user edit.
+    private boolean reviewDirty;
     private int acceptedExperiment = -1;
     private IcyFrame workspace, evidenceFrame, aggregateFrame;
     private final ChartPanel evidenceChart = new ChartPanel(null), aggregateChart = new ChartPanel(null);
@@ -125,8 +127,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
         parent.expListComboLazy.addItemListener(e -> {
             if (selectingExperiment || e.getStateChange() != ItemEvent.SELECTED) return;
             int now = parent.expListComboLazy.getSelectedIndex(); if (now == acceptedExperiment) return;
-            if (busy || dirty && JOptionPane.showConfirmDialog(this, "Discard the unsaved secondary calculation before changing experiment?",
-                    "Unsaved calculation", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
+            if (busy || reviewDirty && JOptionPane.showConfirmDialog(this, "Discard unsaved review decisions before changing experiment?",
+                    "Unsaved review decisions", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
                 selectingExperiment = true; parent.expListComboLazy.setSelectedIndex(acceptedExperiment); selectingExperiment = false; return;
             }
             acceptedExperiment = now; clearState();
@@ -139,8 +141,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
             workspace.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
             workspace.addFrameListener(new IcyFrameAdapter() { @Override public void icyFrameClosing(IcyFrameEvent e) {
                 if (closing || busy) return;
-                if (dirty) {
-                    int choice = JOptionPane.showOptionDialog(_DlgCalculateFractions_.this, "This calculation has not been saved.", "Close calculation",
+                if (reviewDirty) {
+                    int choice = JOptionPane.showOptionDialog(_DlgCalculateFractions_.this, "Review decisions have not been saved.", "Close calculation",
                             JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, new String[] {"Save", "Discard", "Cancel"}, "Cancel");
                     if (choice == 0) { saveNow(() -> closeWorkspace()); return; }
                     if (choice != 1) return;
@@ -153,13 +155,13 @@ public final class _DlgCalculateFractions_ extends JPanel {
     }
     private void closeWorkspace() { closing = true; workspace.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE); workspace.close(); closing = false; }
     private void clearState() {
-        result = null; loaded = null; experiment = null; decisions.clear(); dirty = false; tableModel.setRowCount(0);
+        result = null; loaded = null; experiment = null; decisions.clear(); dirty = false; reviewDirty = false; tableModel.setRowCount(0);
         explanation.setText(""); summary.setText("Experiment changed. Calculate from primary measurements.");
         if (evidenceFrame != null) evidenceFrame.close(); if (aggregateFrame != null) aggregateFrame.close(); refreshActions();
     }
     private void calculateNow() {
         if (busy || parent == null) return;
-        if (dirty && JOptionPane.showConfirmDialog(this, "Recalculate using these inputs and keep the working review decisions? Changed evidence requires revalidation.",
+        if (reviewDirty && JOptionPane.showConfirmDialog(this, "Recalculate using these inputs and keep the working review decisions? Changed evidence requires revalidation.",
                 "Recalculate", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
         try {
             intactPercent.commitEdit(); emptyPercent.commitEdit(); confirmations.commitEdit();
@@ -204,7 +206,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
             tableModel.addRow(new Object[] {f.spot, f.cage, f.review, f.excluded ? "Excluded" : Double.isFinite(last) ? last : "Unknown", f.explanation});
         }
         summary.setText(result.fractions.size() + " spots | " + required + " required | " + optional + " optional | "
-                + (dirty ? "Unsaved calculation" : "Saved") + " | " + result.descriptor.policy);
+                + saveStatus() + " | " + result.descriptor.policy);
         if (tableModel.getRowCount() > 0) {
             int chosen = 0; for (int i = 0; i < tableModel.getRowCount(); i++) if (Objects.equals(tableModel.getValueAt(i, 0), selected)) chosen = i;
             int view = reviewTable.convertRowIndexToView(chosen); reviewTable.setRowSelectionInterval(view, view);
@@ -239,12 +241,15 @@ public final class _DlgCalculateFractions_ extends JPanel {
             recalculateDecisions();
         } catch (Exception e) { error(e); }
     }
-    private void removeDecision() { String name = selectedName(); if (name != null && !busy) { decisions.remove(name); recalculateDecisions(); } }
+    private void removeDecision() {
+        String name = selectedName();
+        if (name != null && !busy && decisions.remove(name) != null) recalculateDecisions();
+    }
     private void recalculateDecisions() {
         Map<String, Decision> copy = new LinkedHashMap<>(decisions);
         task("Applying review decisions...", () -> {
             Result next = SpotSecondaryCalculator.calculate(loaded.inputs, usedSources, usedSettings, copy);
-            return () -> { result = next; dirty = true; refreshRows(); };
+            return () -> { result = next; dirty = true; reviewDirty = true; refreshRows(); };
         });
     }
     private void saveNow(Runnable after) {
@@ -256,7 +261,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
         Result snapshot = result; Path directory = resultsDirectory;
         task("Saving secondary measurements...", () -> {
             SpotSecondaryStore.write(directory, snapshot);
-            return () -> { dirty = false; refreshRows(); summary.setText(summary.getText() + " | " + SpotSecondaryStore.FILENAME); if (after != null) after.run(); };
+            return () -> { dirty = false; reviewDirty = false; refreshRows(); summary.setText(summary.getText() + " | " + SpotSecondaryStore.FILENAME); if (after != null) after.run(); };
         });
     }
     private void showEvidence() {
@@ -349,8 +354,11 @@ public final class _DlgCalculateFractions_ extends JPanel {
                 && usedSettings.emptyRatio == ((Number) emptyPercent.getValue()).doubleValue() / 100
                 && usedSettings.confirmations == ((Number) confirmations.getValue()).intValue();
     }
+    private String saveStatus() {
+        return reviewDirty ? "Unsaved review decisions" : dirty ? "Calculated (not saved)" : "Saved";
+    }
     private void recipeChanged() {
-        if (result != null && !busy) summary.setText(recipeCurrent() ? "Calculated recipe restored. " + (dirty ? "Unsaved calculation." : "Saved.")
+        if (result != null && !busy) summary.setText(recipeCurrent() ? "Calculated recipe restored. " + saveStatus() + "."
                 : "Calculation inputs or rules changed. Calculate again before saving or applying decisions.");
         refreshActions();
     }
