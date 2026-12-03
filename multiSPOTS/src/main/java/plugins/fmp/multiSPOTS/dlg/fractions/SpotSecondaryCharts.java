@@ -3,6 +3,7 @@ package plugins.fmp.multiSPOTS.dlg.fractions;
 import java.awt.*;
 import java.awt.geom.Rectangle2D;
 import java.util.List;
+import java.util.Map;
 import org.jfree.chart.*;
 import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.axis.AxisState;
@@ -13,6 +14,7 @@ import org.jfree.chart.ui.RectangleEdge;
 import plugins.fmp.multitools.experiment.spot.measurement.*;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.*;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator;
 
 /** Common secondary charts; no calculation is rerun merely because a different primary is displayed. */
 public final class SpotSecondaryCharts {
@@ -64,6 +66,11 @@ public final class SpotSecondaryCharts {
                 new XYPlot(data, new NumberAxis("Elapsed time (minutes)"), new NumberAxis("Spot-equivalents consumed"), renderer), true);
     }
     public static JFreeChart evidence(Input input, List<Source> displayed, Descriptor descriptor, Fraction fraction) {
+        return evidence(input, displayed, descriptor, fraction, null);
+    }
+
+    static JFreeChart evidence(Input input, List<Source> displayed, Descriptor descriptor, Fraction fraction,
+            Map<XYPlot, Double> references) {
         CombinedDomainXYPlot combined = new CombinedDomainXYPlot(new NumberAxis("Elapsed time (minutes)"));
         for (Source source : displayed) {
             SpotMethodResult result = input.primary.get(source); if (result == null) continue;
@@ -87,6 +94,10 @@ public final class SpotSecondaryCharts {
             plot.setDataset(1, new XYSeriesCollection(fly)); plot.setRenderer(1, flyRenderer);
             plot.setRangeAxis(1, new EvidenceAxis(twoLines(result.getFlyEvidenceUnit().replace('_', ' ')))); plot.mapDatasetToRangeAxis(1, 1);
             combined.add(plot, 1);
+            if (references != null) {
+                double reference = SpotSecondaryCalculator.initialReference(source, result);
+                references.put(plot, reference);
+            }
         }
         XYPlot fractionPlot = fractions(java.util.Collections.singletonList(fraction), "").getXYPlot();
         NumberAxis fractionAxis = new EvidenceAxis("Fraction\nconsumed");

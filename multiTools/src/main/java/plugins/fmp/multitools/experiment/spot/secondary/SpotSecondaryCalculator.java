@@ -31,6 +31,10 @@ public final class SpotSecondaryCalculator {
         boolean weak(int i) { return flags[i] != 0 || visibility != null && visibility[i] < .85; }
     }
     public static Result calculate(List<Input> inputs, List<Source> sources, Settings settings, Map<String, Decision> decisions) {
+        return calculate(inputs, sources, settings, decisions, Collections.emptyList());
+    }
+    public static Result calculate(List<Input> inputs, List<Source> sources, Settings settings, Map<String, Decision> decisions,
+            List<ArchivedDecision> decisionHistory) {
         if (sources.isEmpty() || sources.size() > 63 || new HashSet<>(sources).size() != sources.size())
             throw new IllegalArgumentException("Select between one and 63 distinct primary inputs");
         String fingerprint = fingerprint(inputs, sources, settings);
@@ -57,7 +61,7 @@ public final class SpotSecondaryCalculator {
         Map<Source, Map<Double, Double>> drift = commonDrift(curves.values(), sources);
         List<Fraction> fractions = new ArrayList<>();
         for (Input input : inputs) fractions.add(infer(input, curves.get(input.spot.getName()), descriptor, times, drift, decisions.get(input.spot.getName())));
-        return new Result(descriptor, fractions, decisions);
+        return new Result(descriptor, fractions, decisions, decisionHistory);
     }
     private static Fraction infer(Input input, List<Curve> curves, Descriptor descriptor, double[] times,
             Map<Source, Map<Double, Double>> drift, Decision decision) {
@@ -256,6 +260,11 @@ public final class SpotSecondaryCalculator {
     }
 
     private static boolean allKnown(double[] values) { for (double v : values) if (!Double.isFinite(v)) return false; return true; }
+    public static double initialReference(Source source, SpotMethodResult result) {
+        return reference(source, result, result.getQuantity(source.quantity).getRawValues(),
+                FilteredSignalValidity.flags(result, source.quantity));
+    }
+
     private static double reference(Source source, SpotMethodResult result, double[] raw, int[] flags) {
         double floor = source.quantity.equals("blue_signal") ? 1 : source.quantity.contains("fraction") ? .02 : 1;
         if (source.method == SpotMeasurementMethod.FILTER) try {

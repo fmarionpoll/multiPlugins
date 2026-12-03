@@ -16,6 +16,7 @@ import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -71,6 +72,7 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Decision;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.ArchivedDecision;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.DecisionKind;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Fraction;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Input;
@@ -85,12 +87,15 @@ import plugins.fmp.multitools.tools.chart.interaction.SpotChartRoiFocus;
 /** Calculate, review with external zoomable evidence, then save one secondary snapshot. */
 public final class CalculateSpotConsumptionPanel extends JPanel {
 	private static final long serialVersionUID = 1L;
+	private static final int MANUAL_PLATEAUS_FILTER = 3;
+	private static final int REVIEWED_SPOTS_FILTER = 4;
 
 	private static final String TIP_REASON = "Optional: add the basis for your review decision.";
 
 	final JList<Source> calculationInputs = new JList<>(catalog());
 	final JList<Source> evidenceInputs = new JList<>(catalog());
-	final JComboBox<String> reviewFilter = new JComboBox<>(new String[] { "Required", "Optional", "All spots" });
+	final JComboBox<String> reviewFilter = new JComboBox<>(
+			new String[] { "Required", "Optional", "All spots", "Manual plateaus", "Reviewed spots" });
 	final JButton calculate = new JButton("1. Calculate");
 	final JButton inspect = new JButton("2. Review selected");
 	final JButton save = new JButton("3. Save");
@@ -110,7 +115,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	private final JLabel frameLabel = new JLabel("First consumed camera frame (T starts at 0)");
 	private final JPanel plateauFields = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 3));
 	private final JSpinner plateauEnd = new JSpinner(new SpinnerNumberModel(0, 0, Integer.MAX_VALUE, 1));
-	private final JSpinner remaining = new JSpinner(new SpinnerNumberModel(0.10, 0.0, 1.0, 0.01));
+	private final JSpinner remaining = new JSpinner(new SpinnerNumberModel(0.10, 0.0, null, 0.01));
 	private final JTextField reason = new JTextField(32);
 	private final JSpinner intactPercent = new JSpinner(new SpinnerNumberModel(80.0, 1.0, 100.0, 1.0));
 	private final JSpinner emptyPercent = new JSpinner(new SpinnerNumberModel(12.0, 0.0, 99.0, 1.0));
@@ -119,6 +124,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	private final JTextArea explanation = new JTextArea(4, 70);
 	private final JButton rulesButton = new JButton("How fractions are determined");
 	private final JButton preview = new JButton("Preview review workload");
+	private final JButton decisionHistory = new JButton("Decision history");
 	private final JButton apply = new JButton("Apply review decision");
 	private final JButton clearDecision = new JButton("Remove decision");
 	private final JButton evidence = new JButton("Show evidence");
@@ -133,6 +139,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	private List<Input> calculationData;
 	private Result result;
 	private final Map<String, Decision> decisions = new LinkedHashMap<>();
+	private boolean displayingDecision;
 	private boolean busy;
 	private boolean dirty;
 	private boolean selectingExperiment;
@@ -143,7 +150,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	private IcyFrame workspace;
 	private IcyFrame evidenceFrame;
 	private IcyFrame aggregateFrame;
-	private final ChartPanel evidenceChart = new ChartPanel(null);
+	private final PlateauEvidenceChartPanel evidenceChart = new PlateauEvidenceChartPanel(remaining::setValue);
 	private final ChartPanel aggregateChart = new ChartPanel(null);
 	private final StripView strip = new StripView(evidenceChart);
 	private List<Source> usedSources = new ArrayList<>();
@@ -192,6 +199,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 		workflowPanel.add(save);
 		workflowPanel.add(new JLabel("Review"));
 		workflowPanel.add(reviewFilter);
+		workflowPanel.add(decisionHistory);
 		workflowPanel.add(aggregates);
 
 		JPanel topPanel = new JPanel();
@@ -221,6 +229,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 			}
 		});
 		remaining.setEditor(new JSpinner.NumberEditor(remaining, "0.00##"));
+		remaining.setToolTipText("Drag the plateau or Hmax guide in the evidence chart. Apply accepts values from 0 to 1.");
 
 		JPanel decisionPanel = new JPanel(flowLayout);
 		decisionPanel.add(decisionKind);
@@ -269,12 +278,14 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 		save.addActionListener(e -> saveNow(null));
 		aggregates.addActionListener(e -> showAggregates());
 		reviewFilter.addActionListener(e -> refreshRows());
+		decisionHistory.addActionListener(e -> showDecisionHistory());
 
 		apply.addActionListener(e -> applyDecision());
 		clearDecision.addActionListener(e -> removeDecision());
 		evidence.addActionListener(e -> showEvidence());
 		goToFrameButton.addActionListener(e -> goToFrame());
 		decisionKind.addActionListener(e -> refreshDecisionFields());
+		remaining.addChangeListener(e -> updatePlateauGuides());
 
 		calculationInputs.addListSelectionListener(e -> {
 			if (!e.getValueIsAdjusting()) {
@@ -324,6 +335,13 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 			plateauEnd.setValue(Math.max(0, cameraClock().length - 1));
 		}
 		plateauFields.setVisible(plateau);
+		updatePlateauGuides();
+	}
+
+	private void updatePlateauGuides() {
+		evidenceChart.updateGuides(!busy && selectedName() != null
+				&& decisionKind.getSelectedItem() == DecisionKind.MANUAL_PLATEAU,
+				((Number) remaining.getValue()).doubleValue());
 	}
 
 	private void showPolicy() {
@@ -401,6 +419,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	}
 
 	private void clearState() {
+		evidenceChart.setReferences(null, java.util.Collections.emptyMap());
 		result = null;
 		loaded = null;
 		calculationData = null;
@@ -453,13 +472,15 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 			task("Calculating from primary evidence...", () -> {
 				SpotSecondaryInputLoader.Loaded input = SpotSecondaryInputLoader.load(exp, results, bin,
 						new ArrayList<>(requested));
+				List<ArchivedDecision> history = reuseWorking ? result.decisionHistory : new ArrayList<>();
 				if (!reuseWorking) {
 					Result saved = SpotSecondaryStore.read(results);
 					if (saved != null) {
 						working.putAll(saved.decisions);
+						history = saved.decisionHistory;
 					}
 				}
-				Result calculated = SpotSecondaryCalculator.calculate(input.inputs, selected, settings, working);
+				Result calculated = SpotSecondaryCalculator.calculate(input.inputs, selected, settings, working, history);
 				return () -> {
 					experiment = exp;
 					resultsDirectory = results;
@@ -531,9 +552,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 			if (fraction.review == Review.OPTIONAL) {
 				optional++;
 			}
-			int filter = reviewFilter.getSelectedIndex();
-			if ((filter == 0 && fraction.review != Review.REQUIRED)
-					|| (filter == 1 && fraction.review != Review.OPTIONAL)) {
+			if (!matchesReviewFilter(fraction)) {
 				continue;
 			}
 			double last = fraction.consumed.length == 0 ? Double.NaN : fraction.consumed[fraction.consumed.length - 1];
@@ -561,6 +580,33 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 			reviewTable.setRowSelectionInterval(view, view);
 		}
 		refreshActions();
+	}
+
+	private boolean matchesReviewFilter(Fraction fraction) {
+		switch (reviewFilter.getSelectedIndex()) {
+		case 0:
+			return fraction.review == Review.REQUIRED;
+		case 1:
+			return fraction.review == Review.OPTIONAL;
+		case MANUAL_PLATEAUS_FILTER:
+			Decision decision = decisions.get(fraction.spot);
+			return decision != null && decision.kind == DecisionKind.MANUAL_PLATEAU;
+		case REVIEWED_SPOTS_FILTER:
+			return decisions.containsKey(fraction.spot);
+		default:
+			return true;
+		}
+	}
+
+	private void selectSpot(String name) {
+		for (int row = 0; row < tableModel.getRowCount(); row++) {
+			if (Objects.equals(name, tableModel.getValueAt(row, 0))) {
+				int view = reviewTable.convertRowIndexToView(row);
+				reviewTable.setRowSelectionInterval(view, view);
+				reviewTable.scrollRectToVisible(reviewTable.getCellRect(view, 0, true));
+				return;
+			}
+		}
 	}
 
 	private String selectedName() {
@@ -600,10 +646,39 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	private void selectRow() {
 		Fraction fraction = selectedFraction();
 		explanation.setText(fraction == null ? "" : fraction.explanation);
+		Decision decision = fraction == null ? null : decisions.get(fraction.spot);
+		if (decision != null) {
+			decisionKind.setSelectedItem(decision.kind);
+			double[] clock = cameraClock();
+			if (clock.length > 0 && (decision.kind == DecisionKind.MANUAL_PLATEAU
+					|| decision.kind == DecisionKind.CONSUMED_FROM)) {
+				frame.setValue(nearestCameraFrame(clock, decision.timeSeconds));
+				if (decision.kind == DecisionKind.MANUAL_PLATEAU) {
+					plateauEnd.setValue(nearestCameraFrame(clock, decision.endTimeSeconds));
+				}
+			}
+			if (decision.kind == DecisionKind.MANUAL_PLATEAU) {
+				remaining.setValue(decision.remainingFraction);
+			}
+			reason.setText(decision.kind == DecisionKind.MANUAL_PLATEAU ? plateauComment(decision.reason) : decision.reason);
+		} else if (displayingDecision || decisionKind.getSelectedItem() == DecisionKind.MANUAL_PLATEAU) {
+			decisionKind.setSelectedItem(DecisionKind.ACCEPT);
+			remaining.setValue(0.10);
+			reason.setText("");
+		}
+		displayingDecision = decision != null;
 		if (fraction != null && evidenceFrame != null && evidenceFrame.isVisible()) {
 			refreshEvidence();
 		}
 		refreshActions();
+	}
+
+	private static String plateauComment(String note) {
+		if (!note.startsWith("Manual plateau: ")) {
+			return note;
+		}
+		int separator = note.indexOf(". ");
+		return separator < 0 ? "" : note.substring(separator + 2);
 	}
 
 	private void applyDecision() {
@@ -643,11 +718,13 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 					throw new IllegalArgumentException("Choose a plateau interval containing a calculated sample");
 				}
 				level = ((Number) remaining.getValue()).doubleValue();
+				if (!(level >= 0 && level <= 1)) {
+					throw new IllegalArgumentException("The fraction remaining must be between 0 and 1. Check the plateau and Hmax levels.");
+				}
 				note = "Manual plateau: " + level + " remaining, camera frames " + frameIndex + " to " + endFrame
 						+ (reason.getText().trim().isEmpty() ? "" : ". " + reason.getText().trim());
 			}
-			decisions.put(fraction.spot, new Decision(kind, time, note, result.descriptor.inputFingerprint, level, end));
-			recalculateDecisions();
+			recalculateDecisions(fraction.spot, new Decision(kind, time, note, result.descriptor.inputFingerprint, level, end));
 		} catch (Exception e) {
 			error(e);
 		}
@@ -655,25 +732,78 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 
 	private void removeDecision() {
 		String name = selectedName();
-		if (name != null && !busy && decisions.remove(name) != null) {
-			recalculateDecisions();
+		if (name != null && !busy && decisions.containsKey(name)) {
+			recalculateDecisions(name, null);
 		}
 	}
 
-	private void recalculateDecisions() {
+	private void recalculateDecisions(String editedSpot, Decision editedDecision) {
 		Map<String, Decision> copy = new LinkedHashMap<>(decisions);
+		Decision previous = editedDecision == null ? copy.remove(editedSpot) : copy.put(editedSpot, editedDecision);
+		List<ArchivedDecision> history = new ArrayList<>(result.decisionHistory);
+		if (previous != null) {
+			history.add(new ArchivedDecision(editedSpot, previous, Instant.now(), editedDecision == null));
+		}
 		task("Applying review decisions...", () -> {
-			Result next = SpotSecondaryCalculator.calculate(calculationData, usedSources, usedSettings, copy);
+			Result next = SpotSecondaryCalculator.calculate(calculationData, usedSources, usedSettings, copy, history);
 			return () -> {
 				result = next;
+				decisions.clear();
+				decisions.putAll(copy);
 				dirty = true;
 				reviewDirty = true;
-				refreshRows();
+				if (editedDecision != null
+						&& next.fractions.stream().anyMatch(f -> f.spot.equals(editedSpot) && !matchesReviewFilter(f))) {
+					reviewFilter.setSelectedIndex(editedDecision.kind == DecisionKind.MANUAL_PLATEAU
+							? MANUAL_PLATEAUS_FILTER : REVIEWED_SPOTS_FILTER);
+				} else {
+					refreshRows();
+				}
+				if (editedDecision != null) {
+					selectSpot(editedSpot);
+				}
 				if (aggregateFrame != null && aggregateFrame.isVisible()) {
 					updateAggregateChart();
 				}
 			};
 		});
+	}
+
+	private void showDecisionHistory() {
+		if (result == null) {
+			return;
+		}
+		StringBuilder text = new StringBuilder("Current decisions\n\n");
+		if (result.decisions.isEmpty()) {
+			text.append("None\n");
+		}
+		result.decisions.forEach((spot, decision) -> appendDecision(text, spot, decision, ""));
+		text.append("\nReplaced or removed decisions (newest first)\n\n");
+		if (result.decisionHistory.isEmpty()) {
+			text.append("None\n");
+		}
+		for (int index = result.decisionHistory.size() - 1; index >= 0; index--) {
+			ArchivedDecision entry = result.decisionHistory.get(index);
+			appendDecision(text, entry.spot, entry.decision,
+					(entry.removed ? "Removed " : "Replaced ") + entry.archivedAt + "\n");
+		}
+		JTextArea details = new JTextArea(text.toString(), 22, 75);
+		details.setEditable(false);
+		details.setLineWrap(true);
+		details.setWrapStyleWord(true);
+		details.setCaretPosition(0);
+		JOptionPane.showMessageDialog(this, new JScrollPane(details), "Review decision history", JOptionPane.PLAIN_MESSAGE);
+	}
+
+	private static void appendDecision(StringBuilder text, String spot, Decision decision, String status) {
+		text.append(spot).append(" — ").append(decisionLabel(decision.kind)).append('\n').append(status);
+		if (decision.kind == DecisionKind.MANUAL_PLATEAU) {
+			text.append(decision.remainingFraction).append(" remaining, ").append(decision.timeSeconds).append("–")
+					.append(decision.endTimeSeconds).append(" s\n");
+		} else if (decision.kind == DecisionKind.CONSUMED_FROM) {
+			text.append("First consumed at ").append(decision.timeSeconds).append(" s\n");
+		}
+		text.append(decision.reason).append("\n\n");
 	}
 
 	private void saveNow(Runnable after) {
@@ -732,6 +862,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 		if (evidenceFrame == null || !evidenceFrame.isVisible()) {
 			evidenceFrame = new IcyFrame("Spot evidence - curves, kymograph and fraction", true, true, true, true);
 			evidenceFrame.setLayout(new BorderLayout());
+			evidenceFrame.add(evidenceChart.referenceControls(), BorderLayout.NORTH);
 			JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, evidenceChart, strip);
 			split.setResizeWeight(.8);
 			evidenceFrame.add(split);
@@ -752,19 +883,32 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 		}
 		Range zoom = evidenceChart.getChart() == null ? null
 				: evidenceChart.getChart().getXYPlot().getDomainAxis().getRange();
+		Map<XYPlot, Double> references = new LinkedHashMap<>();
 		JFreeChart chart = SpotSecondaryCharts.evidence(input, evidenceInputs.getSelectedValuesList(), result.descriptor,
-				fraction);
+				fraction, references);
 		chart.addProgressListener(event -> {
 			if (event.getType() == ChartProgressEvent.DRAWING_FINISHED) {
 				strip.repaint();
 			}
 		});
 		evidenceChart.setChart(chart);
+		evidenceChart.setReferences(fraction.spot, references);
+		updatePlateauGuides();
 		if (zoom != null) {
 			chart.getXYPlot().getDomainAxis().setRange(zoom);
 		}
 		strip.show(loaded.strips.get(fraction.spot), loaded.stripTimes.get(fraction.spot));
-		moveToSeconds(firstRelevantTime(fraction));
+		boolean timed = decisionKind.getSelectedItem() == DecisionKind.MANUAL_PLATEAU
+				|| decisionKind.getSelectedItem() == DecisionKind.CONSUMED_FROM;
+		if (!timed) {
+			moveToSeconds(firstRelevantTime(fraction));
+		} else {
+			double[] clock = cameraClock();
+			int start = ((Number) frame.getValue()).intValue();
+			if (start < clock.length) {
+				moveToSeconds(clock[start]);
+			}
+		}
 	}
 
 	private static double firstRelevantTime(Fraction fraction) {
@@ -843,12 +987,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 		if (clock.length == 0) {
 			return;
 		}
-		int best = 0;
-		for (int i = 1; i < clock.length; i++) {
-			if (Math.abs(clock[i] - seconds) < Math.abs(clock[best] - seconds)) {
-				best = i;
-			}
-		}
+		int best = nearestCameraFrame(clock, seconds);
 		frame.setValue(best);
 		Spot actual = experiment.getSpots().findSpotByName(selectedName());
 		if (actual != null) {
@@ -858,6 +997,16 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 				parent.dlgSpots.onMeasureChartSpotClicked(actual);
 			}
 		}
+	}
+
+	private static int nearestCameraFrame(double[] clock, double seconds) {
+		int best = 0;
+		for (int i = 1; i < clock.length; i++) {
+			if (Math.abs(clock[i] - seconds) < Math.abs(clock[best] - seconds)) {
+				best = i;
+			}
+		}
+		return best;
 	}
 
 	private interface Work {
@@ -888,7 +1037,9 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	}
 
 	private void refreshActions() {
+		updatePlateauGuides();
 		calculate.setEnabled(!busy);
+		decisionHistory.setEnabled(!busy && result != null);
 		preview.setEnabled(!busy && result != null && usedSources.equals(calculationInputs.getSelectedValuesList()));
 		save.setEnabled(!busy && result != null && dirty && recipeCurrent());
 		boolean selected = !busy && selectedFraction() != null;

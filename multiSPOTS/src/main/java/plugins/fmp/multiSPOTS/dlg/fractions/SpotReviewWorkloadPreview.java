@@ -144,7 +144,7 @@ final class SpotReviewWorkloadPreview {
 			@Override
 			protected Comparison doInBackground() {
 				Result next = SpotSecondaryCalculator.calculate(inputs, baseline.descriptor.sources, candidate,
-						baseline.decisions);
+						baseline.decisions, baseline.decisionHistory);
 				return new Comparison(baseline, next);
 			}
 

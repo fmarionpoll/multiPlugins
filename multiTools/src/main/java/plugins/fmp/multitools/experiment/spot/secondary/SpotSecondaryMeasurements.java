@@ -1,5 +1,6 @@
 package plugins.fmp.multitools.experiment.spot.secondary;
 
+import java.time.Instant;
 import java.util.*;
 import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.experiment.spot.measurement.*;
@@ -127,14 +128,34 @@ public final class SpotSecondaryMeasurements {
             this.times = times; this.consumed = consumed; this.subtotal = subtotal; this.lower = lower; this.upper = upper; this.unresolved = unresolved;
         }
     }
+    public static final class ArchivedDecision {
+        public final String spot;
+        public final Decision decision;
+        public final Instant archivedAt;
+        public final boolean removed;
+
+        public ArchivedDecision(String spot, Decision decision, Instant archivedAt, boolean removed) {
+            this.spot = Objects.requireNonNull(spot);
+            this.decision = Objects.requireNonNull(decision);
+            this.archivedAt = Objects.requireNonNull(archivedAt);
+            this.removed = removed;
+        }
+    }
+
     public static final class Result {
         public final Descriptor descriptor;
         public final List<Fraction> fractions;
         public final List<Aggregate> aggregates;
         public final Map<String, Decision> decisions;
+        public final List<ArchivedDecision> decisionHistory;
         public Result(Descriptor descriptor, List<Fraction> fractions, Map<String, Decision> decisions) {
+            this(descriptor, fractions, decisions, Collections.emptyList());
+        }
+        public Result(Descriptor descriptor, List<Fraction> fractions, Map<String, Decision> decisions,
+                List<ArchivedDecision> decisionHistory) {
             this.descriptor = descriptor; this.fractions = Collections.unmodifiableList(new ArrayList<>(fractions));
             this.decisions = Collections.unmodifiableMap(new LinkedHashMap<>(decisions));
+            this.decisionHistory = Collections.unmodifiableList(new ArrayList<>(decisionHistory));
             this.aggregates = Collections.unmodifiableList(aggregate(fractions));
         }
     }

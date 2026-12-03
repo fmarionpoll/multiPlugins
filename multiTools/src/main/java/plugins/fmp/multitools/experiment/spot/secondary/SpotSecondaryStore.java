@@ -3,6 +3,7 @@ package plugins.fmp.multitools.experiment.spot.secondary;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.time.Instant;
 import java.util.*;
 import org.apache.commons.csv.*;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.*;
@@ -31,6 +32,11 @@ public final class SpotSecondaryStore {
                                 v.remainingFraction, v.endTimeSeconds);
                     else
                         out.printRecord("DECISION", entry.getKey(), v.kind, v.timeSeconds, v.reason, v.fingerprint);
+                }
+                for (ArchivedDecision entry : result.decisionHistory) {
+                    Decision v = entry.decision;
+                    out.printRecord("ARCHIVED_DECISION", entry.spot, v.kind, v.timeSeconds, v.reason, v.fingerprint,
+                            v.remainingFraction, v.endTimeSeconds, entry.archivedAt, entry.removed ? "REMOVED" : "REPLACED");
                 }
                 for (Fraction f : result.fractions) {
                     out.printRecord("FRACTION", f.spot, f.cage, f.stimulus, f.concentration, f.descriptorId, f.review, f.excluded, f.explanation);
@@ -84,6 +90,16 @@ public final class SpotSecondaryStore {
                     throw new IOException("Duplicate review decision");
                 row = next(it);
             }
+            List<ArchivedDecision> history = new ArrayList<>();
+            while (row.get(0).equals("ARCHIVED_DECISION")) {
+                require(row, "ARCHIVED_DECISION", 10);
+                String action = row.get(9);
+                if (!action.equals("REMOVED") && !action.equals("REPLACED")) throw new IOException("Invalid decision history action");
+                Decision archived = new Decision(DecisionKind.valueOf(row.get(2)), Double.parseDouble(row.get(3)),
+                        row.get(4), row.get(5), Double.parseDouble(row.get(6)), Double.parseDouble(row.get(7)));
+                history.add(new ArchivedDecision(row.get(1), archived, Instant.parse(row.get(8)), action.equals("REMOVED")));
+                row = next(it);
+            }
             while (row.get(0).equals("FRACTION")) {
                 require(row, "FRACTION", 9); if (!names.add(row.get(1))) throw new IOException("Duplicate spot fraction");
                 if (!descriptor.id.equals(row.get(5)) || !row.get(7).matches("true|false")) throw new IOException("Invalid fraction descriptor or exclusion");
@@ -101,7 +117,7 @@ public final class SpotSecondaryStore {
                         Review.valueOf(row.get(6)), Boolean.parseBoolean(row.get(7)), row.get(8), times, consumed, low, high, flags, masks));
                 row = next(it);
             }
-            Result result = new Result(descriptor, fractions, decisions); int group = 0;
+            Result result = new Result(descriptor, fractions, decisions, history); int group = 0;
             while (row.get(0).equals("AGGREGATE")) {
                 require(row, "AGGREGATE", 6); if (group >= result.aggregates.size()) throw new IOException("Unexpected aggregate");
                 Aggregate a = result.aggregates.get(group++);

@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 import static plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculatorTest.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.time.Instant;
 import java.util.*;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
@@ -65,6 +66,29 @@ public class SpotSecondaryStoreTest {
         assertEquals(0, fraction.consumed[11], 0);
         assertEquals(SpotSecondaryMeasurements.USER, fraction.flags[5]);
         assertEquals(.9, loaded.aggregates.get(0).consumed[10], 0);
+    }
+    @Test public void currentAndArchivedDecisionsRoundTripSeparately() throws Exception {
+        Path directory = folder.getRoot().toPath();
+        Input input = input("A", filter(fill(20, 100), new int[20], new double[20]), null);
+        Result baseline = SpotSecondaryCalculator.calculate(Collections.singletonList(input),
+                Collections.singletonList(FILTER), Settings.defaults(), Collections.emptyMap());
+        String fingerprint = baseline.descriptor.inputFingerprint;
+        Decision current = new Decision(DecisionKind.INTACT, 0, "Inspected intact", fingerprint);
+        Decision previous = new Decision(DecisionKind.MANUAL_PLATEAU, 100, "Previous estimate", fingerprint, .1, 200);
+        Instant archivedAt = Instant.parse("2026-12-03T10:00:00Z");
+        Result reviewed = SpotSecondaryCalculator.calculate(Collections.singletonList(input),
+                Collections.singletonList(FILTER), Settings.defaults(), Collections.singletonMap("A", current),
+                Arrays.asList(new ArchivedDecision("A", previous, archivedAt, false),
+                        new ArchivedDecision("Removed spot", current, archivedAt, true)));
+        SpotSecondaryStore.write(directory, reviewed);
+        Result loaded = SpotSecondaryStore.read(directory);
+        assertEquals(DecisionKind.INTACT, loaded.decisions.get("A").kind);
+        assertEquals(2, loaded.decisionHistory.size());
+        assertEquals("Previous estimate", loaded.decisionHistory.get(0).decision.reason);
+        assertEquals(.1, loaded.decisionHistory.get(0).decision.remainingFraction, 0);
+        assertEquals(archivedAt, loaded.decisionHistory.get(0).archivedAt);
+        assertTrue(loaded.decisionHistory.get(1).removed);
+        assertEquals(0, loaded.fractions.get(0).consumed[5], 0);
     }
     @Test public void changedPrimaryArtifactsPreventSavingAnOutdatedCalculation() throws Exception {
         Path directory = folder.getRoot().toPath(), primary = directory.resolve("primary.csv");
