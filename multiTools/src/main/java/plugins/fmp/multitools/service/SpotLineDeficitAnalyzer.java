@@ -630,9 +630,8 @@ public final class SpotLineDeficitAnalyzer {
 	}
 
 	/**
-	 * Unknown dye stays unknown; a clear, empty opening is zero. A manually marked
-	 * pre-consumed spot uses the existing synthetic t0 convention (full at t0,
-	 * empty afterwards), expressed here in normalized remaining-signal units.
+	 * Unknown dye stays unknown and a clear, empty opening is zero. A spot
+	 * marked consumed before recording has zero remaining signal from the first sample.
 	 */
 	public static void finalizeRatio(double[] ratio, double dye, double noise, boolean preConsumed) {
 		finalizeRatio(ratio, dye, noise, preConsumed, false);

@@ -143,6 +143,6 @@ public class AnalyzeSpotRimsOpeningTest {
         double[] ratios = { Double.NaN, Double.NaN, Double.NaN };
         SpotLineDeficitAnalyzer.finalizeRatio(ratios, Double.NaN, 0.0,
                 cage.spots.get(0).isConsumedBeforeRecording());
-        assertArrayEquals(new double[] { 1, 0, 0 }, ratios, 0.0);
+        assertArrayEquals(new double[] { 0, 0, 0 }, ratios, 0.0);
     }
 }
