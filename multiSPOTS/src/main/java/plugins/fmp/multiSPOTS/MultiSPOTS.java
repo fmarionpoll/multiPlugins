@@ -31,7 +31,7 @@ import plugins.fmp.multitools.tools.JComponents.JComboBoxExperimentLazy;
 
 public class MultiSPOTS extends PluginActionable {
 
-	public IcyFrame mainFrame = new IcyFrame("multiSPOTS Dec 2, 2026", true, true, true, true);
+	public IcyFrame mainFrame = new IcyFrame("multiSPOTS Dec 3, 2026", true, true, true, true);
 	public JComboBoxExperimentLazy expListComboLazy = new JComboBoxExperimentLazy();
 	public DescriptorIndex descriptorIndex = new DescriptorIndex();
 	public ViewOptionsHolder viewOptions = new ViewOptionsHolder();
@@ -63,13 +63,12 @@ public class MultiSPOTS extends PluginActionable {
 	 * preferences).
 	 */
 	public void openCageKymographViewer(Experiment exp) {
-		CageKymographViewerUtil.openIfPresent(exp, getPreferences("gui"), mainFrame,
-				this::onCageKymographSpotPicked);
+		CageKymographViewerUtil.openIfPresent(exp, getPreferences("gui"), mainFrame, this::onCageKymographSpotPicked);
 	}
 
 	/**
-	 * Stacked kymograph click: keep the infos table in sync, and if a measure chart is
-	 * already open, show that spot alone.
+	 * Stacked kymograph click: keep the infos table in sync, and if a measure chart
+	 * is already open, show that spot alone.
 	 */
 	private void onCageKymographSpotPicked(Spot spot) {
 		if (dlgSpots != null)

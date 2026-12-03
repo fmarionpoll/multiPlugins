@@ -2,6 +2,7 @@ package plugins.fmp.multiSPOTS.dlg.fractions;
 
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.nio.file.*;
 import java.util.*;
@@ -10,7 +11,8 @@ import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import org.jfree.chart.*;
 import org.jfree.chart.entity.XYItemEntity;
-import org.jfree.chart.plot.CombinedDomainXYPlot;
+import org.jfree.chart.event.ChartProgressEvent;
+import org.jfree.chart.plot.PlotRenderingInfo;
 import org.jfree.chart.plot.XYPlot;
 import org.jfree.data.Range;
 import icy.gui.component.PopupPanel;
@@ -53,7 +55,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
     private int acceptedExperiment = -1;
     private IcyFrame workspace, evidenceFrame, aggregateFrame;
     private final ChartPanel evidenceChart = new ChartPanel(null), aggregateChart = new ChartPanel(null);
-    private final StripView strip = new StripView();
+    private final StripView strip = new StripView(evidenceChart);
     private List<Source> usedSources = new ArrayList<>();
     private Settings usedSettings = Settings.defaults();
 
@@ -89,7 +91,8 @@ public final class _DlgCalculateFractions_ extends JPanel {
         bottom.add(row(decisionKind, new JLabel("First consumed camera frame (T starts at 0)"), frame, new JButton(new AbstractAction("Go to frame") {
             @Override public void actionPerformed(ActionEvent e) { goToFrame(); }
         })));
-        bottom.add(row(new JLabel("Reason"), reason, apply, clearDecision, evidence));
+        reason.setToolTipText("Optional: leave blank to use the selected decision and, when applicable, the first consumed camera frame.");
+        bottom.add(row(new JLabel("Reason (optional)"), reason, apply, clearDecision, evidence));
         JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, new JScrollPane(reviewTable), bottom); split.setResizeWeight(.65);
         add(split, BorderLayout.CENTER);
         calculate.addActionListener(e -> calculateNow()); inspect.addActionListener(e -> showEvidence()); evidence.addActionListener(e -> showEvidence());
@@ -229,8 +232,10 @@ public final class _DlgCalculateFractions_ extends JPanel {
             DecisionKind kind = (DecisionKind) decisionKind.getSelectedItem();
             if (kind == DecisionKind.ACCEPT && f.review == Review.REQUIRED)
                 throw new IllegalArgumentException("Resolve the quantity explicitly, or keep it unknown; approving a missing value cannot make it known");
-            double time = kind == DecisionKind.CONSUMED_FROM ? cameraTime(((Number) frame.getValue()).intValue()) : 0;
-            decisions.put(f.spot, new Decision(kind, time, reason.getText().trim(), result.descriptor.inputFingerprint));
+            if (kind == DecisionKind.CONSUMED_FROM) frame.commitEdit();
+            int frameIndex = ((Number) frame.getValue()).intValue();
+            double time = kind == DecisionKind.CONSUMED_FROM ? cameraTime(frameIndex) : 0;
+            decisions.put(f.spot, new Decision(kind, time, reviewReason(kind, frameIndex, reason.getText()), result.descriptor.inputFingerprint));
             recalculateDecisions();
         } catch (Exception e) { error(e); }
     }
@@ -270,7 +275,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
         if (evidenceFrame == null || !evidenceFrame.isVisible()) {
             evidenceFrame = new IcyFrame("Spot evidence - curves, kymograph and fraction", true, true, true, true);
             evidenceFrame.setLayout(new BorderLayout());
-            JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, evidenceChart, new JScrollPane(strip)); split.setResizeWeight(.8);
+            JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, evidenceChart, strip); split.setResizeWeight(.8);
             evidenceFrame.add(split); evidenceFrame.setSize(1050, 780); evidenceFrame.addToDesktopPane(); evidenceFrame.center();
         }
         refreshEvidence(); evidenceFrame.setVisible(true); evidenceFrame.requestFocus();
@@ -279,6 +284,7 @@ public final class _DlgCalculateFractions_ extends JPanel {
         Input input = selectedInput(); Fraction f = selectedFraction(); if (input == null || f == null) return;
         Range zoom = evidenceChart.getChart() == null ? null : evidenceChart.getChart().getXYPlot().getDomainAxis().getRange();
         JFreeChart chart = SpotSecondaryCharts.evidence(input, evidenceInputs.getSelectedValuesList(), result.descriptor, f);
+        chart.addProgressListener(e -> { if (e.getType() == ChartProgressEvent.DRAWING_FINISHED) strip.repaint(); });
         evidenceChart.setChart(chart); if (zoom != null) chart.getXYPlot().getDomainAxis().setRange(zoom);
         strip.show(loaded.strips.get(f.spot), loaded.stripTimes.get(f.spot));
         moveToSeconds(firstRelevantTime(f));
@@ -349,6 +355,13 @@ public final class _DlgCalculateFractions_ extends JPanel {
         refreshActions();
     }
     private void error(Throwable e) { summary.setText(e.getMessage() == null ? e.toString() : e.getMessage()); }
+    static String reviewReason(DecisionKind kind, int frameIndex, String enteredReason) {
+        if (enteredReason != null && !enteredReason.trim().isEmpty()) return enteredReason.trim();
+        String text = decisionLabel(kind);
+        if (kind == DecisionKind.CONSUMED_FROM)
+            text += " (first consumed camera frame: " + frameIndex + "; T starts at 0)";
+        return text;
+    }
     static String decisionLabel(DecisionKind kind) {
         switch (kind) {
         case ACCEPT: return "Accept supported proposal";
@@ -368,23 +381,111 @@ public final class _DlgCalculateFractions_ extends JPanel {
     private static JPanel row(Component... components) { JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 3)); for (Component c : components) p.add(c); return p; }
     private static JPanel titled(String title, Component child) { JPanel p = new JPanel(new BorderLayout()); p.setBorder(BorderFactory.createTitledBorder(title)); p.add(child); return p; }
 
-    /** Independent zoomable strip; clicking a native column moves the camera to its recorded timestamp. */
-    private static final class StripView extends JComponent {
+    /** Timestamp-mapped strip sharing the evidence chart's plot bounds and time range. */
+    static final class StripView extends JComponent {
         private static final long serialVersionUID = 1L;
-        BufferedImage image; double[] times; double scale = 4; java.util.function.DoubleConsumer timePicked;
-        StripView() {
-            addMouseWheelListener(e -> { scale = Math.max(.25, Math.min(60, scale * (e.getWheelRotation() < 0 ? 1.25 : .8))); revalidate(); repaint(); });
-            addMouseListener(new MouseAdapter() { @Override public void mouseClicked(MouseEvent e) {
-                if (times != null && times.length > 0 && timePicked != null) timePicked.accept(times[Math.max(0, Math.min(times.length - 1, (int) (e.getX() / scale)))]);
-            }});
-            setToolTipText("Mouse wheel: zoom; click: synchronize camera to this column");
+        private final ChartPanel chart;
+        BufferedImage image; double[] times; java.util.function.DoubleConsumer timePicked;
+        private int pressX;
+        private Range pressedRange;
+        private boolean dragged;
+        StripView(ChartPanel chart) {
+            this.chart = chart;
+            setOpaque(true); setBackground(Color.WHITE);
+            addMouseWheelListener(e -> {
+                Rectangle2D area = plotArea();
+                if (!insidePlot(e.getX(), area)) return;
+                XYPlot plot = chart.getChart().getXYPlot();
+                double anchor = plot.getDomainAxis().java2DToValue(e.getX(), area, plot.getDomainAxisEdge());
+                double factor = Math.pow(1.25, e.getWheelRotation());
+                Range range = plot.getDomainAxis().getRange();
+                plot.getDomainAxis().setRange(anchor + (range.getLowerBound() - anchor) * factor,
+                        anchor + (range.getUpperBound() - anchor) * factor);
+                repaint();
+            });
+            MouseAdapter mouse = new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) {
+                    pressedRange = null; dragged = false;
+                    if (SwingUtilities.isLeftMouseButton(e) && insidePlot(e.getX(), plotArea())) {
+                        pressX = e.getX(); pressedRange = chart.getChart().getXYPlot().getDomainAxis().getRange();
+                    }
+                }
+                @Override public void mouseDragged(MouseEvent e) {
+                    Rectangle2D area = plotArea();
+                    if (pressedRange == null || area.getWidth() <= 0) return;
+                    if (Math.abs(e.getX() - pressX) > 3) dragged = true;
+                    if (!dragged) return;
+                    double offset = (pressX - e.getX()) * pressedRange.getLength() / area.getWidth();
+                    if (chart.getChart().getXYPlot().getDomainAxis().isInverted()) offset = -offset;
+                    chart.getChart().getXYPlot().getDomainAxis().setRange(
+                            pressedRange.getLowerBound() + offset, pressedRange.getUpperBound() + offset);
+                    repaint();
+                }
+                @Override public void mouseReleased(MouseEvent e) { pressedRange = null; }
+                @Override public void mouseClicked(MouseEvent e) {
+                    int column = columnAt(e.getX());
+                    if (!dragged && SwingUtilities.isLeftMouseButton(e) && column >= 0 && timePicked != null)
+                        timePicked.accept(times[column]);
+                }
+            };
+            addMouseListener(mouse); addMouseMotionListener(mouse);
+            setToolTipText("Shared elapsed-time axis. Mouse wheel: zoom; drag: pan; click: synchronize camera to this column");
         }
-        void show(BufferedImage image, double[] times) { this.image = image; this.times = times; revalidate(); repaint(); }
-        @Override public Dimension getPreferredSize() { return image == null ? new Dimension(400, 70) : new Dimension((int) (image.getWidth() * scale), (int) (image.getHeight() * scale)); }
+        void show(BufferedImage image, double[] times) { this.image = image; this.times = times; repaint(); }
+        @Override public Dimension getPreferredSize() { return new Dimension(400, 140); }
+        Rectangle2D plotArea() {
+            if (chart.getChart() == null) return new Rectangle2D.Double();
+            PlotRenderingInfo info = chart.getChartRenderingInfo().getPlotInfo();
+            // Use the last curve's actual data area, excluding both left and right value axes.
+            if (info.getSubplotCount() > 0) info = info.getSubplotInfo(info.getSubplotCount() - 1);
+            Rectangle2D data = info.getDataArea();
+            if (data == null) return new Rectangle2D.Double();
+            Point origin = SwingUtilities.convertPoint(chart, 0, 0, this);
+            return new Rectangle2D.Double(origin.x + chart.getInsets().left + data.getX() * chart.getScaleX(),
+                    0, data.getWidth() * chart.getScaleX(), getHeight());
+        }
+        private boolean insidePlot(double x, Rectangle2D area) {
+            return area.getWidth() > 0 && x >= area.getMinX() && x <= area.getMaxX();
+        }
+        private int columnCount() { return image == null || times == null ? 0 : Math.min(image.getWidth(), times.length); }
+        private double boundarySeconds(int edge) {
+            int count = columnCount();
+            if (count == 1) return times[0] + (edge == 0 ? -.5 : .5);
+            if (edge == 0) return times[0] - (times[1] - times[0]) / 2;
+            if (edge == count) return times[count - 1] + (times[count - 1] - times[count - 2]) / 2;
+            return times[edge - 1] + (times[edge] - times[edge - 1]) / 2;
+        }
+        int columnAt(double x) {
+            Rectangle2D area = plotArea();
+            int count = columnCount();
+            if (count == 0 || !insidePlot(x, area)) return -1;
+            XYPlot plot = chart.getChart().getXYPlot();
+            double seconds = 60 * plot.getDomainAxis().java2DToValue(x, area, plot.getDomainAxisEdge());
+            if (seconds < boundarySeconds(0) || seconds > boundarySeconds(count)) return -1;
+            int found = Arrays.binarySearch(times, 0, count, seconds);
+            if (found >= 0) return found;
+            int right = -found - 1;
+            if (right == 0) return 0;
+            if (right == count) return count - 1;
+            return seconds < boundarySeconds(right) ? right - 1 : right;
+        }
         @Override protected void paintComponent(Graphics g) {
             super.paintComponent(g);
-            if (image == null) { g.drawString("No spatial kymograph evidence loaded for this spot.", 10, 25); return; }
-            g.drawImage(image, 0, 0, (int) (image.getWidth() * scale), (int) (image.getHeight() * scale), null);
+            g.setColor(getBackground()); g.fillRect(0, 0, getWidth(), getHeight());
+            if (columnCount() == 0) { g.setColor(Color.DARK_GRAY); g.drawString("No spatial kymograph evidence loaded for this spot.", 10, 25); return; }
+            Rectangle2D area = plotArea();
+            if (area.getWidth() <= 0 || area.getHeight() <= 0) return;
+            XYPlot plot = chart.getChart().getXYPlot();
+            Graphics2D aligned = (Graphics2D) g.create();
+            try {
+                aligned.clip(area);
+                for (int column = 0; column < columnCount(); column++) {
+                    int left = (int) Math.round(plot.getDomainAxis().valueToJava2D(boundarySeconds(column) / 60, area, plot.getDomainAxisEdge()));
+                    int right = (int) Math.round(plot.getDomainAxis().valueToJava2D(boundarySeconds(column + 1) / 60, area, plot.getDomainAxisEdge()));
+                    if (Math.max(left, right) < area.getMinX() || Math.min(left, right) > area.getMaxX()) continue;
+                    aligned.drawImage(image, left, 0, right, getHeight(), column, 0, column + 1, image.getHeight(), null);
+                }
+            } finally { aligned.dispose(); }
         }
     }
 }

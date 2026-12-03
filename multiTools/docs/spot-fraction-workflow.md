@@ -26,19 +26,25 @@ Open **Calculate spot fractions > Calculate / review spot consumption**.
    **Review selected** opens external source curves, a zoomable kymograph strip
    and the common fraction. Clicking a curve observation or kymograph column moves
    the camera viewer to its recorded acquisition time and selects the spot.
-   Mouse-wheel zoom and horizontal scrolling are available on the strip.
-4. Apply an explicit review decision with a reason: accept a supported proposal,
+   The strip aligns with the curves' plot area and shared elapsed-time axis.
+   Mouse-wheel zoom and dragging to pan on the strip update that shared time range.
+4. Apply an explicit review decision: accept a supported proposal,
    no consumption throughout, zero before a chosen camera frame then fully consumed,
    exclude a failed deposit, or retain unavailable quantities as unknown.
+   **Reason (optional)** can stay blank: **Apply review decision** records the
+   selected decision text and, for a consumed-from decision, the first consumed
+   camera frame (T starts at 0). Entered text overrides this automatic reason.
    Keeping an unknown value reviewed does not make it known or complete an aggregate.
 5. Click **Save** to replace the common secondary snapshot. Saving unresolved cases
    requires acknowledging that their unavailable quantities remain unknown.
    Closing an unsaved workspace offers Save, Discard and Cancel. Changing experiment
    requires explicitly discarding an unsaved working calculation; there is no autosave.
 
-The saved result appears in measurement charts under **Fractions** and
-**Aggregated fractions**, independently of the selected primary measure. Aggregate
-charts show the complete sum, supported subtotal and bounds. External review charts
+The saved result appears in the measurement charts' **Measure** selector as
+**Fractions** and **Aggregated**, following the primary measurements. Fractions are
+available in experiment, cage and individual spot views. Aggregated is available
+in experiment and cage views; switching to an individual spot selects Fractions.
+Aggregate charts show the complete sum, supported subtotal and bounds. External review charts
 remain available without Charts or Load/save tabs in the calculation workspace.
 
 ## Calculation policy
