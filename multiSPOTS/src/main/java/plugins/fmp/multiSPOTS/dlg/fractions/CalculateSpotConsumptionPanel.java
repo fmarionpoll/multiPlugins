@@ -1,0 +1,1085 @@
+package plugins.fmp.multiSPOTS.dlg.fractions;
+
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.GridLayout;
+import java.awt.Point;
+import java.awt.event.ItemEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Rectangle2D;
+import java.awt.image.BufferedImage;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.DoubleConsumer;
+
+import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JSpinner;
+import javax.swing.JSplitPane;
+import javax.swing.JTable;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.ListSelectionModel;
+import javax.swing.SpinnerNumberModel;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.WindowConstants;
+import javax.swing.table.DefaultTableModel;
+
+import org.jfree.chart.ChartMouseEvent;
+import org.jfree.chart.ChartMouseListener;
+import org.jfree.chart.ChartPanel;
+import org.jfree.chart.JFreeChart;
+import org.jfree.chart.entity.XYItemEntity;
+import org.jfree.chart.event.ChartProgressEvent;
+import org.jfree.chart.plot.PlotRenderingInfo;
+import org.jfree.chart.plot.XYPlot;
+import org.jfree.data.Range;
+
+import icy.gui.frame.IcyFrame;
+import icy.gui.frame.IcyFrameAdapter;
+import icy.gui.frame.IcyFrameEvent;
+import plugins.fmp.multiSPOTS.MultiSPOTS;
+import plugins.fmp.multitools.experiment.Experiment;
+import plugins.fmp.multitools.experiment.spot.Spot;
+import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasurementMethod;
+import plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Decision;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.DecisionKind;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Fraction;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Input;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Result;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Review;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Settings;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Source;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryPolicy;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryStore;
+import plugins.fmp.multitools.tools.chart.interaction.SpotChartRoiFocus;
+
+/** Calculate, review with external zoomable evidence, then save one secondary snapshot. */
+public final class CalculateSpotConsumptionPanel extends JPanel {
+	private static final long serialVersionUID = 1L;
+
+	private static final String TIP_REASON = "Optional: leave blank to use the selected decision and, when applicable, the first consumed camera frame.";
+
+	final JList<Source> calculationInputs = new JList<>(catalog());
+	final JList<Source> evidenceInputs = new JList<>(catalog());
+	final JComboBox<String> reviewFilter = new JComboBox<>(new String[] { "Required", "Optional", "All spots" });
+	final JButton calculate = new JButton("1. Calculate");
+	final JButton inspect = new JButton("2. Review selected");
+	final JButton save = new JButton("3. Save");
+
+	private final DefaultTableModel tableModel = new DefaultTableModel(
+			new String[] { "Spot", "Cage", "Review", "Final consumed", "Reason / provenance" }, 0) {
+		private static final long serialVersionUID = 1L;
+
+		@Override
+		public boolean isCellEditable(int row, int column) {
+			return false;
+		}
+	};
+	private final JTable reviewTable = new JTable(tableModel);
+	private final JComboBox<DecisionKind> decisionKind = new JComboBox<>(DecisionKind.values());
+	private final JSpinner frame = new JSpinner(new SpinnerNumberModel(0, 0, Integer.MAX_VALUE, 1));
+	private final JTextField reason = new JTextField(32);
+	private final JSpinner intactPercent = new JSpinner(new SpinnerNumberModel(80.0, 1.0, 100.0, 1.0));
+	private final JSpinner emptyPercent = new JSpinner(new SpinnerNumberModel(12.0, 0.0, 99.0, 1.0));
+	private final JSpinner confirmations = new JSpinner(new SpinnerNumberModel(3, 2, 20, 1));
+	private final JLabel summary = new JLabel("Calculate from primary measurements. Nothing is saved until Save.");
+	private final JTextArea explanation = new JTextArea(4, 70);
+	private final JButton rulesButton = new JButton("How fractions are determined");
+	private final JButton apply = new JButton("Apply review decision");
+	private final JButton clearDecision = new JButton("Remove decision");
+	private final JButton evidence = new JButton("Show evidence");
+	private final JButton aggregates = new JButton("Show aggregate");
+	private final JButton goToFrameButton = new JButton("Go to frame");
+
+	private MultiSPOTS parent;
+	private Experiment experiment;
+	private Path resultsDirectory;
+	private Path binDirectory;
+	private SpotSecondaryInputLoader.Loaded loaded;
+	private Result result;
+	private final Map<String, Decision> decisions = new LinkedHashMap<>();
+	private boolean busy;
+	private boolean dirty;
+	private boolean selectingExperiment;
+	private boolean closing;
+	// Calculated results can be saved without treating calculation alone as a user edit.
+	private boolean reviewDirty;
+	private int acceptedExperiment = -1;
+	private IcyFrame workspace;
+	private IcyFrame evidenceFrame;
+	private IcyFrame aggregateFrame;
+	private final ChartPanel evidenceChart = new ChartPanel(null);
+	private final ChartPanel aggregateChart = new ChartPanel(null);
+	private final StripView strip = new StripView(evidenceChart);
+	private List<Source> usedSources = new ArrayList<>();
+	private Settings usedSettings = Settings.defaults();
+
+	public CalculateSpotConsumptionPanel() {
+		init();
+	}
+
+	private void init() {
+		setLayout(new BorderLayout(6, 6));
+		FlowLayout flowLayout = new FlowLayout(FlowLayout.LEFT, 5, 3);
+
+		calculationInputs.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+		calculationInputs.setVisibleRowCount(4);
+		calculationInputs.setSelectedIndices(new int[] { 0, 1 });
+		evidenceInputs.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+		evidenceInputs.setVisibleRowCount(4);
+		evidenceInputs.setSelectedIndices(new int[] { 0, 1 });
+
+		JPanel calculationSourcePanel = new JPanel(new BorderLayout());
+		calculationSourcePanel.setBorder(BorderFactory.createTitledBorder("Use for calculation (Ctrl-click for multiple)"));
+		calculationSourcePanel.add(new JScrollPane(calculationInputs));
+
+		JPanel evidenceSourcePanel = new JPanel(new BorderLayout());
+		evidenceSourcePanel.setBorder(BorderFactory.createTitledBorder("Show as evidence (does not change calculation)"));
+		evidenceSourcePanel.add(new JScrollPane(evidenceInputs));
+
+		JPanel sourceListsPanel = new JPanel(new GridLayout(1, 2, 8, 0));
+		sourceListsPanel.add(calculationSourcePanel);
+		sourceListsPanel.add(evidenceSourcePanel);
+
+		JPanel thresholdPanel = new JPanel(flowLayout);
+		thresholdPanel.add(new JLabel("Intact >= (% reference)"));
+		thresholdPanel.add(intactPercent);
+		thresholdPanel.add(new JLabel("Empty <= (%)"));
+		thresholdPanel.add(emptyPercent);
+		thresholdPanel.add(new JLabel("Confirmations"));
+		thresholdPanel.add(confirmations);
+		thresholdPanel.add(rulesButton);
+
+		JPanel workflowPanel = new JPanel(flowLayout);
+		workflowPanel.add(calculate);
+		workflowPanel.add(inspect);
+		workflowPanel.add(save);
+		workflowPanel.add(new JLabel("Review"));
+		workflowPanel.add(reviewFilter);
+		workflowPanel.add(aggregates);
+
+		JPanel topPanel = new JPanel();
+		topPanel.setLayout(new BoxLayout(topPanel, BoxLayout.Y_AXIS));
+		topPanel.add(sourceListsPanel);
+		topPanel.add(thresholdPanel);
+		topPanel.add(workflowPanel);
+		topPanel.add(summary);
+		add(topPanel, BorderLayout.NORTH);
+
+		reviewTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+		reviewTable.setAutoCreateRowSorter(true);
+		explanation.setEditable(false);
+		explanation.setLineWrap(true);
+		explanation.setWrapStyleWord(true);
+		decisionKind.setRenderer(new DefaultListCellRenderer() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected,
+					boolean focus) {
+				Component component = super.getListCellRendererComponent(list, value, index, selected, focus);
+				if (value instanceof DecisionKind) {
+					setText(decisionLabel((DecisionKind) value));
+				}
+				return component;
+			}
+		});
+		frame.setEnabled(false);
+
+		JPanel decisionPanel = new JPanel(flowLayout);
+		decisionPanel.add(decisionKind);
+		decisionPanel.add(new JLabel("First consumed camera frame (T starts at 0)"));
+		decisionPanel.add(frame);
+		decisionPanel.add(goToFrameButton);
+
+		JPanel reasonPanel = new JPanel(flowLayout);
+		reasonPanel.add(new JLabel("Reason (optional)"));
+		reasonPanel.add(reason);
+		reasonPanel.add(apply);
+		reasonPanel.add(clearDecision);
+		reasonPanel.add(evidence);
+
+		JPanel reviewControlsPanel = new JPanel();
+		reviewControlsPanel.setLayout(new BoxLayout(reviewControlsPanel, BoxLayout.Y_AXIS));
+		reviewControlsPanel.add(new JScrollPane(explanation));
+		reviewControlsPanel.add(decisionPanel);
+		reviewControlsPanel.add(reasonPanel);
+
+		JSplitPane splitPane = new JSplitPane(JSplitPane.VERTICAL_SPLIT, new JScrollPane(reviewTable), reviewControlsPanel);
+		splitPane.setResizeWeight(.65);
+		add(splitPane, BorderLayout.CENTER);
+
+		defineToolTips();
+		defineActionListeners();
+		refreshActions();
+	}
+
+	private void defineToolTips() {
+		reason.setToolTipText(TIP_REASON);
+	}
+
+	private void defineActionListeners() {
+		rulesButton.addActionListener(e -> showPolicy());
+		calculate.addActionListener(e -> calculateNow());
+		inspect.addActionListener(e -> showEvidence());
+		save.addActionListener(e -> saveNow(null));
+		aggregates.addActionListener(e -> showAggregates());
+		reviewFilter.addActionListener(e -> refreshRows());
+
+		apply.addActionListener(e -> applyDecision());
+		clearDecision.addActionListener(e -> removeDecision());
+		evidence.addActionListener(e -> showEvidence());
+		goToFrameButton.addActionListener(e -> goToFrame());
+		decisionKind.addActionListener(e -> frame.setEnabled(decisionKind.getSelectedItem() == DecisionKind.CONSUMED_FROM));
+
+		calculationInputs.addListSelectionListener(e -> {
+			if (!e.getValueIsAdjusting()) {
+				recipeChanged();
+			}
+		});
+		intactPercent.addChangeListener(e -> recipeChanged());
+		emptyPercent.addChangeListener(e -> recipeChanged());
+		confirmations.addChangeListener(e -> recipeChanged());
+
+		reviewTable.getSelectionModel().addListSelectionListener(e -> {
+			if (!e.getValueIsAdjusting()) {
+				selectRow();
+			}
+		});
+		reviewTable.addMouseListener(new MouseAdapter() {
+			@Override
+			public void mouseClicked(MouseEvent e) {
+				if (e.getClickCount() == 2) {
+					showEvidence();
+				}
+			}
+		});
+
+		evidenceChart.addChartMouseListener(new ChartMouseListener() {
+			@Override
+			public void chartMouseMoved(ChartMouseEvent event) {
+			}
+
+			@Override
+			public void chartMouseClicked(ChartMouseEvent event) {
+				if (event.getEntity() instanceof XYItemEntity) {
+					XYItemEntity item = (XYItemEntity) event.getEntity();
+					moveToSeconds(item.getDataset().getXValue(item.getSeriesIndex(), item.getItem()) * 60);
+				}
+			}
+		});
+		strip.timePicked = this::moveToSeconds;
+	}
+
+	private void showPolicy() {
+		JTextArea text = new JTextArea(SpotSecondaryPolicy.description(), 24, 85);
+		text.setEditable(false);
+		text.setLineWrap(true);
+		text.setWrapStyleWord(true);
+		JOptionPane.showMessageDialog(this, new JScrollPane(text), "Calculation policy", JOptionPane.INFORMATION_MESSAGE);
+	}
+
+	void bind(MultiSPOTS parent) {
+		this.parent = parent;
+		acceptedExperiment = parent.expListComboLazy.getSelectedIndex();
+		parent.expListComboLazy.addItemListener(e -> {
+			if (selectingExperiment || e.getStateChange() != ItemEvent.SELECTED) {
+				return;
+			}
+			int now = parent.expListComboLazy.getSelectedIndex();
+			if (now == acceptedExperiment) {
+				return;
+			}
+			if (busy || (reviewDirty && JOptionPane.showConfirmDialog(this,
+					"Discard unsaved review decisions before changing experiment?", "Unsaved review decisions",
+					JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION)) {
+				selectingExperiment = true;
+				parent.expListComboLazy.setSelectedIndex(acceptedExperiment);
+				selectingExperiment = false;
+				return;
+			}
+			acceptedExperiment = now;
+			clearState();
+		});
+	}
+
+	void open() {
+		if (workspace == null || !workspace.isVisible()) {
+			workspace = new IcyFrame("Calculate spot consumption - Calculate / Review / Save", true, true, true, true);
+			workspace.setLayout(new BorderLayout());
+			workspace.add(this);
+			workspace.setSize(1150, 700);
+			workspace.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+			workspace.addFrameListener(new IcyFrameAdapter() {
+				@Override
+				public void icyFrameClosing(IcyFrameEvent e) {
+					if (closing || busy) {
+						return;
+					}
+					if (reviewDirty) {
+						int choice = JOptionPane.showOptionDialog(CalculateSpotConsumptionPanel.this,
+								"Review decisions have not been saved.", "Close calculation", JOptionPane.DEFAULT_OPTION,
+								JOptionPane.QUESTION_MESSAGE, null, new String[] { "Save", "Discard", "Cancel" }, "Cancel");
+						if (choice == 0) {
+							saveNow(() -> closeWorkspace());
+							return;
+						}
+						if (choice != 1) {
+							return;
+						}
+					}
+					closeWorkspace();
+				}
+			});
+			workspace.addToDesktopPane();
+			workspace.center();
+		}
+		workspace.setVisible(true);
+		workspace.requestFocus();
+	}
+
+	private void closeWorkspace() {
+		closing = true;
+		workspace.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+		workspace.close();
+		closing = false;
+	}
+
+	private void clearState() {
+		result = null;
+		loaded = null;
+		experiment = null;
+		decisions.clear();
+		dirty = false;
+		reviewDirty = false;
+		tableModel.setRowCount(0);
+		explanation.setText("");
+		summary.setText("Experiment changed. Calculate from primary measurements.");
+		if (evidenceFrame != null) {
+			evidenceFrame.close();
+		}
+		if (aggregateFrame != null) {
+			aggregateFrame.close();
+		}
+		refreshActions();
+	}
+
+	private void calculateNow() {
+		if (busy || parent == null) {
+			return;
+		}
+		if (reviewDirty && JOptionPane.showConfirmDialog(this,
+				"Recalculate using these inputs and keep the working review decisions? Changed evidence requires revalidation.",
+				"Recalculate", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
+			return;
+		}
+		try {
+			intactPercent.commitEdit();
+			emptyPercent.commitEdit();
+			confirmations.commitEdit();
+			Experiment exp = parent.expListComboLazy.getSelectedItem();
+			if (exp == null || exp.getResultsDirectory() == null) {
+				throw new IllegalArgumentException("Open an experiment first");
+			}
+			List<Source> selected = new ArrayList<>(calculationInputs.getSelectedValuesList());
+			if (selected.isEmpty()) {
+				throw new IllegalArgumentException("Select at least one calculation input");
+			}
+			Settings settings = new Settings(((Number) intactPercent.getValue()).doubleValue() / 100,
+					((Number) emptyPercent.getValue()).doubleValue() / 100,
+					((Number) confirmations.getValue()).intValue());
+			Path results = Paths.get(exp.getResultsDirectory());
+			Path bin = selectedBin(exp, results);
+			Set<Source> requested = new LinkedHashSet<>(selected);
+			requested.addAll(evidenceInputs.getSelectedValuesList());
+			Map<String, Decision> working = new LinkedHashMap<>(decisions);
+			boolean reuseWorking = experiment == exp && result != null;
+			task("Calculating from primary evidence...", () -> {
+				SpotSecondaryInputLoader.Loaded input = SpotSecondaryInputLoader.load(exp, results, bin,
+						new ArrayList<>(requested));
+				if (!reuseWorking) {
+					Result saved = SpotSecondaryStore.read(results);
+					if (saved != null) {
+						working.putAll(saved.decisions);
+					}
+				}
+				Result calculated = SpotSecondaryCalculator.calculate(input.inputs, selected, settings, working);
+				return () -> {
+					experiment = exp;
+					resultsDirectory = results;
+					binDirectory = bin;
+					loaded = input;
+					result = calculated;
+					usedSources = selected;
+					usedSettings = settings;
+					decisions.clear();
+					decisions.putAll(working);
+					dirty = true;
+					refreshRows();
+					if (!input.warnings.isEmpty()) {
+						explanation.setText(String.join("\n", input.warnings));
+					}
+				};
+			});
+		} catch (Exception e) {
+			error(e);
+		}
+	}
+
+	private Path selectedBin(Experiment exp, Path results) {
+		String bin = parent.expListComboLazy.expListBinSubDirectory;
+		if (bin == null || bin.isEmpty()) {
+			bin = exp.getKymosBinFullDirectory();
+		}
+		if (bin == null || bin.isEmpty()) {
+			return null;
+		}
+		Path path = Paths.get(bin);
+		return path.isAbsolute() ? path : results.resolve(path);
+	}
+
+	private void refreshRows() {
+		String selected = selectedName();
+		tableModel.setRowCount(0);
+		if (result == null) {
+			refreshActions();
+			return;
+		}
+		int required = 0;
+		int optional = 0;
+		for (Fraction fraction : result.fractions) {
+			if (fraction.review == Review.REQUIRED) {
+				required++;
+			}
+			if (fraction.review == Review.OPTIONAL) {
+				optional++;
+			}
+			int filter = reviewFilter.getSelectedIndex();
+			if ((filter == 0 && fraction.review != Review.REQUIRED)
+					|| (filter == 1 && fraction.review != Review.OPTIONAL)) {
+				continue;
+			}
+			double last = fraction.consumed.length == 0 ? Double.NaN : fraction.consumed[fraction.consumed.length - 1];
+			Object consumedValue;
+			if (fraction.excluded) {
+				consumedValue = "Excluded";
+			} else if (Double.isFinite(last)) {
+				consumedValue = last;
+			} else {
+				consumedValue = "Unknown";
+			}
+			tableModel.addRow(new Object[] { fraction.spot, fraction.cage, fraction.review, consumedValue,
+					fraction.explanation });
+		}
+		summary.setText(result.fractions.size() + " spots | " + required + " required | " + optional + " optional | "
+				+ saveStatus() + " | " + result.descriptor.policy);
+		if (tableModel.getRowCount() > 0) {
+			int chosen = 0;
+			for (int i = 0; i < tableModel.getRowCount(); i++) {
+				if (Objects.equals(tableModel.getValueAt(i, 0), selected)) {
+					chosen = i;
+				}
+			}
+			int view = reviewTable.convertRowIndexToView(chosen);
+			reviewTable.setRowSelectionInterval(view, view);
+		}
+		refreshActions();
+	}
+
+	private String selectedName() {
+		int row = reviewTable.getSelectedRow();
+		if (row < 0) {
+			return null;
+		}
+		return (String) tableModel.getValueAt(reviewTable.convertRowIndexToModel(row), 0);
+	}
+
+	private Fraction selectedFraction() {
+		if (result == null) {
+			return null;
+		}
+		String name = selectedName();
+		for (Fraction fraction : result.fractions) {
+			if (fraction.spot.equals(name)) {
+				return fraction;
+			}
+		}
+		return null;
+	}
+
+	private Input selectedInput() {
+		if (loaded == null) {
+			return null;
+		}
+		String name = selectedName();
+		for (Input input : loaded.inputs) {
+			if (input.spot.getName().equals(name)) {
+				return input;
+			}
+		}
+		return null;
+	}
+
+	private void selectRow() {
+		Fraction fraction = selectedFraction();
+		explanation.setText(fraction == null ? "" : fraction.explanation);
+		if (fraction != null && evidenceFrame != null && evidenceFrame.isVisible()) {
+			refreshEvidence();
+		}
+		refreshActions();
+	}
+
+	private void applyDecision() {
+		Fraction fraction = selectedFraction();
+		if (fraction == null || busy) {
+			return;
+		}
+		try {
+			DecisionKind kind = (DecisionKind) decisionKind.getSelectedItem();
+			if (kind == DecisionKind.ACCEPT && fraction.review == Review.REQUIRED) {
+				throw new IllegalArgumentException(
+						"Resolve the quantity explicitly, or keep it unknown; approving a missing value cannot make it known");
+			}
+			if (kind == DecisionKind.CONSUMED_FROM) {
+				frame.commitEdit();
+			}
+			int frameIndex = ((Number) frame.getValue()).intValue();
+			double time = kind == DecisionKind.CONSUMED_FROM ? cameraTime(frameIndex) : 0;
+			decisions.put(fraction.spot, new Decision(kind, time, reviewReason(kind, frameIndex, reason.getText()),
+					result.descriptor.inputFingerprint));
+			recalculateDecisions();
+		} catch (Exception e) {
+			error(e);
+		}
+	}
+
+	private void removeDecision() {
+		String name = selectedName();
+		if (name != null && !busy && decisions.remove(name) != null) {
+			recalculateDecisions();
+		}
+	}
+
+	private void recalculateDecisions() {
+		Map<String, Decision> copy = new LinkedHashMap<>(decisions);
+		task("Applying review decisions...", () -> {
+			Result next = SpotSecondaryCalculator.calculate(loaded.inputs, usedSources, usedSettings, copy);
+			return () -> {
+				result = next;
+				dirty = true;
+				reviewDirty = true;
+				refreshRows();
+			};
+		});
+	}
+
+	private void saveNow(Runnable after) {
+		if (result == null || busy) {
+			return;
+		}
+		if (!recipeCurrent()) {
+			summary.setText("Calculate again with the selected inputs and rules before saving.");
+			return;
+		}
+		long unresolved = result.fractions.stream().filter(fraction -> fraction.review == Review.REQUIRED).count();
+		if (unresolved > 0 && JOptionPane.showConfirmDialog(this,
+				unresolved + " spots still require review. Save with unresolved quantities explicitly marked unknown?",
+				"Save secondary measurements", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
+			return;
+		}
+		Result snapshot = result;
+		Path directory = resultsDirectory;
+		task("Saving secondary measurements...", () -> {
+			SpotSecondaryStore.write(directory, snapshot);
+			return () -> {
+				dirty = false;
+				reviewDirty = false;
+				refreshRows();
+				summary.setText(summary.getText() + " | " + SpotSecondaryStore.FILENAME);
+				if (after != null) {
+					after.run();
+				}
+			};
+		});
+	}
+
+	private void showEvidence() {
+		if (result == null || selectedInput() == null || busy) {
+			return;
+		}
+		List<Source> displayed = new ArrayList<>(evidenceInputs.getSelectedValuesList());
+		boolean missing = displayed.stream().anyMatch(source -> !selectedInput().primary.containsKey(source));
+		if (missing) {
+			Set<Source> requested = new LinkedHashSet<>(usedSources);
+			requested.addAll(displayed);
+			task("Loading display evidence; calculation is unchanged...", () -> {
+				SpotSecondaryInputLoader.Loaded more = SpotSecondaryInputLoader.load(experiment, resultsDirectory,
+						binDirectory, new ArrayList<>(requested));
+				return () -> {
+					loaded = more;
+					openEvidenceFrame();
+				};
+			});
+		} else {
+			openEvidenceFrame();
+		}
+	}
+
+	private void openEvidenceFrame() {
+		if (evidenceFrame == null || !evidenceFrame.isVisible()) {
+			evidenceFrame = new IcyFrame("Spot evidence - curves, kymograph and fraction", true, true, true, true);
+			evidenceFrame.setLayout(new BorderLayout());
+			JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, evidenceChart, strip);
+			split.setResizeWeight(.8);
+			evidenceFrame.add(split);
+			evidenceFrame.setSize(1050, 780);
+			evidenceFrame.addToDesktopPane();
+			evidenceFrame.center();
+		}
+		refreshEvidence();
+		evidenceFrame.setVisible(true);
+		evidenceFrame.requestFocus();
+	}
+
+	private void refreshEvidence() {
+		Input input = selectedInput();
+		Fraction fraction = selectedFraction();
+		if (input == null || fraction == null) {
+			return;
+		}
+		Range zoom = evidenceChart.getChart() == null ? null
+				: evidenceChart.getChart().getXYPlot().getDomainAxis().getRange();
+		JFreeChart chart = SpotSecondaryCharts.evidence(input, evidenceInputs.getSelectedValuesList(), result.descriptor,
+				fraction);
+		chart.addProgressListener(event -> {
+			if (event.getType() == ChartProgressEvent.DRAWING_FINISHED) {
+				strip.repaint();
+			}
+		});
+		evidenceChart.setChart(chart);
+		if (zoom != null) {
+			chart.getXYPlot().getDomainAxis().setRange(zoom);
+		}
+		strip.show(loaded.strips.get(fraction.spot), loaded.stripTimes.get(fraction.spot));
+		moveToSeconds(firstRelevantTime(fraction));
+	}
+
+	private static double firstRelevantTime(Fraction fraction) {
+		for (int i = 0; i < fraction.times.length; i++) {
+			if ((fraction.flags[i] & (SpotSecondaryMeasurements.UNKNOWN | SpotSecondaryMeasurements.CONFLICT)) != 0) {
+				return fraction.times[i];
+			}
+		}
+		return fraction.times.length == 0 ? 0 : fraction.times[0];
+	}
+
+	private void showAggregates() {
+		if (result == null) {
+			return;
+		}
+		aggregateChart.setChart(SpotSecondaryCharts.aggregates(result.aggregates,
+				"Consumed quantity - complete sum, supported subtotal and bounds"));
+		if (aggregateFrame == null || !aggregateFrame.isVisible()) {
+			aggregateFrame = new IcyFrame("Secondary aggregate measurements", true, true, true, true);
+			aggregateFrame.setLayout(new BorderLayout());
+			aggregateFrame.add(aggregateChart);
+			aggregateFrame.setSize(1050, 650);
+			aggregateFrame.addToDesktopPane();
+			aggregateFrame.center();
+		}
+		aggregateFrame.setVisible(true);
+		aggregateFrame.requestFocus();
+	}
+
+	private double[] cameraClock() {
+		if (loaded != null) {
+			for (Input input : loaded.inputs) {
+				for (Map.Entry<Source, SpotMethodResult> entry : input.primary.entrySet()) {
+					if (entry.getKey().method == SpotMeasurementMethod.FILTER) {
+						return entry.getValue().getTimesSeconds();
+					}
+				}
+			}
+		}
+		long[] times = experiment == null ? null : experiment.getCamImages_ms();
+		if (times == null) {
+			return new double[0];
+		}
+		double[] seconds = new double[times.length];
+		for (int i = 0; i < times.length; i++) {
+			seconds[i] = times[i] / 1000.0;
+		}
+		return seconds;
+	}
+
+	private double cameraTime(int image) {
+		double[] clock = cameraClock();
+		if (image < 0 || image >= clock.length) {
+			throw new IllegalArgumentException("Choose a frame on the recorded camera clock");
+		}
+		return clock[image];
+	}
+
+	private void goToFrame() {
+		try {
+			moveToSeconds(cameraTime(((Number) frame.getValue()).intValue()));
+		} catch (Exception e) {
+			error(e);
+		}
+	}
+
+	private void moveToSeconds(double seconds) {
+		if (experiment == null || selectedName() == null) {
+			return;
+		}
+		double[] clock = cameraClock();
+		if (clock.length == 0) {
+			return;
+		}
+		int best = 0;
+		for (int i = 1; i < clock.length; i++) {
+			if (Math.abs(clock[i] - seconds) < Math.abs(clock[best] - seconds)) {
+				best = i;
+			}
+		}
+		frame.setValue(best);
+		Spot actual = experiment.getSpots().findSpotByName(selectedName());
+		if (actual != null) {
+			actual.setSpotCamDataT(best);
+			SpotChartRoiFocus.moveViewerToSpotTAndSelectRoi(experiment.getSeqCamData(), actual);
+			if (parent != null && parent.dlgSpots != null) {
+				parent.dlgSpots.onMeasureChartSpotClicked(actual);
+			}
+		}
+	}
+
+	private interface Work {
+		Runnable run() throws Exception;
+	}
+
+	private void task(String message, Work work) {
+		busy = true;
+		summary.setText(message);
+		refreshActions();
+		new SwingWorker<Runnable, Void>() {
+			@Override
+			protected Runnable doInBackground() throws Exception {
+				return work.run();
+			}
+
+			@Override
+			protected void done() {
+				busy = false;
+				try {
+					get().run();
+				} catch (Exception e) {
+					error(e.getCause() == null ? e : e.getCause());
+				}
+				refreshActions();
+			}
+		}.execute();
+	}
+
+	private void refreshActions() {
+		calculate.setEnabled(!busy);
+		save.setEnabled(!busy && result != null && dirty && recipeCurrent());
+		boolean selected = !busy && selectedFraction() != null;
+		inspect.setEnabled(selected);
+		evidence.setEnabled(selected);
+		apply.setEnabled(selected && recipeCurrent());
+		clearDecision.setEnabled(selected && recipeCurrent());
+		aggregates.setEnabled(!busy && result != null);
+		calculationInputs.setEnabled(!busy);
+		evidenceInputs.setEnabled(!busy);
+	}
+
+	private boolean recipeCurrent() {
+		if (result == null) {
+			return true;
+		}
+		return usedSources.equals(calculationInputs.getSelectedValuesList())
+				&& usedSettings.intactRatio == ((Number) intactPercent.getValue()).doubleValue() / 100
+				&& usedSettings.emptyRatio == ((Number) emptyPercent.getValue()).doubleValue() / 100
+				&& usedSettings.confirmations == ((Number) confirmations.getValue()).intValue();
+	}
+
+	private String saveStatus() {
+		if (reviewDirty) {
+			return "Unsaved review decisions";
+		}
+		if (dirty) {
+			return "Calculated (not saved)";
+		}
+		return "Saved";
+	}
+
+	private void recipeChanged() {
+		if (result != null && !busy) {
+			if (recipeCurrent()) {
+				summary.setText("Calculated recipe restored. " + saveStatus() + ".");
+			} else {
+				summary.setText("Calculation inputs or rules changed. Calculate again before saving or applying decisions.");
+			}
+		}
+		refreshActions();
+	}
+
+	private void error(Throwable e) {
+		summary.setText(e.getMessage() == null ? e.toString() : e.getMessage());
+	}
+
+	static String reviewReason(DecisionKind kind, int frameIndex, String enteredReason) {
+		if (enteredReason != null && !enteredReason.trim().isEmpty()) {
+			return enteredReason.trim();
+		}
+		String text = decisionLabel(kind);
+		if (kind == DecisionKind.CONSUMED_FROM) {
+			text += " (first consumed camera frame: " + frameIndex + "; T starts at 0)";
+		}
+		return text;
+	}
+
+	static String decisionLabel(DecisionKind kind) {
+		switch (kind) {
+		case ACCEPT:
+			return "Accept supported proposal";
+		case INTACT:
+			return "No consumption throughout";
+		case CONSUMED_FROM:
+			return "Zero before this frame, then fully consumed";
+		case EXCLUDE:
+			return "Exclude failed deposit";
+		default:
+			return "Keep unresolved values unknown";
+		}
+	}
+
+	private static Source[] catalog() {
+		return new Source[] { SpotSecondaryInputLoader.FILTER, SpotSecondaryInputLoader.KYMO,
+				new Source(SpotMeasurementMethod.FILTER, "fly_pixel_excluded_signal"),
+				new Source(SpotMeasurementMethod.COLOR, "grey_signal"),
+				new Source(SpotMeasurementMethod.COLOR, "selected_area"),
+				new Source(SpotMeasurementMethod.VERTICAL_LINE, "color_integral"),
+				new Source(SpotMeasurementMethod.VERTICAL_LINE, "green_height"),
+				new Source(SpotMeasurementMethod.X_LINES, "signal_fraction"),
+				new Source(SpotMeasurementMethod.RIM_LINES, "signal_fraction") };
+	}
+
+	/** Timestamp-mapped strip sharing the evidence chart's plot bounds and time range. */
+	static final class StripView extends JComponent {
+		private static final long serialVersionUID = 1L;
+		private final ChartPanel chart;
+		BufferedImage image;
+		double[] times;
+		DoubleConsumer timePicked;
+		private int pressX;
+		private Range pressedRange;
+		private boolean dragged;
+
+		StripView(ChartPanel chart) {
+			this.chart = chart;
+			setOpaque(true);
+			setBackground(Color.WHITE);
+			addMouseWheelListener(e -> {
+				Rectangle2D area = plotArea();
+				if (!insidePlot(e.getX(), area)) {
+					return;
+				}
+				XYPlot plot = chart.getChart().getXYPlot();
+				double anchor = plot.getDomainAxis().java2DToValue(e.getX(), area, plot.getDomainAxisEdge());
+				double factor = Math.pow(1.25, e.getWheelRotation());
+				Range range = plot.getDomainAxis().getRange();
+				plot.getDomainAxis().setRange(anchor + (range.getLowerBound() - anchor) * factor,
+						anchor + (range.getUpperBound() - anchor) * factor);
+				repaint();
+			});
+			MouseAdapter mouse = new MouseAdapter() {
+				@Override
+				public void mousePressed(MouseEvent e) {
+					pressedRange = null;
+					dragged = false;
+					if (SwingUtilities.isLeftMouseButton(e) && insidePlot(e.getX(), plotArea())) {
+						pressX = e.getX();
+						pressedRange = chart.getChart().getXYPlot().getDomainAxis().getRange();
+					}
+				}
+
+				@Override
+				public void mouseDragged(MouseEvent e) {
+					Rectangle2D area = plotArea();
+					if (pressedRange == null || area.getWidth() <= 0) {
+						return;
+					}
+					if (Math.abs(e.getX() - pressX) > 3) {
+						dragged = true;
+					}
+					if (!dragged) {
+						return;
+					}
+					double offset = (pressX - e.getX()) * pressedRange.getLength() / area.getWidth();
+					if (chart.getChart().getXYPlot().getDomainAxis().isInverted()) {
+						offset = -offset;
+					}
+					chart.getChart().getXYPlot().getDomainAxis().setRange(pressedRange.getLowerBound() + offset,
+							pressedRange.getUpperBound() + offset);
+					repaint();
+				}
+
+				@Override
+				public void mouseReleased(MouseEvent e) {
+					pressedRange = null;
+				}
+
+				@Override
+				public void mouseClicked(MouseEvent e) {
+					int column = columnAt(e.getX());
+					if (!dragged && SwingUtilities.isLeftMouseButton(e) && column >= 0 && timePicked != null) {
+						timePicked.accept(times[column]);
+					}
+				}
+			};
+			addMouseListener(mouse);
+			addMouseMotionListener(mouse);
+			setToolTipText("Shared elapsed-time axis. Mouse wheel: zoom; drag: pan; click: synchronize camera to this column");
+		}
+
+		void show(BufferedImage image, double[] times) {
+			this.image = image;
+			this.times = times;
+			repaint();
+		}
+
+		@Override
+		public Dimension getPreferredSize() {
+			return new Dimension(400, 140);
+		}
+
+		Rectangle2D plotArea() {
+			if (chart.getChart() == null) {
+				return new Rectangle2D.Double();
+			}
+			PlotRenderingInfo info = chart.getChartRenderingInfo().getPlotInfo();
+			// Use the last curve's actual data area, excluding both left and right value axes.
+			if (info.getSubplotCount() > 0) {
+				info = info.getSubplotInfo(info.getSubplotCount() - 1);
+			}
+			Rectangle2D data = info.getDataArea();
+			if (data == null) {
+				return new Rectangle2D.Double();
+			}
+			Point origin = SwingUtilities.convertPoint(chart, 0, 0, this);
+			return new Rectangle2D.Double(origin.x + chart.getInsets().left + data.getX() * chart.getScaleX(), 0,
+					data.getWidth() * chart.getScaleX(), getHeight());
+		}
+
+		private boolean insidePlot(double x, Rectangle2D area) {
+			return area.getWidth() > 0 && x >= area.getMinX() && x <= area.getMaxX();
+		}
+
+		private int columnCount() {
+			return image == null || times == null ? 0 : Math.min(image.getWidth(), times.length);
+		}
+
+		private double boundarySeconds(int edge) {
+			int count = columnCount();
+			if (count == 1) {
+				return times[0] + (edge == 0 ? -.5 : .5);
+			}
+			if (edge == 0) {
+				return times[0] - (times[1] - times[0]) / 2;
+			}
+			if (edge == count) {
+				return times[count - 1] + (times[count - 1] - times[count - 2]) / 2;
+			}
+			return times[edge - 1] + (times[edge] - times[edge - 1]) / 2;
+		}
+
+		int columnAt(double x) {
+			Rectangle2D area = plotArea();
+			int count = columnCount();
+			if (count == 0 || !insidePlot(x, area)) {
+				return -1;
+			}
+			XYPlot plot = chart.getChart().getXYPlot();
+			double seconds = 60 * plot.getDomainAxis().java2DToValue(x, area, plot.getDomainAxisEdge());
+			if (seconds < boundarySeconds(0) || seconds > boundarySeconds(count)) {
+				return -1;
+			}
+			int found = Arrays.binarySearch(times, 0, count, seconds);
+			if (found >= 0) {
+				return found;
+			}
+			int right = -found - 1;
+			if (right == 0) {
+				return 0;
+			}
+			if (right == count) {
+				return count - 1;
+			}
+			return seconds < boundarySeconds(right) ? right - 1 : right;
+		}
+
+		@Override
+		protected void paintComponent(Graphics g) {
+			super.paintComponent(g);
+			g.setColor(getBackground());
+			g.fillRect(0, 0, getWidth(), getHeight());
+			if (columnCount() == 0) {
+				g.setColor(Color.DARK_GRAY);
+				g.drawString("No spatial kymograph evidence loaded for this spot.", 10, 25);
+				return;
+			}
+			Rectangle2D area = plotArea();
+			if (area.getWidth() <= 0 || area.getHeight() <= 0) {
+				return;
+			}
+			XYPlot plot = chart.getChart().getXYPlot();
+			Graphics2D aligned = (Graphics2D) g.create();
+			try {
+				aligned.clip(area);
+				for (int column = 0; column < columnCount(); column++) {
+					int left = (int) Math.round(plot.getDomainAxis().valueToJava2D(boundarySeconds(column) / 60, area,
+							plot.getDomainAxisEdge()));
+					int right = (int) Math.round(plot.getDomainAxis().valueToJava2D(boundarySeconds(column + 1) / 60,
+							area, plot.getDomainAxisEdge()));
+					if (Math.max(left, right) < area.getMinX() || Math.min(left, right) > area.getMaxX()) {
+						continue;
+					}
+					aligned.drawImage(image, left, 0, right, getHeight(), column, 0, column + 1, image.getHeight(),
+							null);
+				}
+			} finally {
+				aligned.dispose();
+			}
+		}
+	}
+}

@@ -22,7 +22,7 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 public class CalculateSpotFractionsPanelTest {
     @Test public void calculationAndDisplaySourcesAreIndependentAndSupportMoreThanTwoInputs() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            _DlgCalculateFractions_ panel = new _DlgCalculateFractions_();
+            CalculateSpotConsumptionPanel panel = new CalculateSpotConsumptionPanel();
             panel.calculationInputs.setSelectedIndices(new int[] {0, 1, 3});
             panel.evidenceInputs.setSelectedIndex(2);
             assertEquals(3, panel.calculationInputs.getSelectedValuesList().size());
@@ -34,28 +34,28 @@ public class CalculateSpotFractionsPanelTest {
     }
     @Test public void workflowHasNoChartsOrLoadSaveTabsAndCannotSaveBeforeCalculation() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            _DlgCalculateFractions_ panel = new _DlgCalculateFractions_();
+            CalculateSpotConsumptionPanel panel = new CalculateSpotConsumptionPanel();
             assertFalse(panel.save.isEnabled()); assertFalse(panel.inspect.isEnabled());
             assertEquals("1. Calculate", panel.calculate.getText()); assertEquals("2. Review selected", panel.inspect.getText());
             assertEquals("3. Save", panel.save.getText()); assertFalse(containsTabs(panel));
             assertEquals(Arrays.asList("Required", "Optional", "All spots"), Arrays.asList(
                     panel.reviewFilter.getItemAt(0), panel.reviewFilter.getItemAt(1), panel.reviewFilter.getItemAt(2)));
-            assertTrue(_DlgCalculateFractions_.decisionLabel(DecisionKind.KEEP_UNKNOWN).contains("unknown"));
+            assertTrue(CalculateSpotConsumptionPanel.decisionLabel(DecisionKind.KEEP_UNKNOWN).contains("unknown"));
         });
     }
     @Test public void blankReviewReasonsProduceValidDecisionsWithoutTyping() {
         for (DecisionKind kind : DecisionKind.values()) {
-            String reason = _DlgCalculateFractions_.reviewReason(kind, 349, "   ");
+            String reason = CalculateSpotConsumptionPanel.reviewReason(kind, 349, "   ");
             Decision decision = new Decision(kind, kind == DecisionKind.CONSUMED_FROM ? 6980 : 0, reason, "inputs");
-            assertTrue(decision.reason.startsWith(_DlgCalculateFractions_.decisionLabel(kind)));
+            assertTrue(decision.reason.startsWith(CalculateSpotConsumptionPanel.decisionLabel(kind)));
             if (kind == DecisionKind.CONSUMED_FROM) {
                 assertTrue(decision.reason.contains("frame: 349"));
                 assertTrue(decision.reason.contains("T starts at 0"));
             } else assertFalse(decision.reason.contains("349"));
         }
-        assertTrue(_DlgCalculateFractions_.reviewReason(DecisionKind.CONSUMED_FROM, 350, "").contains("frame: 350"));
+        assertTrue(CalculateSpotConsumptionPanel.reviewReason(DecisionKind.CONSUMED_FROM, 350, "").contains("frame: 350"));
         assertEquals("Visual inspection confirms the transition",
-                _DlgCalculateFractions_.reviewReason(DecisionKind.CONSUMED_FROM, 349, "  Visual inspection confirms the transition  "));
+                CalculateSpotConsumptionPanel.reviewReason(DecisionKind.CONSUMED_FROM, 349, "  Visual inspection confirms the transition  "));
     }
     @Test public void kymographUsesChartPlotBoundsAndRecordedTimesAfterResizeAndZoom() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
@@ -68,7 +68,7 @@ public class CalculateSpotFractionsPanelTest {
                 combined.add(subplot);
             }
             ChartPanel chart = new ChartPanel(new JFreeChart(combined));
-            _DlgCalculateFractions_.StripView strip = new _DlgCalculateFractions_.StripView(chart);
+            CalculateSpotConsumptionPanel.StripView strip = new CalculateSpotConsumptionPanel.StripView(chart);
             JPanel container = new JPanel(new BorderLayout());
             container.add(chart, BorderLayout.CENTER); container.add(strip, BorderLayout.SOUTH);
             BufferedImage source = new BufferedImage(3, 1, BufferedImage.TYPE_INT_RGB);
