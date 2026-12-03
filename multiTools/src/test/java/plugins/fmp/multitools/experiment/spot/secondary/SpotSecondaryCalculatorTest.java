@@ -53,6 +53,39 @@ public class SpotSecondaryCalculatorTest {
         assertEquals(Review.OPTIONAL, f.review);
         assertTrue(Arrays.stream(f.flags).anyMatch(v -> (v & SpotSecondaryMeasurements.PARTIAL_VISIBILITY) != 0));
     }
+    @Test public void anEmptyCenterLineCannotConfirmLossWhileTheFullSpotIsMasked() {
+        double[] a = fill(20, 100);
+        Arrays.fill(a, 10, 20, 0);
+        int[] flags = new int[20];
+        Arrays.fill(flags, 10, 20, SpotSampleFlags.OCCLUDED);
+        double[] fly = new double[20];
+        Arrays.fill(fly, 10, 20, 30);
+        Fraction f = calculate(input("masked full spot", filter(a, flags, fly),
+                blue(a, clock(20, 20), fill(20, 1)))).fractions.get(0);
+        assertEquals(Review.REQUIRED, f.review);
+        assertTrue(Double.isNaN(f.consumed[19]));
+        assertTrue(f.explanation.contains("requires a clear full-spot measurement"));
+    }
+    @Test public void aLineOnlyCalculationCanInferFullConsumption() {
+        double[] a = fill(20, 100);
+        Arrays.fill(a, 10, 20, 0);
+        Input input = input("line only", null, blue(a, clock(20, 20), fill(20, 1)));
+        Fraction f = SpotSecondaryCalculator.calculate(Collections.singletonList(input),
+                Collections.singletonList(KYMO), Settings.defaults(), Collections.emptyMap()).fractions.get(0);
+        assertEquals(1, f.consumed[19], 0);
+        assertEquals(Review.RESOLVED, f.review);
+        assertTrue(f.explanation.contains("inferred from the sampled lines"));
+    }
+    @Test public void aClearCenterLineAndRemainingFullSpotSignalHaveASpecificReviewReason() {
+        double[] center = fill(20, 100), fullSpot = fill(20, 100);
+        Arrays.fill(center, 10, 20, 0);
+        Arrays.fill(fullSpot, 10, 20, 40);
+        Fraction f = calculate(input("off-center remnant", filter(fullSpot, new int[20], new double[20]),
+                blue(center, clock(20, 20), fill(20, 1)))).fractions.get(0);
+        assertEquals(Review.REQUIRED, f.review);
+        assertTrue(Double.isNaN(f.consumed[19]));
+        assertTrue(f.explanation.contains("center line looked empty, while the full spot still showed deposit signal"));
+    }
     @Test public void repeatedShortCrossingsAreNotFeedingAndDoNotChangePrimaryValues() {
         double[] a = fill(20, 100), fly = new double[20];
         for (int i : new int[] {4, 8, 12, 16}) { a[i] = 20; fly[i] = 3; }

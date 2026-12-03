@@ -11,7 +11,7 @@ public final class SpotSecondaryPolicy {
                 + "4. For blue/cyan kymographs, an initial spatial footprint separates blue material from dark insect rows. Ring-shaped footprints are allowed.\n"
                 + "5. Stable peer medians can remove common illumination changes when at least five stable spots support the estimate.\n"
                 + "6. A low observation with insect evidence is masked, not automatically consumed. Visible blue portions can support an estimated intact state.\n"
-                + "7. Full loss needs repeated clear empty observations after an intact observation. Consumed spots stay consumed through later masking.\n"
+                + "7. Full loss needs repeated clear empty observations after an intact observation. When a full-spot input (image filter or color selection) is selected, it must support the empty call. With only line inputs selected, the calculation can infer full loss from the sampled lines, which may miss remnants elsewhere in the spot. Consumed spots stay consumed through later masking.\n"
                 + "8. Matching states bridge masking regardless of gap duration. Different states bound a feeding interval; the fraction within that interval stays unknown.\n"
                 + "9. A completely hidden ending, persistent partial quantity, absent input or persistent contradictory evidence needs review. Brief disagreement can be bridged only if the participating sources reconverge. Timing-only uncertainty is optional.\n"
                 + "10. New blue color outside the original footprint is excluded from food evidence. Reappearing color after established consumption is flagged.\n"

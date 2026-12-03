@@ -7,10 +7,10 @@ import plugins.fmp.multitools.experiment.spot.measurement.*;
 /** One common secondary representation, independent of the number or identity of primary inputs. */
 public final class SpotSecondaryMeasurements {
     private SpotSecondaryMeasurements() { }
-    public static final String POLICY = "deposit-state-v1";
+    public static final String POLICY = "deposit-state-v3";
     public static final int OBSERVED = 1, INFERRED = 2, USER = 4, UNKNOWN = 8, CONFLICT = 16, PARTIAL_VISIBILITY = 32;
     public enum Review { REQUIRED, OPTIONAL, RESOLVED }
-    public enum DecisionKind { ACCEPT, INTACT, CONSUMED_FROM, EXCLUDE, KEEP_UNKNOWN }
+    public enum DecisionKind { ACCEPT, INTACT, CONSUMED_FROM, EXCLUDE, KEEP_UNKNOWN, MANUAL_PLATEAU }
 
     public static final class Source {
         public final SpotMeasurementMethod method;
@@ -59,12 +59,24 @@ public final class SpotSecondaryMeasurements {
     public static final class Decision {
         public final DecisionKind kind;
         public final double timeSeconds;
+        public final double remainingFraction, endTimeSeconds;
         public final String reason, fingerprint;
         public Decision(DecisionKind kind, double timeSeconds, String reason, String fingerprint) {
+            this(kind, timeSeconds, reason, fingerprint, Double.NaN, Double.NaN);
+        }
+        public Decision(DecisionKind kind, double timeSeconds, String reason, String fingerprint,
+                double remainingFraction, double endTimeSeconds) {
             if (!Double.isFinite(timeSeconds) || timeSeconds < 0 || reason == null || reason.trim().isEmpty())
                 throw new IllegalArgumentException("A decision requires a valid time and an explanation");
+            if (kind == DecisionKind.MANUAL_PLATEAU
+                    ? !(remainingFraction >= 0 && remainingFraction <= 1 && Double.isFinite(endTimeSeconds)
+                            && endTimeSeconds >= timeSeconds)
+                    : !Double.isNaN(remainingFraction) || !Double.isNaN(endTimeSeconds))
+                throw new IllegalArgumentException("A manual plateau requires a remaining fraction between 0 and 1 and a valid time interval");
             this.kind = Objects.requireNonNull(kind); this.timeSeconds = timeSeconds; this.reason = reason;
             this.fingerprint = Objects.requireNonNull(fingerprint);
+            this.remainingFraction = remainingFraction;
+            this.endTimeSeconds = endTimeSeconds;
         }
     }
     public static final class Input {

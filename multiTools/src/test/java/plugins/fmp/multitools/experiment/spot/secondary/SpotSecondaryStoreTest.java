@@ -41,6 +41,31 @@ public class SpotSecondaryStoreTest {
         Files.write(file, changed.getBytes(StandardCharsets.UTF_8));
         try { SpotSecondaryStore.read(directory); fail("Stored aggregates must equal their member sum"); } catch (java.io.IOException expected) { }
     }
+    @Test public void manualPlateauRoundTripsAndOnlyAffectsTheSelectedInterval() throws Exception {
+        Path directory = folder.getRoot().toPath();
+        Input input = input("remnant", filter(fill(20, 100), new int[20], new double[20]), null);
+        List<Source> sources = Collections.singletonList(FILTER);
+        List<Input> inputs = Collections.singletonList(input);
+        Result baseline = SpotSecondaryCalculator.calculate(inputs, sources, Settings.defaults(), Collections.emptyMap());
+        Decision decision = new Decision(DecisionKind.MANUAL_PLATEAU, 100, "Visible blue remnant",
+                baseline.descriptor.inputFingerprint, .1, 200);
+        Result reviewed = SpotSecondaryCalculator.calculate(inputs, sources, Settings.defaults(),
+                Collections.singletonMap("remnant", decision));
+        SpotSecondaryStore.write(directory, reviewed);
+        Result loaded = SpotSecondaryStore.read(directory);
+        Decision saved = loaded.decisions.get("remnant");
+        assertEquals(.1, saved.remainingFraction, 0);
+        assertEquals(100, saved.timeSeconds, 0);
+        assertEquals(200, saved.endTimeSeconds, 0);
+        assertEquals("Visible blue remnant", saved.reason);
+        Fraction fraction = loaded.fractions.get(0);
+        assertEquals(0, fraction.consumed[4], 0);
+        assertEquals(.9, fraction.consumed[5], 0);
+        assertEquals(.9, fraction.consumed[10], 0);
+        assertEquals(0, fraction.consumed[11], 0);
+        assertEquals(SpotSecondaryMeasurements.USER, fraction.flags[5]);
+        assertEquals(.9, loaded.aggregates.get(0).consumed[10], 0);
+    }
     @Test public void changedPrimaryArtifactsPreventSavingAnOutdatedCalculation() throws Exception {
         Path directory = folder.getRoot().toPath(), primary = directory.resolve("primary.csv");
         Files.write(primary, new byte[] {1, 2, 3});

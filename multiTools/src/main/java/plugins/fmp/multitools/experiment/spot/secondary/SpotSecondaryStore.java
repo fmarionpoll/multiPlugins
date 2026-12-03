@@ -25,7 +25,12 @@ public final class SpotSecondaryStore {
                 for (Map.Entry<String, String> a : d.artifacts.entrySet()) out.printRecord("ARTIFACT", a.getKey(), a.getValue());
                 out.printRecord("END_DESCRIPTOR");
                 for (Map.Entry<String, Decision> entry : result.decisions.entrySet()) {
-                    Decision v = entry.getValue(); out.printRecord("DECISION", entry.getKey(), v.kind, v.timeSeconds, v.reason, v.fingerprint);
+                    Decision v = entry.getValue();
+                    if (v.kind == DecisionKind.MANUAL_PLATEAU)
+                        out.printRecord("DECISION", entry.getKey(), v.kind, v.timeSeconds, v.reason, v.fingerprint,
+                                v.remainingFraction, v.endTimeSeconds);
+                    else
+                        out.printRecord("DECISION", entry.getKey(), v.kind, v.timeSeconds, v.reason, v.fingerprint);
                 }
                 for (Fraction f : result.fractions) {
                     out.printRecord("FRACTION", f.spot, f.cage, f.stimulus, f.concentration, f.descriptorId, f.review, f.excluded, f.explanation);
@@ -70,8 +75,12 @@ public final class SpotSecondaryStore {
             Map<String, Decision> decisions = new LinkedHashMap<>(); List<Fraction> fractions = new ArrayList<>();
             Set<String> names = new HashSet<>(); row = next(it);
             while (row.get(0).equals("DECISION")) {
-                require(row, "DECISION", 6);
-                if (decisions.put(row.get(1), new Decision(DecisionKind.valueOf(row.get(2)), Double.parseDouble(row.get(3)), row.get(4), row.get(5))) != null)
+                if (row.size() < 3) throw new IOException("Incomplete review decision");
+                DecisionKind kind = DecisionKind.valueOf(row.get(2));
+                require(row, "DECISION", kind == DecisionKind.MANUAL_PLATEAU ? 8 : 6);
+                double remaining = kind == DecisionKind.MANUAL_PLATEAU ? Double.parseDouble(row.get(6)) : Double.NaN;
+                double end = kind == DecisionKind.MANUAL_PLATEAU ? Double.parseDouble(row.get(7)) : Double.NaN;
+                if (decisions.put(row.get(1), new Decision(kind, Double.parseDouble(row.get(3)), row.get(4), row.get(5), remaining, end)) != null)
                     throw new IOException("Duplicate review decision");
                 row = next(it);
             }
