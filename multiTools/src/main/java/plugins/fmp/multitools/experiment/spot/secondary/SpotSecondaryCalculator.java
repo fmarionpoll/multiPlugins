@@ -231,13 +231,22 @@ public final class SpotSecondaryCalculator {
             } else if (decision.kind == DecisionKind.KEEP_UNKNOWN) {
                 for (int i = 0; i < n; i++) if (!Double.isFinite(values[i])) flags[i] |= USER;
                 review = Review.RESOLVED;
-            } else if (decision.kind == DecisionKind.MANUAL_PLATEAU) {
-                for (int i = 0; i < n; i++) if (times[i] >= decision.timeSeconds && times[i] <= decision.endTimeSeconds) {
-                    values[i] = lower[i] = upper[i] = 1 - decision.remainingFraction;
-                    flags[i] = USER;
-                    masks[i] = 0;
+            } else if (decision.kind == DecisionKind.MANUAL_PLATEAU || decision.kind == DecisionKind.MANUAL_INTERVALS) {
+                List<ManualInterval> intervals = decision.kind == DecisionKind.MANUAL_INTERVALS ? decision.intervals
+                        : Collections.singletonList(new ManualInterval(decision.timeSeconds, decision.endTimeSeconds,
+                                1 - decision.remainingFraction));
+                boolean coversEnding = false;
+                for (ManualInterval interval : intervals) {
+                    int first = Arrays.binarySearch(times, interval.start);
+                    if (first < 0) first = -first - 1;
+                    for (int i = first; i < n && times[i] <= interval.end; i++) {
+                        values[i] = lower[i] = upper[i] = interval.consumed;
+                        flags[i] = USER;
+                        masks[i] = 0;
+                        coversEnding |= i == n - 1;
+                    }
                 }
-                if (n > 0 && times[n - 1] >= decision.timeSeconds && times[n - 1] <= decision.endTimeSeconds) {
+                if (coversEnding) {
                     review = allKnown(values) ? Review.RESOLVED : Review.OPTIONAL;
                 }
             } else {

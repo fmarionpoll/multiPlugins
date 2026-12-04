@@ -30,13 +30,19 @@ public final class SpotSecondaryStore {
                     if (v.kind == DecisionKind.MANUAL_PLATEAU)
                         out.printRecord("DECISION", entry.getKey(), v.kind, v.timeSeconds, v.reason, v.fingerprint,
                                 v.remainingFraction, v.endTimeSeconds);
+                    else if (v.kind == DecisionKind.MANUAL_INTERVALS)
+                        out.printRecord("DECISION", entry.getKey(), v.kind, v.timeSeconds, v.reason, v.fingerprint,
+                                encodeIntervals(v.intervals));
                     else
                         out.printRecord("DECISION", entry.getKey(), v.kind, v.timeSeconds, v.reason, v.fingerprint);
                 }
                 for (ArchivedDecision entry : result.decisionHistory) {
                     Decision v = entry.decision;
-                    out.printRecord("ARCHIVED_DECISION", entry.spot, v.kind, v.timeSeconds, v.reason, v.fingerprint,
-                            v.remainingFraction, v.endTimeSeconds, entry.archivedAt, entry.removed ? "REMOVED" : "REPLACED");
+                    List<Object> row = new ArrayList<>(Arrays.asList("ARCHIVED_DECISION", entry.spot, v.kind, v.timeSeconds,
+                            v.reason, v.fingerprint, v.remainingFraction, v.endTimeSeconds, entry.archivedAt,
+                            entry.removed ? "REMOVED" : "REPLACED"));
+                    if (v.kind == DecisionKind.MANUAL_INTERVALS) row.add(encodeIntervals(v.intervals));
+                    out.printRecord(row);
                 }
                 for (Fraction f : result.fractions) {
                     out.printRecord("FRACTION", f.spot, f.cage, f.stimulus, f.concentration, f.descriptorId, f.review, f.excluded, f.explanation);
@@ -83,19 +89,24 @@ public final class SpotSecondaryStore {
             while (row.get(0).equals("DECISION")) {
                 if (row.size() < 3) throw new IOException("Incomplete review decision");
                 DecisionKind kind = DecisionKind.valueOf(row.get(2));
-                require(row, "DECISION", kind == DecisionKind.MANUAL_PLATEAU ? 8 : 6);
+                require(row, "DECISION", kind == DecisionKind.MANUAL_PLATEAU ? 8 : kind == DecisionKind.MANUAL_INTERVALS ? 7 : 6);
                 double remaining = kind == DecisionKind.MANUAL_PLATEAU ? Double.parseDouble(row.get(6)) : Double.NaN;
                 double end = kind == DecisionKind.MANUAL_PLATEAU ? Double.parseDouble(row.get(7)) : Double.NaN;
-                if (decisions.put(row.get(1), new Decision(kind, Double.parseDouble(row.get(3)), row.get(4), row.get(5), remaining, end)) != null)
+                Decision decision = kind == DecisionKind.MANUAL_INTERVALS ? decodeIntervals(row, 6)
+                        : new Decision(kind, Double.parseDouble(row.get(3)), row.get(4), row.get(5), remaining, end);
+                if (decisions.put(row.get(1), decision) != null)
                     throw new IOException("Duplicate review decision");
                 row = next(it);
             }
             List<ArchivedDecision> history = new ArrayList<>();
             while (row.get(0).equals("ARCHIVED_DECISION")) {
-                require(row, "ARCHIVED_DECISION", 10);
+                if (row.size() < 3) throw new IOException("Incomplete archived decision");
+                DecisionKind kind = DecisionKind.valueOf(row.get(2));
+                require(row, "ARCHIVED_DECISION", kind == DecisionKind.MANUAL_INTERVALS ? 11 : 10);
                 String action = row.get(9);
                 if (!action.equals("REMOVED") && !action.equals("REPLACED")) throw new IOException("Invalid decision history action");
-                Decision archived = new Decision(DecisionKind.valueOf(row.get(2)), Double.parseDouble(row.get(3)),
+                Decision archived = kind == DecisionKind.MANUAL_INTERVALS ? decodeIntervals(row, 10)
+                        : new Decision(kind, Double.parseDouble(row.get(3)),
                         row.get(4), row.get(5), Double.parseDouble(row.get(6)), Double.parseDouble(row.get(7)));
                 history.add(new ArchivedDecision(row.get(1), archived, Instant.parse(row.get(8)), action.equals("REMOVED")));
                 row = next(it);
@@ -136,6 +147,24 @@ public final class SpotSecondaryStore {
             return result;
         } catch (RuntimeException e) { throw new IOException("Invalid secondary snapshot: " + file + ": " + e.getMessage(), e); }
     }
+    private static String encodeIntervals(List<ManualInterval> intervals) {
+        StringJoiner joined = new StringJoiner(";");
+        for (ManualInterval interval : intervals)
+            joined.add(interval.start + ":" + interval.end + ":" + interval.consumed);
+        return joined.toString();
+    }
+
+    private static Decision decodeIntervals(CSVRecord row, int column) throws IOException {
+        List<ManualInterval> intervals = new ArrayList<>();
+        for (String encoded : row.get(column).split(";", -1)) {
+            String[] fields = encoded.split(":", -1);
+            if (fields.length != 3) throw new IOException("Invalid manual interval");
+            intervals.add(new ManualInterval(Double.parseDouble(fields[0]), Double.parseDouble(fields[1]),
+                    Double.parseDouble(fields[2])));
+        }
+        return new Decision(intervals, row.get(4), row.get(5));
+    }
+
     private static void equal(double[] a, double[] b) throws IOException { if (!Arrays.equals(a, b)) throw new IOException("Aggregate is not the sum of its referenced fractions"); }
     private static void verifyArtifacts(Map<String, String> artifacts) throws IOException {
         for (Map.Entry<String, String> artifact : artifacts.entrySet()) {

@@ -9,6 +9,7 @@ import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.axis.AxisState;
 import org.jfree.chart.plot.*;
 import org.jfree.chart.renderer.xy.XYLineAndShapeRenderer;
+import org.jfree.chart.renderer.xy.XYStepRenderer;
 import org.jfree.data.xy.*;
 import org.jfree.chart.ui.RectangleEdge;
 import plugins.fmp.multitools.experiment.spot.measurement.*;
@@ -65,38 +66,33 @@ public final class SpotSecondaryCharts {
         return new JFreeChart(title, JFreeChart.DEFAULT_TITLE_FONT,
                 new XYPlot(data, new NumberAxis("Elapsed time (minutes)"), new NumberAxis("Spot-equivalents consumed"), renderer), true);
     }
+
+    static JFreeChart manualFraction(Fraction fraction) {
+        XYSeries values = new XYSeries("Consumed fraction", false);
+        for (int i = 0; i < fraction.times.length; i++) {
+            double consumed = fraction.consumed[i];
+            values.add(fraction.times[i] / 60, Double.isFinite(consumed) ? Double.valueOf(consumed) : null);
+        }
+        NumberAxis y = new NumberAxis("Fraction consumed");
+        y.setRange(-.03, 1.03);
+        return new JFreeChart(fraction.spot, JFreeChart.DEFAULT_TITLE_FONT, new XYPlot(new XYSeriesCollection(values),
+                new NumberAxis("Elapsed time (minutes)"), y, new XYStepRenderer()), false);
+    }
     public static JFreeChart evidence(Input input, List<Source> displayed, Descriptor descriptor, Fraction fraction) {
         return evidence(input, displayed, descriptor, fraction, null);
     }
 
     static JFreeChart evidence(Input input, List<Source> displayed, Descriptor descriptor, Fraction fraction,
-            Map<XYPlot, Double> references) {
+            Map<XYPlot, PlateauEvidenceChartPanel.Reference> references) {
         CombinedDomainXYPlot combined = new CombinedDomainXYPlot(new NumberAxis("Elapsed time (minutes)"));
         for (Source source : displayed) {
             SpotMethodResult result = input.primary.get(source); if (result == null) continue;
-            SpotMeasuredQuantity q = result.getQuantity(source.quantity); double[] times = result.getTimesSeconds(), values = q.getRawValues();
-            int[] flags = FilteredSignalValidity.flags(result, source.quantity);
-            XYSeries raw = new XYSeries(source + (descriptor.sources.contains(source) ? " - calculation input" : " - display only"), false);
-            XYSeries valid = new XYSeries("Usable observations", false);
-            for (int i = 0; i < times.length; i++) {
-                raw.add(times[i] / 60, Double.isFinite(values[i]) ? Double.valueOf(values[i]) : null);
-                valid.add(times[i] / 60, flags[i] == 0 && Double.isFinite(values[i]) ? Double.valueOf(values[i]) : null);
-            }
-            XYSeriesCollection data = new XYSeriesCollection(raw); data.addSeries(valid);
-            XYLineAndShapeRenderer renderer = isolatedPointRenderer(data);
-            renderer.setSeriesPaint(0, Color.LIGHT_GRAY); renderer.setSeriesPaint(1, Color.ORANGE.darker());
-            renderer.setDefaultToolTipGenerator((d, s, i) -> source.id() + "; " + times[i] + " s; raw " + values[i] + "; flags " + flags[i]);
-            XYPlot plot = new XYPlot(data, null, new EvidenceAxis(source.quantity.replace('_', ' ')
-                    + "\n(" + q.getUnit().replace('_', ' ') + ")"), renderer);
-            XYSeries fly = new XYSeries("Insect evidence", false); double[] insect = result.getFlyEvidence();
-            for (int i = 0; i < insect.length; i++) fly.add(times[i] / 60, Double.isFinite(insect[i]) ? Double.valueOf(insect[i]) : null);
-            XYLineAndShapeRenderer flyRenderer = new XYLineAndShapeRenderer(true, false); flyRenderer.setSeriesPaint(0, Color.GRAY); flyRenderer.setSeriesStroke(0, dashed());
-            plot.setDataset(1, new XYSeriesCollection(fly)); plot.setRenderer(1, flyRenderer);
-            plot.setRangeAxis(1, new EvidenceAxis(twoLines(result.getFlyEvidenceUnit().replace('_', ' ')))); plot.mapDatasetToRangeAxis(1, 1);
+            XYPlot plot = measurementPlot(source, result,
+                    source + (descriptor.sources.contains(source) ? " - calculation input" : " - display only"));
             combined.add(plot, 1);
             if (references != null) {
                 double reference = SpotSecondaryCalculator.initialReference(source, result);
-                references.put(plot, reference);
+                references.put(plot, new PlateauEvidenceChartPanel.Reference(source, reference));
             }
         }
         XYPlot fractionPlot = fractions(java.util.Collections.singletonList(fraction), "").getXYPlot();
@@ -105,6 +101,32 @@ public final class SpotSecondaryCharts {
         fractionPlot.setRangeAxis(fractionAxis);
         combined.add(fractionPlot, 1);
         return new JFreeChart(input.spot.getName() + " - evidence and secondary fraction", JFreeChart.DEFAULT_TITLE_FONT, combined, true);
+    }
+
+    static XYPlot measurementPlot(Source source, SpotMethodResult result, String label) {
+        SpotMeasuredQuantity q = result.getQuantity(source.quantity);
+        double[] times = result.getTimesSeconds(), values = q.getRawValues();
+        int[] flags = FilteredSignalValidity.flags(result, source.quantity);
+        XYSeries raw = new XYSeries(label, false);
+        XYSeries valid = new XYSeries("Usable observations", false);
+        for (int i = 0; i < times.length; i++) {
+            raw.add(times[i] / 60, Double.isFinite(values[i]) ? Double.valueOf(values[i]) : null);
+            valid.add(times[i] / 60, flags[i] == 0 && Double.isFinite(values[i]) ? Double.valueOf(values[i]) : null);
+        }
+        XYSeriesCollection data = new XYSeriesCollection(raw); data.addSeries(valid);
+        XYLineAndShapeRenderer renderer = isolatedPointRenderer(data);
+        renderer.setSeriesPaint(0, Color.LIGHT_GRAY); renderer.setSeriesPaint(1, Color.ORANGE.darker());
+        renderer.setDefaultToolTipGenerator((d, s, i) -> source.id() + "; " + times[i] + " s; raw " + values[i] + "; flags " + flags[i]);
+        XYPlot plot = new XYPlot(data, null, new EvidenceAxis(source.quantity.replace('_', ' ')
+                + "\n(" + q.getUnit().replace('_', ' ') + ")"), renderer);
+        XYSeries fly = new XYSeries("Insect evidence", false); double[] insect = result.getFlyEvidence();
+        for (int i = 0; i < insect.length; i++) fly.add(times[i] / 60, Double.isFinite(insect[i]) ? Double.valueOf(insect[i]) : null);
+        XYLineAndShapeRenderer flyRenderer = new XYLineAndShapeRenderer(true, false);
+        flyRenderer.setSeriesPaint(0, Color.GRAY); flyRenderer.setSeriesStroke(0, dashed());
+        plot.setDataset(1, new XYSeriesCollection(fly)); plot.setRenderer(1, flyRenderer);
+        plot.setRangeAxis(1, new EvidenceAxis(twoLines(result.getFlyEvidenceUnit().replace('_', ' '))));
+        plot.mapDatasetToRangeAxis(1, 1);
+        return plot;
     }
     private static String twoLines(String text) {
         int split = -1;

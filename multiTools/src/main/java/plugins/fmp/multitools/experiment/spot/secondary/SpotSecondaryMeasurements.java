@@ -11,7 +11,7 @@ public final class SpotSecondaryMeasurements {
     public static final String POLICY = "deposit-state-v3";
     public static final int OBSERVED = 1, INFERRED = 2, USER = 4, UNKNOWN = 8, CONFLICT = 16, PARTIAL_VISIBILITY = 32;
     public enum Review { REQUIRED, OPTIONAL, RESOLVED }
-    public enum DecisionKind { ACCEPT, INTACT, CONSUMED_FROM, EXCLUDE, KEEP_UNKNOWN, MANUAL_PLATEAU }
+    public enum DecisionKind { ACCEPT, INTACT, CONSUMED_FROM, EXCLUDE, KEEP_UNKNOWN, MANUAL_PLATEAU, MANUAL_INTERVALS }
 
     public static final class Source {
         public final SpotMeasurementMethod method;
@@ -57,16 +57,37 @@ public final class SpotSecondaryMeasurements {
             this.artifacts = Collections.unmodifiableMap(new TreeMap<>(artifacts));
         }
     }
+    public static final class ManualInterval {
+        public final double start, end, consumed;
+
+        public ManualInterval(double start, double end, double consumed) {
+            if (!Double.isFinite(start) || !Double.isFinite(end) || start < 0 || end < start
+                    || !(consumed >= 0 && consumed <= 1))
+                throw new IllegalArgumentException("Invalid manual fraction interval");
+            this.start = start;
+            this.end = end;
+            this.consumed = consumed;
+        }
+    }
+
     public static final class Decision {
         public final DecisionKind kind;
         public final double timeSeconds;
         public final double remainingFraction, endTimeSeconds;
         public final String reason, fingerprint;
+        public final List<ManualInterval> intervals;
         public Decision(DecisionKind kind, double timeSeconds, String reason, String fingerprint) {
             this(kind, timeSeconds, reason, fingerprint, Double.NaN, Double.NaN);
         }
         public Decision(DecisionKind kind, double timeSeconds, String reason, String fingerprint,
                 double remainingFraction, double endTimeSeconds) {
+            this(kind, timeSeconds, reason, fingerprint, remainingFraction, endTimeSeconds, Collections.emptyList());
+        }
+        public Decision(List<ManualInterval> intervals, String reason, String fingerprint) {
+            this(DecisionKind.MANUAL_INTERVALS, 0, reason, fingerprint, Double.NaN, Double.NaN, intervals);
+        }
+        private Decision(DecisionKind kind, double timeSeconds, String reason, String fingerprint,
+                double remainingFraction, double endTimeSeconds, List<ManualInterval> intervals) {
             if (!Double.isFinite(timeSeconds) || timeSeconds < 0 || reason == null || reason.trim().isEmpty())
                 throw new IllegalArgumentException("A decision requires a valid time and an explanation");
             if (kind == DecisionKind.MANUAL_PLATEAU
@@ -78,6 +99,14 @@ public final class SpotSecondaryMeasurements {
             this.fingerprint = Objects.requireNonNull(fingerprint);
             this.remainingFraction = remainingFraction;
             this.endTimeSeconds = endTimeSeconds;
+            List<ManualInterval> ordered = new ArrayList<>(intervals);
+            if ((kind == DecisionKind.MANUAL_INTERVALS) != !ordered.isEmpty())
+                throw new IllegalArgumentException("Enter at least one manual fraction interval");
+            ordered.sort(Comparator.comparingDouble(interval -> interval.start));
+            for (int i = 1; i < ordered.size(); i++)
+                if (ordered.get(i - 1).end >= ordered.get(i).start)
+                    throw new IllegalArgumentException("Manual fraction intervals must not overlap");
+            this.intervals = Collections.unmodifiableList(ordered);
         }
     }
     public static final class Input {

@@ -67,6 +67,28 @@ public class SpotSecondaryStoreTest {
         assertEquals(SpotSecondaryMeasurements.USER, fraction.flags[5]);
         assertEquals(.9, loaded.aggregates.get(0).consumed[10], 0);
     }
+    @Test public void manualIntervalsPreserveGapsAndRoundTripInCurrentAndArchivedDecisions() throws Exception {
+        Path directory = folder.getRoot().toPath();
+        double[] a = fill(20, 100);
+        Arrays.fill(a, 5, 20, 40);
+        Input input = input("A", filter(a, new int[20], new double[20]), null);
+        List<Input> inputs = Collections.singletonList(input);
+        List<Source> sources = Collections.singletonList(FILTER);
+        Result baseline = SpotSecondaryCalculator.calculate(inputs, sources, Settings.defaults(), Collections.emptyMap());
+        Decision intervals = new Decision(Arrays.asList(new ManualInterval(100, 140, .2),
+                new ManualInterval(220, 380, .8)), "Two observed plateaus", baseline.descriptor.inputFingerprint);
+        Result edited = SpotSecondaryCalculator.calculate(inputs, sources, Settings.defaults(),
+                Collections.singletonMap("A", intervals),
+                Collections.singletonList(new ArchivedDecision("A", intervals, Instant.EPOCH, false)));
+        SpotSecondaryStore.write(directory, edited);
+        Result restored = SpotSecondaryStore.read(directory);
+        assertEquals(.2, restored.fractions.get(0).consumed[7], 0);
+        assertTrue(Double.isNaN(restored.fractions.get(0).consumed[8]));
+        assertEquals(.8, restored.aggregates.get(0).consumed[19], 0);
+        assertEquals(2, restored.decisions.get("A").intervals.size());
+        assertEquals(220, restored.decisionHistory.get(0).decision.intervals.get(1).start, 0);
+    }
+
     @Test public void currentAndArchivedDecisionsRoundTripSeparately() throws Exception {
         Path directory = folder.getRoot().toPath();
         Input input = input("A", filter(fill(20, 100), new int[20], new double[20]), null);

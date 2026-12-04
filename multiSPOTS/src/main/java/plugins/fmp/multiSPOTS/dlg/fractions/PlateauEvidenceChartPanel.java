@@ -22,6 +22,8 @@ import org.jfree.chart.plot.ValueMarker;
 import org.jfree.chart.plot.XYPlot;
 import org.jfree.chart.ui.RectangleAnchor;
 import org.jfree.chart.ui.TextAnchor;
+import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasurementMethod;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Source;
 
 /** Draggable intact-reference and plateau levels on the primary evidence plots. */
 final class PlateauEvidenceChartPanel extends ChartPanel {
@@ -33,24 +35,35 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 			BasicStroke.JOIN_ROUND, 10, new float[] { 1, 4 }, 0);
 
 	private final Map<XYPlot, Guide> guides = new LinkedHashMap<>();
-	private final Map<Comparable<?>, Double> manualReferences = new LinkedHashMap<>();
+	private final Map<Source, Double> manualReferences = new LinkedHashMap<>();
+	private final Map<Source, Double> baselines = new LinkedHashMap<>();
 	private final JToggleButton referencePicker = new JToggleButton("Pick intact reference");
 	private final JButton resetReferences = new JButton("Reset references");
 	private final DoubleConsumer fractionPicked;
+	private final boolean intervalEditor;
 	private String spot;
+	private Guide lastAdjusted;
 	private double remaining;
 	private XYPlot dragging;
 	private boolean draggingReference;
+	private boolean draggingBaseline;
 	private boolean enabled;
 	private boolean suppressClick;
 
 	PlateauEvidenceChartPanel(DoubleConsumer fractionPicked) {
+		this(fractionPicked, false);
+	}
+
+	PlateauEvidenceChartPanel(DoubleConsumer fractionPicked, boolean intervalEditor) {
 		super(null);
 		this.fractionPicked = fractionPicked;
+		this.intervalEditor = intervalEditor;
 		referencePicker.addItemListener(e -> referencePicker.setText(referencePicker.isSelected()
 				? "Click the intact plateau on a signal plot" : "Pick intact reference"));
 		resetReferences.addActionListener(e -> {
 			manualReferences.clear();
+			baselines.clear();
+			lastAdjusted = null;
 			updateGuides(enabled, remaining);
 		});
 	}
@@ -62,9 +75,11 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 		return controls;
 	}
 
-	void setReferences(String spot, Map<XYPlot, Double> references) {
+	void setReferences(String spot, Map<XYPlot, Reference> references) {
 		if (!java.util.Objects.equals(this.spot, spot)) {
 			manualReferences.clear();
+			baselines.clear();
+			lastAdjusted = null;
 			referencePicker.setSelected(false);
 		}
 		this.spot = spot;
@@ -73,24 +88,38 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 		references.forEach((plot, reference) -> guides.put(plot, new Guide(reference)));
 	}
 
+	String calibration(String selectedSpot, double fraction) {
+		if (lastAdjusted == null || !java.util.Objects.equals(spot, selectedSpot)) return "";
+		Source source = lastAdjusted.input.source;
+		double baseline = baselines.getOrDefault(source, 0.0);
+		double intact = manualReferences.getOrDefault(source, lastAdjusted.input.automatic);
+		return String.format(Locale.ROOT, "%s, empty %.4f, Hmax %.4f, plateau %.4f",
+				source.id(), baseline, intact, baseline + fraction * (intact - baseline));
+	}
+
 	void updateGuides(boolean show, double remaining) {
 		enabled = show;
 		this.remaining = remaining;
 		referencePicker.setEnabled(show && !guides.isEmpty());
-		resetReferences.setEnabled(show && !manualReferences.isEmpty());
+		resetReferences.setEnabled(show && (!manualReferences.isEmpty() || !baselines.isEmpty()));
 		if (!show) {
 			dragging = null;
 			referencePicker.setSelected(false);
 		}
 		for (Map.Entry<XYPlot, Guide> entry : guides.entrySet()) {
 			Guide guide = entry.getValue();
-			Comparable<?> key = seriesKey(entry.getKey());
-			guide.reference = manualReferences.getOrDefault(key, guide.automaticReference);
-			boolean visible = show && Double.isFinite(guide.reference) && guide.reference > 0;
+			Source key = guide.input.source;
+			guide.reference = manualReferences.getOrDefault(key, guide.input.automatic);
+			guide.baseline = baselines.getOrDefault(key, 0.0);
+			boolean visible = show && Double.isFinite(guide.reference) && guide.reference > guide.baseline;
 			if (visible) {
-				double level = remaining * guide.reference;
-				updateMarker(guide.plateau, level, String.format(Locale.ROOT, "Plateau %.2f (%.1f%%)", level,
-						remaining * 100));
+				double level = guide.baseline + remaining * (guide.reference - guide.baseline);
+				updateMarker(guide.empty, guide.baseline, String.format(Locale.ROOT, "Hmin %.2f%s", guide.baseline,
+						guide.fixedBaseline ? " (fixed)" : ""));
+				String levelLabel = intervalEditor
+						? String.format(Locale.ROOT, "Level %.2f (%.1f%% consumed)", level, (1 - remaining) * 100)
+						: String.format(Locale.ROOT, "Plateau %.2f (%.1f%%)", level, remaining * 100);
+				updateMarker(guide.plateau, level, levelLabel);
 				updateMarker(guide.intact, guide.reference, String.format(Locale.ROOT, "Hmax %.2f (%s)", guide.reference,
 						manualReferences.containsKey(key) ? "manual" : "automatic"));
 			}
@@ -98,9 +127,11 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 				if (visible) {
 					entry.getKey().addRangeMarker(guide.intact);
 					entry.getKey().addRangeMarker(guide.plateau);
+					entry.getKey().addRangeMarker(guide.empty);
 				} else {
 					entry.getKey().removeRangeMarker(guide.intact);
 					entry.getKey().removeRangeMarker(guide.plateau);
+					entry.getKey().removeRangeMarker(guide.empty);
 				}
 				guide.visible = visible;
 			}
@@ -129,8 +160,8 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 				}
 				if (referencePicker.isSelected()) {
 					double reference = plot.getRangeAxis().java2DToValue(point.getY(), area, plot.getRangeAxisEdge());
-					if (Double.isFinite(reference) && reference > 0) {
-						setManualReference(plot, entry.getValue(), reference);
+					if (Double.isFinite(reference) && reference > entry.getValue().baseline) {
+						setManualReference(entry.getValue(), reference);
 						referencePicker.setSelected(false);
 					}
 					suppressClick = true;
@@ -142,8 +173,12 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 				Guide guide = entry.getValue();
 				double intactDistance = distanceToMarker(plot, guide.intact, area, point);
 				double plateauDistance = distanceToMarker(plot, guide.plateau, area, point);
-				if (Math.min(intactDistance, plateauDistance) <= GRAB_DISTANCE) {
+				double baselineDistance = guide.fixedBaseline ? Double.POSITIVE_INFINITY
+						: distanceToMarker(plot, guide.empty, area, point);
+				if (Math.min(baselineDistance, Math.min(intactDistance, plateauDistance)) <= GRAB_DISTANCE) {
 					dragging = plot;
+					draggingBaseline = baselineDistance < intactDistance && (baselineDistance < plateauDistance
+							|| baselineDistance == plateauDistance && point.getX() < area.getCenterX());
 					// When both lines coincide, grab Hmax near its left label or the plateau on the right.
 					draggingReference = intactDistance == plateauDistance
 							? point.getX() < area.getCenterX() : intactDistance < plateauDistance;
@@ -160,20 +195,17 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 		return Math.abs(point.getY() - y) * getScaleY();
 	}
 
-	private void setManualReference(XYPlot plot, Guide guide, double reference) {
-		double plateau = guide.visible ? guide.plateau.getValue() : remaining * reference;
-		manualReferences.put(seriesKey(plot), reference);
-		updateRatio(plateau / reference);
+	private void setManualReference(Guide guide, double reference) {
+		double plateau = guide.visible ? guide.plateau.getValue() : guide.baseline + remaining * (reference - guide.baseline);
+		manualReferences.put(guide.input.source, reference);
+		updateRatio(guide, (plateau - guide.baseline) / (reference - guide.baseline));
 	}
 
-	private void updateRatio(double ratio) {
-		double fraction = Math.round(ratio * 10000) / 10000.0;
+	private void updateRatio(Guide guide, double ratio) {
+		lastAdjusted = guide;
+		double fraction = Math.round(Math.max(0, ratio) * 10000) / 10000.0;
 		fractionPicked.accept(fraction);
 		updateGuides(true, fraction);
-	}
-
-	private static Comparable<?> seriesKey(XYPlot plot) {
-		return plot.getDataset().getSeriesKey(0);
 	}
 
 	@Override
@@ -188,12 +220,18 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 			double y = Math.max(area.getMinY(), Math.min(area.getMaxY(), mouseY));
 			double level = dragging.getRangeAxis().java2DToValue(y, area, dragging.getRangeAxisEdge());
 			Guide guide = guides.get(dragging);
-			if (draggingReference) {
-				if (level > 0) {
-					setManualReference(dragging, guide, level);
+			if (draggingBaseline) {
+				if (level < guide.reference) {
+					double plateau = guide.plateau.getValue();
+					baselines.put(guide.input.source, level);
+					updateRatio(guide, (plateau - level) / (guide.reference - level));
+				}
+			} else if (draggingReference) {
+				if (level > guide.baseline) {
+					setManualReference(guide, level);
 				}
 			} else {
-				updateRatio(Math.max(0, level) / guide.reference);
+				updateRatio(guide, (level - guide.baseline) / (guide.reference - guide.baseline));
 			}
 		}
 	}
@@ -221,15 +259,30 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 		return index >= 0 && index < info.getSubplotCount() ? info.getSubplotInfo(index).getDataArea() : null;
 	}
 
-	private static final class Guide {
-		final double automaticReference;
-		double reference;
+	static final class Reference {
+		final Source source;
+		final double automatic;
+
+		Reference(Source source, double automatic) {
+			this.source = source;
+			this.automatic = automatic;
+		}
+	}
+
+	private final class Guide {
+		final Reference input;
+		final boolean fixedBaseline;
+		double reference, baseline;
 		final ValueMarker intact = new ValueMarker(0, REFERENCE_COLOR, GUIDE_STROKE);
 		final ValueMarker plateau = new ValueMarker(0, GUIDE_COLOR, GUIDE_STROKE);
+		final ValueMarker empty = new ValueMarker(0, Color.DARK_GRAY, GUIDE_STROKE);
 		boolean visible;
 
-		Guide(double reference) {
-			automaticReference = reference;
+		Guide(Reference reference) {
+			input = reference;
+			fixedBaseline = !intervalEditor && reference.source.method == SpotMeasurementMethod.FILTER;
+			empty.setLabelAnchor(RectangleAnchor.TOP_LEFT);
+			empty.setLabelTextAnchor(TextAnchor.BOTTOM_LEFT);
 			intact.setLabelPaint(REFERENCE_COLOR);
 			intact.setLabelAnchor(RectangleAnchor.TOP_LEFT);
 			intact.setLabelTextAnchor(TextAnchor.BOTTOM_LEFT);
