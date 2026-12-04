@@ -20,6 +20,22 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 
 /** Replacement workflow contract; native chart/camera interaction is verified in Eclipse. */
 public class CalculateSpotFractionsPanelTest {
+    @Test public void zeroThenPlateauCoversSamplesEvenBetweenCameraFrames() {
+        double[] times = {0, 20, 35, 40, 60, 85};
+        List<ManualInterval> intervals = CalculateSpotConsumptionPanel.zeroThenPlateau(times, 40, .14);
+        assertEquals(2, intervals.size());
+        assertEquals(0, intervals.get(0).start, 0);
+        assertEquals(35, intervals.get(0).end, 0);
+        assertEquals(0, intervals.get(0).consumed, 0);
+        assertEquals(40, intervals.get(1).start, 0);
+        assertEquals(85, intervals.get(1).end, 0);
+        assertEquals(.86, intervals.get(1).consumed, 1e-12);
+        List<ManualInterval> fromFirstFrame = CalculateSpotConsumptionPanel.zeroThenPlateau(times, 0, .14);
+        assertEquals(1, fromFirstFrame.size());
+        assertEquals(0, fromFirstFrame.get(0).start, 0);
+        assertEquals(85, fromFirstFrame.get(0).end, 0);
+    }
+
     @Test public void manualSpotSelectorBrowsesWithoutCallbacksDuringDisplayRefreshAndChartsHaveNoTitles() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });

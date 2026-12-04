@@ -118,6 +118,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	private final JSpinner frame = new JSpinner(new SpinnerNumberModel(0, 0, Integer.MAX_VALUE, 1));
 	private final JLabel frameLabel = new JLabel("First consumed camera frame (T starts at 0)");
 	private final JPanel plateauFields = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 3));
+	private final JLabel plateauEndLabel = new JLabel("Last plateau camera frame (inclusive)");
 	private final JSpinner plateauEnd = new JSpinner(new SpinnerNumberModel(0, 0, Integer.MAX_VALUE, 1));
 	private final JSpinner remaining = new JSpinner(new SpinnerNumberModel(0.10, 0.0, null, 0.01));
 	private final JTextField reason = new JTextField(32);
@@ -234,13 +235,13 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 					boolean focus) {
 				Component component = super.getListCellRendererComponent(list, value, index, selected, focus);
 				if (value instanceof DecisionKind) {
-					setText(decisionLabel((DecisionKind) value));
+					setText(value == DecisionKind.MANUAL_INTERVALS ? "Zero before this frame, then plateau"
+							: decisionLabel((DecisionKind) value));
 				}
 				return component;
 			}
 		});
 		remaining.setEditor(new JSpinner.NumberEditor(remaining, "0.00##"));
-		decisionKind.removeItem(DecisionKind.MANUAL_INTERVALS);
 		remaining.setToolTipText("Drag the plateau or Hmax guide in the evidence chart. Apply accepts values from 0 to 1.");
 
 		JPanel decisionPanel = new JPanel(flowLayout);
@@ -248,7 +249,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 		decisionPanel.add(frameLabel);
 		decisionPanel.add(frame);
 		decisionPanel.add(goToFrameButton);
-		plateauFields.add(new JLabel("Last plateau camera frame (inclusive)"));
+		plateauFields.add(plateauEndLabel);
 		plateauFields.add(plateauEnd);
 		plateauFields.add(new JLabel("Fraction remaining"));
 		plateauFields.add(remaining);
@@ -342,20 +343,27 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	}
 
 	private void refreshDecisionFields() {
-		boolean plateau = decisionKind.getSelectedItem() == DecisionKind.MANUAL_PLATEAU;
+		boolean plateau = isPlateauDecision(decisionKind.getSelectedItem());
+		boolean bounded = decisionKind.getSelectedItem() == DecisionKind.MANUAL_PLATEAU;
 		frame.setEnabled(plateau || decisionKind.getSelectedItem() == DecisionKind.CONSUMED_FROM);
 		frameLabel.setText(plateau ? "First plateau camera frame (T starts at 0)"
 				: "First consumed camera frame (T starts at 0)");
-		if (plateau && !plateauFields.isVisible()) {
+		if (bounded && (!plateauFields.isVisible() || !plateauEnd.isVisible())) {
 			plateauEnd.setValue(Math.max(0, cameraClock().length - 1));
 		}
+		plateauEndLabel.setVisible(bounded);
+		plateauEnd.setVisible(bounded);
 		plateauFields.setVisible(plateau);
 		updatePlateauGuides();
 	}
 
+	private static boolean isPlateauDecision(Object kind) {
+		return kind == DecisionKind.MANUAL_PLATEAU || kind == DecisionKind.MANUAL_INTERVALS;
+	}
+
 	private void updatePlateauGuides() {
 		evidenceChart.updateGuides(!busy && selectedName() != null
-				&& decisionKind.getSelectedItem() == DecisionKind.MANUAL_PLATEAU,
+				&& isPlateauDecision(decisionKind.getSelectedItem()),
 				((Number) remaining.getValue()).doubleValue());
 	}
 
@@ -736,7 +744,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 				remaining.setValue(decision.remainingFraction);
 			}
 			reason.setText(decision.kind == DecisionKind.MANUAL_PLATEAU ? plateauComment(decision.reason) : decision.reason);
-		} else if (displayingDecision || decisionKind.getSelectedItem() == DecisionKind.MANUAL_PLATEAU) {
+		} else if (displayingDecision || isPlateauDecision(decisionKind.getSelectedItem())) {
 			decisionKind.setSelectedItem(DecisionKind.ACCEPT);
 			remaining.setValue(0.10);
 			reason.setText("");
@@ -770,7 +778,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 				throw new IllegalArgumentException(
 						"Resolve the quantity explicitly, or keep it unknown; approving a missing value cannot make it known");
 			}
-			boolean plateau = kind == DecisionKind.MANUAL_PLATEAU;
+			boolean plateau = isPlateauDecision(kind);
 			boolean timed = plateau || kind == DecisionKind.CONSUMED_FROM;
 			if (timed) {
 				frame.commitEdit();
@@ -781,8 +789,21 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 			double level = Double.NaN;
 			double end = Double.NaN;
 			if (plateau) {
-				plateauEnd.commitEdit();
 				remaining.commitEdit();
+				level = ((Number) remaining.getValue()).doubleValue();
+				if (!(level >= 0 && level <= 1)) {
+					throw new IllegalArgumentException("The fraction remaining must be between 0 and 1. Check the plateau and Hmax levels.");
+				}
+				if (kind == DecisionKind.MANUAL_INTERVALS) {
+					String comment = reason.getText().trim();
+					note = "Zero before camera frame " + frameIndex + ", then " + level + " remaining through the end"
+							+ (comment.isEmpty() ? "" : ". " + comment);
+					Decision decision = new Decision(zeroThenPlateau(fraction.times, time, level), note,
+							result.descriptor.inputFingerprint);
+					recalculateDecisions(fraction.spot, decision);
+					return;
+				}
+				plateauEnd.commitEdit();
 				int endFrame = ((Number) plateauEnd.getValue()).intValue();
 				end = cameraTime(endFrame);
 				if (end < time) {
@@ -794,10 +815,6 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 				}
 				if (firstSample == fraction.times.length || fraction.times[firstSample] > end) {
 					throw new IllegalArgumentException("Choose a plateau interval containing a calculated sample");
-				}
-				level = ((Number) remaining.getValue()).doubleValue();
-				if (!(level >= 0 && level <= 1)) {
-					throw new IllegalArgumentException("The fraction remaining must be between 0 and 1. Check the plateau and Hmax levels.");
 				}
 				note = "Manual plateau: " + level + " remaining, camera frames " + frameIndex + " to " + endFrame
 						+ (reason.getText().trim().isEmpty() ? "" : ". " + reason.getText().trim());
@@ -815,6 +832,18 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 		} catch (Exception e) {
 			error(e);
 		}
+	}
+
+	static List<ManualInterval> zeroThenPlateau(double[] times, double start, double remaining) {
+		int first = Arrays.binarySearch(times, start);
+		if (first < 0) first = -first - 1;
+		if (first == times.length) {
+			throw new IllegalArgumentException("Choose a start frame at or before the last calculated sample");
+		}
+		List<ManualInterval> intervals = new ArrayList<>(2);
+		if (first > 0) intervals.add(new ManualInterval(times[0], times[first - 1], 0));
+		intervals.add(new ManualInterval(start, times[times.length - 1], 1 - remaining));
+		return intervals;
 	}
 
 	private void editManualIntervals(boolean applyIntervals) {
@@ -1039,7 +1068,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 			chart.getXYPlot().getDomainAxis().setRange(zoom);
 		}
 		strip.show(loaded.strips.get(fraction.spot), loaded.stripTimes.get(fraction.spot));
-		boolean timed = decisionKind.getSelectedItem() == DecisionKind.MANUAL_PLATEAU
+		boolean timed = isPlateauDecision(decisionKind.getSelectedItem())
 				|| decisionKind.getSelectedItem() == DecisionKind.CONSUMED_FROM;
 		if (!timed) {
 			moveToSeconds(firstRelevantTime(fraction));
