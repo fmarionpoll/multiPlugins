@@ -75,7 +75,7 @@ public final class SpotSecondaryCharts {
         }
         NumberAxis y = new NumberAxis("Fraction consumed");
         y.setRange(-.03, 1.03);
-        return new JFreeChart(fraction.spot, JFreeChart.DEFAULT_TITLE_FONT, new XYPlot(new XYSeriesCollection(values),
+        return new JFreeChart(null, JFreeChart.DEFAULT_TITLE_FONT, new XYPlot(new XYSeriesCollection(values),
                 new NumberAxis("Elapsed time (minutes)"), y, new XYStepRenderer()), false);
     }
     public static JFreeChart evidence(Input input, List<Source> displayed, Descriptor descriptor, Fraction fraction) {

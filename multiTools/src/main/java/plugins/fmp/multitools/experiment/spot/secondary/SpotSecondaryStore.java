@@ -8,7 +8,12 @@ import java.util.*;
 import org.apache.commons.csv.*;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.*;
 
-/** One atomic active snapshot for both secondary types, descriptors and review decisions. No primary writes. */
+/**
+ * One atomic active snapshot; primary measurements are never written.
+ * Version 2 shares timelines and stores inclusive sample-index runs of
+ * (consumed, lower, upper, flags, source mask). Aggregates are derived on load.
+ * Version 1 sampled arrays and aggregate validation remain supported on read.
+ */
 public final class SpotSecondaryStore {
     public static final String FILENAME = "SpotsSecondaryMeasurements.csv";
     private SpotSecondaryStore() { }
@@ -20,11 +25,14 @@ public final class SpotSecondaryStore {
         Path temp = Files.createTempFile(target.getParent(), ".spot-secondary-", ".tmp");
         try {
             try (Writer writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8); CSVPrinter out = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
-                out.printRecord("SPOT_SECONDARY_MEASUREMENTS", "1"); Descriptor d = result.descriptor;
+                out.printRecord("SPOT_SECONDARY_MEASUREMENTS", "2"); Descriptor d = result.descriptor;
                 out.printRecord("DESCRIPTOR", d.id, d.policy, d.inputFingerprint, d.settings.intactRatio, d.settings.emptyRatio, d.settings.confirmations);
                 for (Source source : d.sources) out.printRecord("INPUT", source.id());
                 for (Map.Entry<String, String> a : d.artifacts.entrySet()) out.printRecord("ARTIFACT", a.getKey(), a.getValue());
                 out.printRecord("END_DESCRIPTOR");
+                for (Map.Entry<String, Map<Source, Calibration>> spot : result.calibrations.entrySet())
+                    for (Map.Entry<Source, Calibration> entry : spot.getValue().entrySet())
+                        out.printRecord("CALIBRATION", spot.getKey(), entry.getKey().id(), entry.getValue().hmin, entry.getValue().hmax);
                 for (Map.Entry<String, Decision> entry : result.decisions.entrySet()) {
                     Decision v = entry.getValue();
                     if (v.kind == DecisionKind.MANUAL_PLATEAU)
@@ -44,21 +52,29 @@ public final class SpotSecondaryStore {
                     if (v.kind == DecisionKind.MANUAL_INTERVALS) row.add(encodeIntervals(v.intervals));
                     out.printRecord(row);
                 }
+                // Usually all spots share one clock; retain distinct clocks without resampling.
+                List<double[]> timelines = new ArrayList<>();
+                for (Fraction f : result.fractions) {
+                    if (timelineIndex(timelines, f.times) < 0) {
+                        List<Object> timeline = new ArrayList<>();
+                        timeline.add("TIMELINE"); timeline.add(timelines.size());
+                        for (double time : f.times) timeline.add(time);
+                        out.printRecord(timeline); timelines.add(f.times);
+                    }
+                }
                 for (Fraction f : result.fractions) {
                     out.printRecord("FRACTION", f.spot, f.cage, f.stimulus, f.concentration, f.descriptorId, f.review, f.excluded, f.explanation);
-                    array(out, "TIMES", f.times); array(out, "CONSUMED", f.consumed); array(out, "LOWER", f.lower); array(out, "UPPER", f.upper);
-                    List<Object> flags = new ArrayList<>(); flags.add("FLAGS"); for (int v : f.flags) flags.add(v); out.printRecord(flags);
-                    List<Object> masks = new ArrayList<>(); masks.add("SOURCES"); for (long v : f.sourceMasks) masks.add(v); out.printRecord(masks);
+                    out.printRecord("TIMELINE_REF", timelineIndex(timelines, f.times));
+                    for (int first = 0; first < f.times.length;) {
+                        int end = first + 1;
+                        while (end < f.times.length && sameSample(f, first, end)) end++;
+                        out.printRecord("RUN", first, end - 1, f.consumed[first], f.lower[first], f.upper[first],
+                                f.flags[first], f.sourceMasks[first]);
+                        first = end;
+                    }
                     out.printRecord("END_FRACTION");
                 }
-                for (Aggregate a : result.aggregates) {
-                    out.printRecord("AGGREGATE", a.cage, a.stimulus, a.concentration, "sum_of_consumed_fractions", "spot_equivalents");
-                    List<Object> members = new ArrayList<>(); members.add("MEMBERS"); members.addAll(a.members); out.printRecord(members);
-                    array(out, "TIMES", a.times); array(out, "CONSUMED", a.consumed); array(out, "SUBTOTAL", a.subtotal);
-                    array(out, "LOWER", a.lower); array(out, "UPPER", a.upper);
-                    List<Object> unresolved = new ArrayList<>(); unresolved.add("UNRESOLVED"); for (int v : a.unresolved) unresolved.add(v); out.printRecord(unresolved);
-                    out.printRecord("END_AGGREGATE");
-                }
+                // Aggregates are derived from fractions by Result; do not persist a second copy.
                 out.printRecord("END_FILE");
             }
             // Validate the exact candidate before replacing the active snapshot.
@@ -73,7 +89,8 @@ public final class SpotSecondaryStore {
     private static Result readFile(Path file) throws IOException {
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8); CSVParser parser = CSVFormat.DEFAULT.parse(reader)) {
             Iterator<CSVRecord> it = parser.iterator(); CSVRecord header = next(it, "SPOT_SECONDARY_MEASUREMENTS", 2);
-            if (!header.get(1).equals("1")) throw new IOException("Unsupported secondary snapshot version");
+            boolean compact = header.get(1).equals("2");
+            if (!compact && !header.get(1).equals("1")) throw new IOException("Unsupported secondary snapshot version");
             CSVRecord d = next(it, "DESCRIPTOR", 7); List<Source> sources = new ArrayList<>(); CSVRecord row = next(it);
             while (row.get(0).equals("INPUT")) { require(row, "INPUT", 2); sources.add(Source.parse(row.get(1))); row = next(it); }
             Map<String, String> artifacts = new TreeMap<>();
@@ -86,6 +103,14 @@ public final class SpotSecondaryStore {
                     new Settings(Double.parseDouble(d.get(4)), Double.parseDouble(d.get(5)), Integer.parseInt(d.get(6))), artifacts);
             Map<String, Decision> decisions = new LinkedHashMap<>(); List<Fraction> fractions = new ArrayList<>();
             Set<String> names = new HashSet<>(); row = next(it);
+            Map<String, Map<Source, Calibration>> calibrations = new LinkedHashMap<>();
+            while (compact && row.get(0).equals("CALIBRATION")) {
+                require(row, "CALIBRATION", 5);
+                Map<Source, Calibration> levels = calibrations.computeIfAbsent(row.get(1), key -> new LinkedHashMap<>());
+                if (levels.put(Source.parse(row.get(2)), new Calibration(Double.parseDouble(row.get(3)),
+                        Double.parseDouble(row.get(4)))) != null) throw new IOException("Duplicate spot calibration");
+                row = next(it);
+            }
             while (row.get(0).equals("DECISION")) {
                 if (row.size() < 3) throw new IOException("Incomplete review decision");
                 DecisionKind kind = DecisionKind.valueOf(row.get(2));
@@ -111,9 +136,26 @@ public final class SpotSecondaryStore {
                 history.add(new ArchivedDecision(row.get(1), archived, Instant.parse(row.get(8)), action.equals("REMOVED")));
                 row = next(it);
             }
+            List<double[]> timelines = new ArrayList<>();
+            while (compact && row.get(0).equals("TIMELINE")) {
+                if (row.size() < 2 || Integer.parseInt(row.get(1)) != timelines.size())
+                    throw new IOException("Invalid timeline identifier");
+                double[] timeline = new double[row.size() - 2];
+                for (int i = 0; i < timeline.length; i++) {
+                    timeline[i] = Double.parseDouble(row.get(i + 2));
+                    if (!Double.isFinite(timeline[i]) || timeline[i] < 0 || i > 0 && timeline[i] <= timeline[i - 1])
+                        throw new IOException("Invalid timeline");
+                }
+                timelines.add(timeline); row = next(it);
+            }
             while (row.get(0).equals("FRACTION")) {
                 require(row, "FRACTION", 9); if (!names.add(row.get(1))) throw new IOException("Duplicate spot fraction");
                 if (!descriptor.id.equals(row.get(5)) || !row.get(7).matches("true|false")) throw new IOException("Invalid fraction descriptor or exclusion");
+                if (compact) {
+                    fractions.add(readRuns(it, row, timelines, sources.size()));
+                    row = next(it);
+                    continue;
+                }
                 double[] times = doubles(next(it, "TIMES", -1)), consumed = doubles(next(it, "CONSUMED", times.length + 1));
                 double[] low = doubles(next(it, "LOWER", times.length + 1)), high = doubles(next(it, "UPPER", times.length + 1));
                 CSVRecord flagsRow = next(it, "FLAGS", times.length + 1), maskRow = next(it, "SOURCES", times.length + 1);
@@ -128,7 +170,13 @@ public final class SpotSecondaryStore {
                         Review.valueOf(row.get(6)), Boolean.parseBoolean(row.get(7)), row.get(8), times, consumed, low, high, flags, masks));
                 row = next(it);
             }
-            Result result = new Result(descriptor, fractions, decisions, history); int group = 0;
+            if (!names.containsAll(calibrations.keySet())) throw new IOException("Calibration refers to an unknown spot");
+            Result result = new Result(descriptor, fractions, decisions, history, calibrations); int group = 0;
+            if (compact) {
+                require(row, "END_FILE", 1);
+                if (it.hasNext()) throw new IOException("Unexpected records after secondary snapshot");
+                return result;
+            }
             while (row.get(0).equals("AGGREGATE")) {
                 require(row, "AGGREGATE", 6); if (group >= result.aggregates.size()) throw new IOException("Unexpected aggregate");
                 Aggregate a = result.aggregates.get(group++);
@@ -147,6 +195,46 @@ public final class SpotSecondaryStore {
             return result;
         } catch (RuntimeException e) { throw new IOException("Invalid secondary snapshot: " + file + ": " + e.getMessage(), e); }
     }
+    private static int timelineIndex(List<double[]> timelines, double[] times) {
+        for (int i = 0; i < timelines.size(); i++) if (Arrays.equals(timelines.get(i), times)) return i;
+        return -1;
+    }
+
+    private static boolean sameSample(Fraction f, int a, int b) {
+        return Double.compare(f.consumed[a], f.consumed[b]) == 0
+                && Double.compare(f.lower[a], f.lower[b]) == 0 && Double.compare(f.upper[a], f.upper[b]) == 0
+                && f.flags[a] == f.flags[b] && f.sourceMasks[a] == f.sourceMasks[b];
+    }
+
+    private static Fraction readRuns(Iterator<CSVRecord> it, CSVRecord fraction, List<double[]> timelines,
+            int sourceCount) throws IOException {
+        int clock = Integer.parseInt(next(it, "TIMELINE_REF", 2).get(1));
+        if (clock < 0 || clock >= timelines.size()) throw new IOException("Unknown fraction timeline");
+        double[] times = timelines.get(clock);
+        double[] consumed = new double[times.length], low = new double[times.length], high = new double[times.length];
+        int[] flags = new int[times.length]; long[] masks = new long[times.length];
+        int expected = 0; CSVRecord row = next(it);
+        while (row.get(0).equals("RUN")) {
+            require(row, "RUN", 8);
+            int first = Integer.parseInt(row.get(1)), last = Integer.parseInt(row.get(2));
+            if (first != expected || last < first || last >= times.length)
+                throw new IOException("Fraction runs must cover the timeline exactly, without gaps or overlaps");
+            double value = Double.parseDouble(row.get(3)), lower = Double.parseDouble(row.get(4)), upper = Double.parseDouble(row.get(5));
+            int flag = Integer.parseInt(row.get(6)); long mask = Long.parseLong(row.get(7));
+            if (flag < 0 || flag > 63 || mask < 0 || sourceCount < 63 && mask >>> sourceCount != 0)
+                throw new IOException("Invalid sample provenance");
+            Arrays.fill(consumed, first, last + 1, value); Arrays.fill(low, first, last + 1, lower);
+            Arrays.fill(high, first, last + 1, upper); Arrays.fill(flags, first, last + 1, flag);
+            Arrays.fill(masks, first, last + 1, mask);
+            expected = last + 1; row = next(it);
+        }
+        require(row, "END_FRACTION", 1);
+        if (expected != times.length) throw new IOException("Incomplete fraction runs");
+        return new Fraction(fraction.get(1), Integer.parseInt(fraction.get(2)), fraction.get(3), fraction.get(4),
+                fraction.get(5), Review.valueOf(fraction.get(6)), Boolean.parseBoolean(fraction.get(7)), fraction.get(8),
+                times, consumed, low, high, flags, masks);
+    }
+
     private static String encodeIntervals(List<ManualInterval> intervals) {
         StringJoiner joined = new StringJoiner(";");
         for (ManualInterval interval : intervals)
@@ -177,9 +265,6 @@ public final class SpotSecondaryStore {
                 if (!hash.toString().equals(artifact.getValue())) throw new IOException("Primary evidence changed; recalculate before saving: " + artifact.getKey());
             } catch (java.security.NoSuchAlgorithmException e) { throw new IOException(e); }
         }
-    }
-    private static void array(CSVPrinter out, String key, double[] values) throws IOException {
-        List<Object> row = new ArrayList<>(); row.add(key); for (double v : values) row.add(v); out.printRecord(row);
     }
     private static double[] doubles(CSVRecord row) {
         double[] a = new double[row.size() - 1]; for (int i = 0; i < a.length; i++) a[i] = Double.parseDouble(row.get(i + 1)); return a;

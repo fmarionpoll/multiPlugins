@@ -24,6 +24,7 @@ import org.jfree.chart.ui.RectangleAnchor;
 import org.jfree.chart.ui.TextAnchor;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasurementMethod;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Source;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Calibration;
 
 /** Draggable intact-reference and plateau levels on the primary evidence plots. */
 final class PlateauEvidenceChartPanel extends ChartPanel {
@@ -37,6 +38,8 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 	private final Map<XYPlot, Guide> guides = new LinkedHashMap<>();
 	private final Map<Source, Double> manualReferences = new LinkedHashMap<>();
 	private final Map<Source, Double> baselines = new LinkedHashMap<>();
+	private Map<String, Map<Source, Calibration>> calibrations;
+	private Runnable calibrationChanged = () -> { };
 	private final JToggleButton referencePicker = new JToggleButton("Pick intact reference");
 	private final JButton resetReferences = new JButton("Reset references");
 	private final DoubleConsumer fractionPicked;
@@ -63,9 +66,15 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 		resetReferences.addActionListener(e -> {
 			manualReferences.clear();
 			baselines.clear();
+			if (calibrations != null && calibrations.remove(spot) != null) calibrationChanged.run();
 			lastAdjusted = null;
 			updateGuides(enabled, remaining);
 		});
+	}
+
+	void bindCalibrations(Map<String, Map<Source, Calibration>> calibrations, Runnable changed) {
+		this.calibrations = calibrations;
+		this.calibrationChanged = changed;
 	}
 
 	JPanel referenceControls() {
@@ -83,9 +92,22 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 			referencePicker.setSelected(false);
 		}
 		this.spot = spot;
+		restoreCalibrations();
 		dragging = null;
 		guides.clear();
 		references.forEach((plot, reference) -> guides.put(plot, new Guide(reference)));
+	}
+
+	private void restoreCalibrations() {
+		if (calibrations != null) {
+			manualReferences.clear();
+			baselines.clear();
+			Map<Source, Calibration> levels = calibrations.get(spot);
+			if (levels != null) levels.forEach((source, value) -> {
+				manualReferences.put(source, value.hmax);
+				baselines.put(source, value.hmin);
+			});
+		}
 	}
 
 	String calibration(String selectedSpot, double fraction) {
@@ -98,6 +120,7 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 	}
 
 	void updateGuides(boolean show, double remaining) {
+		restoreCalibrations();
 		enabled = show;
 		this.remaining = remaining;
 		referencePicker.setEnabled(show && !guides.isEmpty());
@@ -121,7 +144,7 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 						: String.format(Locale.ROOT, "Plateau %.2f (%.1f%%)", level, remaining * 100);
 				updateMarker(guide.plateau, level, levelLabel);
 				updateMarker(guide.intact, guide.reference, String.format(Locale.ROOT, "Hmax %.2f (%s)", guide.reference,
-						manualReferences.containsKey(key) ? "manual" : "automatic"));
+						manualReferences.containsKey(key) ? "stored / manual" : "automatic"));
 			}
 			if (visible != guide.visible) {
 				if (visible) {
@@ -203,6 +226,13 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 
 	private void updateRatio(Guide guide, double ratio) {
 		lastAdjusted = guide;
+		if (calibrations != null && spot != null) {
+			Calibration levels = new Calibration(baselines.getOrDefault(guide.input.source, 0.0),
+					manualReferences.getOrDefault(guide.input.source, guide.input.automatic));
+			Calibration previous = calibrations.computeIfAbsent(spot, key -> new LinkedHashMap<>()).put(guide.input.source, levels);
+			if (previous == null || Double.compare(previous.hmin, levels.hmin) != 0
+					|| Double.compare(previous.hmax, levels.hmax) != 0) calibrationChanged.run();
+		}
 		double fraction = Math.round(Math.max(0, ratio) * 10000) / 10000.0;
 		fractionPicked.accept(fraction);
 		updateGuides(true, fraction);

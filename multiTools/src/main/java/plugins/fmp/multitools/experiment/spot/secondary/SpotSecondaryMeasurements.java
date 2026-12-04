@@ -57,6 +57,16 @@ public final class SpotSecondaryMeasurements {
             this.artifacts = Collections.unmodifiableMap(new TreeMap<>(artifacts));
         }
     }
+    /** Measurement-space levels used to interpret a spot's normalized consumed fraction. */
+    public static final class Calibration {
+        public final double hmin, hmax;
+        public Calibration(double hmin, double hmax) {
+            if (!Double.isFinite(hmin) || !Double.isFinite(hmax) || hmax <= hmin)
+                throw new IllegalArgumentException("Require finite Hmin < Hmax");
+            this.hmin = hmin; this.hmax = hmax;
+        }
+    }
+
     public static final class ManualInterval {
         public final double start, end, consumed;
 
@@ -177,14 +187,23 @@ public final class SpotSecondaryMeasurements {
         public final List<Aggregate> aggregates;
         public final Map<String, Decision> decisions;
         public final List<ArchivedDecision> decisionHistory;
+        public final Map<String, Map<Source, Calibration>> calibrations;
         public Result(Descriptor descriptor, List<Fraction> fractions, Map<String, Decision> decisions) {
             this(descriptor, fractions, decisions, Collections.emptyList());
         }
         public Result(Descriptor descriptor, List<Fraction> fractions, Map<String, Decision> decisions,
                 List<ArchivedDecision> decisionHistory) {
+            this(descriptor, fractions, decisions, decisionHistory, Collections.emptyMap());
+        }
+        public Result(Descriptor descriptor, List<Fraction> fractions, Map<String, Decision> decisions,
+                List<ArchivedDecision> decisionHistory, Map<String, Map<Source, Calibration>> calibrations) {
             this.descriptor = descriptor; this.fractions = Collections.unmodifiableList(new ArrayList<>(fractions));
             this.decisions = Collections.unmodifiableMap(new LinkedHashMap<>(decisions));
             this.decisionHistory = Collections.unmodifiableList(new ArrayList<>(decisionHistory));
+            Map<String, Map<Source, Calibration>> copy = new LinkedHashMap<>();
+            calibrations.forEach((spot, levels) -> copy.put(spot,
+                    Collections.unmodifiableMap(new LinkedHashMap<>(levels))));
+            this.calibrations = Collections.unmodifiableMap(copy);
             this.aggregates = Collections.unmodifiableList(aggregate(fractions));
         }
     }

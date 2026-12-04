@@ -17,9 +17,14 @@ public final class _DlgCalculateFractions_ extends JPanel {
 		PopupPanel section = new PopupPanel(title);
 		section.getMainPanel().setLayout(new BorderLayout());
 		JButton open = new JButton("Calculate / review spot consumption");
-		
+		JButton manualEdit = new JButton("Manual edit");
+		manualEdit.setToolTipText("Edit individual spot fractions; use Save in the calculation window to save changes");
 		open.addActionListener(e -> workspace.open());
-		section.getMainPanel().add(open);
+		manualEdit.addActionListener(e -> workspace.openManualEdit());
+		JPanel actions = new JPanel(new BorderLayout(5, 0));
+		actions.add(open, BorderLayout.CENTER);
+		actions.add(manualEdit, BorderLayout.EAST);
+		section.getMainPanel().add(actions);
 		section.collapse();
 		mainPanel.add(section);
 	}

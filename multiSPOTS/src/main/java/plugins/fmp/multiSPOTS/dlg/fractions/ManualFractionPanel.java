@@ -6,8 +6,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.DoubleToIntFunction;
+import java.util.function.Consumer;
 
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -28,6 +30,7 @@ import org.jfree.chart.plot.XYPlot;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Decision;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Calibration;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.DecisionKind;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Fraction;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Input;
@@ -41,6 +44,9 @@ final class ManualFractionPanel extends JPanel {
 	private final JTable table = new JTable(rows);
 	private final ChartPanel previewChart = new ChartPanel(null);
 	private final JComboBox<Source> measurement = new JComboBox<>();
+	final JComboBox<String> spotSelector = new JComboBox<>();
+	private Consumer<String> spotSelected = name -> { };
+	private boolean changingSpots;
 	private final PlateauEvidenceChartPanel measurementChart = new PlateauEvidenceChartPanel(this::setIntervalLevel, true);
 	private final JTextField comment = new JTextField(22);
 	private final JLabel status = new JLabel();
@@ -77,11 +83,23 @@ final class ManualFractionPanel extends JPanel {
 		buttons.add(comment);
 		buttons.add(preview);
 		buttons.add(apply);
+		JPanel navigation = new JPanel(new FlowLayout(FlowLayout.LEFT));
+		navigation.add(new JLabel("Spot"));
+		navigation.add(spotSelector);
+		spotSelector.setPrototypeDisplayValue("spot_000_000_000");
+		spotSelector.setEnabled(false);
+		spotSelector.addActionListener(e -> {
+			if (!changingSpots && spotSelector.getSelectedItem() != null)
+				spotSelected.accept((String) spotSelector.getSelectedItem());
+		});
+		JPanel top = new JPanel(new BorderLayout());
+		top.add(buttons, BorderLayout.NORTH);
+		top.add(navigation, BorderLayout.SOUTH);
 		preview.addActionListener(e -> previewAction.run());
 		apply.addActionListener(e -> applyAction.run());
 		rows.addTableModelListener(e -> {
 			revision++;
-			if (!showingSpot) status.setText("Intervals changed. Preview to update the chart.");
+			if (!showingSpot) status.setText("Interval edits pending. Click Apply intervals, then 3. Save in the calculation window.");
 			updateMeasurementGuides();
 		});
 		table.getSelectionModel().addListSelectionListener(e -> updateMeasurementGuides());
@@ -99,12 +117,15 @@ final class ManualFractionPanel extends JPanel {
 		charts.setResizeWeight(.56);
 		JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, charts, new JScrollPane(table));
 		split.setResizeWeight(.78);
-		add(buttons, BorderLayout.NORTH);
+		add(top, BorderLayout.NORTH);
 		add(split, BorderLayout.CENTER);
 		add(status, BorderLayout.SOUTH);
 	}
 
 	void showSpot(Input input, Fraction fraction, Decision decision, DoubleToIntFunction frameAt) {
+		changingSpots = true;
+		spotSelector.setSelectedItem(fraction.spot);
+		changingSpots = false;
 		if (!Objects.equals(spot, fraction.spot) || shownDecision != decision) {
 			spot = fraction.spot;
 			shownDecision = decision;
@@ -126,8 +147,30 @@ final class ManualFractionPanel extends JPanel {
 		showChart(fraction, "Current result. Frames start at 0. Unedited samples use the automatic result when you apply intervals.");
 	}
 
+	void bindCalibrations(Map<String, Map<Source, Calibration>> calibrations, Runnable changed) {
+		measurementChart.bindCalibrations(calibrations, changed);
+	}
+
+	void bindSpotSelection(Consumer<String> selected) {
+		spotSelected = selected;
+	}
+
+	void setSpots(List<String> names) {
+		changingSpots = true;
+		spotSelector.removeAllItems();
+		for (String name : names) spotSelector.addItem(name);
+		spotSelector.setSelectedItem(spot);
+		changingSpots = false;
+	}
+
+	void setSpotNavigationEnabled(boolean enabled) {
+		spotSelector.setEnabled(enabled && spotSelector.getItemCount() > 0);
+	}
+
 	void clear() {
 		spot = null;
+		setSpots(Collections.emptyList());
+		setSpotNavigationEnabled(false);
 		shownDecision = null;
 		rows.setRowCount(0);
 		comment.setText("");
@@ -174,7 +217,7 @@ final class ManualFractionPanel extends JPanel {
 			XYPlot signal = SpotSecondaryCharts.measurementPlot(source, data, source.toString());
 			CombinedDomainXYPlot combined = new CombinedDomainXYPlot(new NumberAxis("Elapsed time (minutes)"));
 			combined.add(signal, 1);
-			measurementChart.setChart(new JFreeChart(spot, JFreeChart.DEFAULT_TITLE_FONT, combined, false));
+			measurementChart.setChart(new JFreeChart(null, JFreeChart.DEFAULT_TITLE_FONT, combined, false));
 			double reference = SpotSecondaryCalculator.initialReference(source, data);
 			measurementChart.setReferences(spot, Collections.singletonMap(signal,
 					new PlateauEvidenceChartPanel.Reference(source, reference)));

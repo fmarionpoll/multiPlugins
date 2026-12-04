@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
+import org.apache.commons.csv.*;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.*;
@@ -29,18 +30,172 @@ public class SpotSecondaryStoreTest {
         assertArrayEquals(original, Files.readAllBytes(primary)); assertArrayEquals(original, Files.readAllBytes(descriptions));
         assertFalse(Files.exists(directory.resolve("SpotFractionSettings.xml")));
     }
-    @Test public void aggregateTamperingAndUnknownVersionsAreRejectedAndNotOverwritten() throws Exception {
+    @Test public void unknownVersionsAreRejectedAndNotOverwritten() throws Exception {
         Path directory = folder.getRoot().toPath(); Result result = calculate(input("A", filter(fill(20, 100), new int[20], new double[20]), blue(fill(20, 100), clock(20, 20), fill(20, 1))));
         SpotSecondaryStore.write(directory, result); Path file = directory.resolve(SpotSecondaryStore.FILENAME);
         String text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
-        Files.write(file, text.replace("SPOT_SECONDARY_MEASUREMENTS,1", "SPOT_SECONDARY_MEASUREMENTS,99").getBytes(StandardCharsets.UTF_8));
+        Files.write(file, text.replace("SPOT_SECONDARY_MEASUREMENTS,2", "SPOT_SECONDARY_MEASUREMENTS,99").getBytes(StandardCharsets.UTF_8));
         byte[] future = Files.readAllBytes(file);
         try { SpotSecondaryStore.write(directory, result); fail("Future formats must not be overwritten"); } catch (java.io.IOException expected) { }
         assertArrayEquals(future, Files.readAllBytes(file));
-        int aggregate = text.indexOf("AGGREGATE,");
-        String changed = text.substring(0, aggregate) + text.substring(aggregate).replaceFirst("SUBTOTAL,0.0", "SUBTOTAL,1.0");
+    }
+
+    @Test public void legacySnapshotsStillValidateAggregatesAndUpgradeOnSave() throws Exception {
+        Path directory = folder.getRoot().toPath();
+        Result result = calculate(input("A", filter(fill(20, 100), new int[20], new double[20]), null));
+        Path file = directory.resolve(SpotSecondaryStore.FILENAME);
+        String legacy = legacySnapshot(result);
+        Files.write(file, legacy.getBytes(StandardCharsets.UTF_8));
+        Result restored = SpotSecondaryStore.read(directory);
+        assertFractionEquals(result.fractions.get(0), restored.fractions.get(0));
+        assertTrue(restored.calibrations.isEmpty());
+        int aggregate = legacy.indexOf("AGGREGATE,");
+        String changed = legacy.substring(0, aggregate) + legacy.substring(aggregate).replaceFirst("SUBTOTAL,0.0", "SUBTOTAL,1.0");
+        assertFalse(legacy.equals(changed));
         Files.write(file, changed.getBytes(StandardCharsets.UTF_8));
-        try { SpotSecondaryStore.read(directory); fail("Stored aggregates must equal their member sum"); } catch (java.io.IOException expected) { }
+        try { SpotSecondaryStore.read(directory); fail("Legacy aggregate tampering must be rejected"); } catch (java.io.IOException expected) { }
+        try { SpotSecondaryStore.write(directory, result); fail("Malformed snapshots must not be overwritten"); } catch (java.io.IOException expected) { }
+        assertEquals(changed, new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+        Files.write(file, legacy.getBytes(StandardCharsets.UTF_8));
+        SpotSecondaryStore.write(directory, restored);
+        assertTrue(new String(Files.readAllBytes(file), StandardCharsets.UTF_8).startsWith("SPOT_SECONDARY_MEASUREMENTS,2"));
+        assertFractionEquals(result.fractions.get(0), SpotSecondaryStore.read(directory).fractions.get(0));
+    }
+
+    @Test public void compactRunsPreserveUnknownsBoundsFlagsSourcesAndDistinctTimelines() throws Exception {
+        Path directory = folder.getRoot().toPath();
+        Descriptor descriptor = new Descriptor("active", SpotSecondaryMeasurements.POLICY, "inputs",
+                Arrays.asList(FILTER, KYMO), Settings.defaults());
+        List<Fraction> fractions = Arrays.asList(
+                new Fraction("A", 1, "food", "1", "active", Review.REQUIRED, false, "Mixed evidence",
+                        new double[] {0, 10, 20, 30, 40, 50, 60},
+                        new double[] {0, 0, Double.NaN, Double.NaN, .3, .3, 1},
+                        new double[] {0, 0, 0, .1, .3, .3, 1}, new double[] {0, 0, 1, .9, .3, .3, 1},
+                        new int[] {1, 2, 8, 24, 4, 4, 4}, new long[] {1, 2, 3, 3, 0, 0, 0}),
+                new Fraction("B", 1, "food", "1", "active", Review.RESOLVED, false, "Another clock",
+                        new double[] {5, 25}, new double[] {0, 1}, new double[] {0, 1}, new double[] {0, 1},
+                        new int[] {1, 1}, new long[] {1, 1}));
+        Result result = new Result(descriptor, fractions, Collections.emptyMap());
+        SpotSecondaryStore.write(directory, result);
+        Result restored = SpotSecondaryStore.read(directory);
+        for (int i = 0; i < fractions.size(); i++) assertFractionEquals(fractions.get(i), restored.fractions.get(i));
+        Aggregate expected = result.aggregates.get(0), actual = restored.aggregates.get(0);
+        assertArrayEquals(expected.times, actual.times, 0);
+        assertArrayEquals(expected.consumed, actual.consumed, 0);
+        assertArrayEquals(expected.subtotal, actual.subtotal, 0);
+        assertArrayEquals(expected.lower, actual.lower, 0);
+        assertArrayEquals(expected.upper, actual.upper, 0);
+        assertArrayEquals(expected.unresolved, actual.unresolved);
+        String text = new String(Files.readAllBytes(directory.resolve(SpotSecondaryStore.FILENAME)), StandardCharsets.UTF_8);
+        assertTrue(text.contains("RUN,4,5,0.3,0.3,0.3,4,0"));
+        assertFalse(text.contains("AGGREGATE,"));
+    }
+
+    @Test public void sharedTimelineAndLongPlateausUseSubstantiallyLessStorage() throws Exception {
+        Path directory = folder.getRoot().toPath();
+        Result base = calculate(input("A", filter(fill(1000, 100), new int[1000], new double[1000]), null));
+        Fraction original = base.fractions.get(0);
+        List<Fraction> fractions = new ArrayList<>();
+        for (int i = 0; i < 432; i++) fractions.add(new Fraction("spot" + i, i / 9, "food", "1", original.descriptorId,
+                original.review, original.excluded, "", original.times, original.consumed, original.lower, original.upper,
+                original.flags, original.sourceMasks));
+        Result result = new Result(base.descriptor, fractions, Collections.emptyMap());
+        SpotSecondaryStore.write(directory, result);
+        String compact = new String(Files.readAllBytes(directory.resolve(SpotSecondaryStore.FILENAME)), StandardCharsets.UTF_8);
+        assertEquals(1, compact.split("(?m)^TIMELINE,", -1).length - 1);
+        assertTrue(compact.length() < legacySnapshot(result).length() / 10);
+        Result restored = SpotSecondaryStore.read(directory);
+        assertEquals(432, restored.fractions.size());
+        assertFractionEquals(fractions.get(431), restored.fractions.get(431));
+    }
+
+    @Test public void malformedRunsAndTimelinesAreRejectedWithoutOverwriting() throws Exception {
+        Path directory = folder.getRoot().toPath();
+        Result result = calculate(input("A", filter(fill(20, 100), new int[20], new double[20]), null));
+        SpotSecondaryStore.write(directory, result);
+        Path file = directory.resolve(SpotSecondaryStore.FILENAME);
+        String valid = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+        for (String invalid : Arrays.asList(
+                valid.replaceFirst("RUN,0,", "RUN,1,"),
+                valid.replaceFirst("RUN,0,19,", "RUN,0,18,"),
+                valid.replaceFirst("RUN,0,19,", "RUN,0,20,"),
+                valid.replace("TIMELINE_REF,0", "TIMELINE_REF,9"),
+                valid.replaceFirst("(?m)^RUN,[^\\r\\n]*\\r?\\n", ""),
+                valid.replaceFirst("(?m)^(RUN,[^\\r\\n]*)", "$1\n$1"),
+                valid.replace("TIMELINE,0,0.0,20.0", "TIMELINE,0,20.0,0.0"))) {
+            assertFalse(valid.equals(invalid));
+            Files.write(file, invalid.getBytes(StandardCharsets.UTF_8));
+            try { SpotSecondaryStore.read(directory); fail("Malformed compact data must be rejected"); } catch (java.io.IOException expected) { }
+            try { SpotSecondaryStore.write(directory, result); fail("Malformed compact data must not be overwritten"); } catch (java.io.IOException expected) { }
+            assertEquals(invalid, new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test public void calibrationsRoundTripPerSpotAndMeasurementAndAreCopiedIntoSnapshot() throws Exception {
+        Path directory = folder.getRoot().toPath();
+        Result baseline = calculate(input("A", filter(fill(20, 100), new int[20], new double[20]), null));
+        Fraction a = baseline.fractions.get(0);
+        Fraction b = new Fraction("B", a.cage, a.stimulus, a.concentration, a.descriptorId, a.review, a.excluded,
+                a.explanation, a.times, a.consumed, a.lower, a.upper, a.flags, a.sourceMasks);
+        Map<String, Map<Source, Calibration>> calibrations = new LinkedHashMap<>();
+        Map<Source, Calibration> levels = new LinkedHashMap<>();
+        levels.put(FILTER, new Calibration(0, 120)); levels.put(KYMO, new Calibration(5, 80));
+        calibrations.put("A", levels);
+        calibrations.put("B", Collections.singletonMap(FILTER, new Calibration(-2, 200)));
+        Result snapshot = new Result(baseline.descriptor, Arrays.asList(a, b), baseline.decisions,
+                baseline.decisionHistory, calibrations);
+        levels.clear(); calibrations.clear();
+        SpotSecondaryStore.write(directory, snapshot);
+        Result restored = SpotSecondaryStore.read(directory);
+        assertEquals(120, restored.calibrations.get("A").get(FILTER).hmax, 0);
+        assertEquals(5, restored.calibrations.get("A").get(KYMO).hmin, 0);
+        assertEquals(80, restored.calibrations.get("A").get(KYMO).hmax, 0);
+        assertEquals(-2, restored.calibrations.get("B").get(FILTER).hmin, 0);
+        assertEquals(200, restored.calibrations.get("B").get(FILTER).hmax, 0);
+    }
+
+    private static void assertFractionEquals(Fraction expected, Fraction actual) {
+        assertEquals(expected.spot, actual.spot);
+        assertArrayEquals(expected.times, actual.times, 0);
+        assertArrayEquals(expected.consumed, actual.consumed, 0);
+        assertArrayEquals(expected.lower, actual.lower, 0);
+        assertArrayEquals(expected.upper, actual.upper, 0);
+        assertArrayEquals(expected.flags, actual.flags);
+        assertArrayEquals(expected.sourceMasks, actual.sourceMasks);
+    }
+
+    /** Independent version-1 fixture writer: no decisions or external artifacts in these fixtures. */
+    private static String legacySnapshot(Result result) throws Exception {
+        java.io.StringWriter writer = new java.io.StringWriter();
+        try (CSVPrinter out = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+            Descriptor d = result.descriptor;
+            out.printRecord("SPOT_SECONDARY_MEASUREMENTS", "1");
+            out.printRecord("DESCRIPTOR", d.id, d.policy, d.inputFingerprint, d.settings.intactRatio, d.settings.emptyRatio, d.settings.confirmations);
+            for (Source source : d.sources) out.printRecord("INPUT", source.id());
+            out.printRecord("END_DESCRIPTOR");
+            for (Fraction f : result.fractions) {
+                out.printRecord("FRACTION", f.spot, f.cage, f.stimulus, f.concentration, f.descriptorId, f.review, f.excluded, f.explanation);
+                legacyArray(out, "TIMES", f.times); legacyArray(out, "CONSUMED", f.consumed);
+                legacyArray(out, "LOWER", f.lower); legacyArray(out, "UPPER", f.upper);
+                List<Object> flags = new ArrayList<>(); flags.add("FLAGS"); for (int v : f.flags) flags.add(v); out.printRecord(flags);
+                List<Object> masks = new ArrayList<>(); masks.add("SOURCES"); for (long v : f.sourceMasks) masks.add(v); out.printRecord(masks);
+                out.printRecord("END_FRACTION");
+            }
+            for (Aggregate a : result.aggregates) {
+                out.printRecord("AGGREGATE", a.cage, a.stimulus, a.concentration, "sum_of_consumed_fractions", "spot_equivalents");
+                List<Object> members = new ArrayList<>(); members.add("MEMBERS"); members.addAll(a.members); out.printRecord(members);
+                legacyArray(out, "TIMES", a.times); legacyArray(out, "CONSUMED", a.consumed); legacyArray(out, "SUBTOTAL", a.subtotal);
+                legacyArray(out, "LOWER", a.lower); legacyArray(out, "UPPER", a.upper);
+                List<Object> unknown = new ArrayList<>(); unknown.add("UNRESOLVED"); for (int v : a.unresolved) unknown.add(v); out.printRecord(unknown);
+                out.printRecord("END_AGGREGATE");
+            }
+            out.printRecord("END_FILE");
+        }
+        return writer.toString();
+    }
+
+    private static void legacyArray(CSVPrinter out, String key, double[] values) throws Exception {
+        List<Object> row = new ArrayList<>(); row.add(key); for (double value : values) row.add(value); out.printRecord(row);
     }
     @Test public void manualPlateauRoundTripsAndOnlyAffectsTheSelectedInterval() throws Exception {
         Path directory = folder.getRoot().toPath();

@@ -20,6 +20,106 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 
 /** Replacement workflow contract; native chart/camera interaction is verified in Eclipse. */
 public class CalculateSpotFractionsPanelTest {
+    @Test public void manualSpotSelectorBrowsesWithoutCallbacksDuringDisplayRefreshAndChartsHaveNoTitles() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
+            List<String> selected = new ArrayList<>();
+            panel.bindSpotSelection(selected::add);
+            panel.setSpots(Arrays.asList("A", "B"));
+            panel.setSpotNavigationEnabled(true);
+            assertTrue(panel.spotSelector.isEnabled());
+            assertEquals(2, panel.spotSelector.getItemCount());
+            assertTrue(selected.isEmpty());
+            panel.spotSelector.setSelectedItem("B");
+            assertEquals(Collections.singletonList("B"), selected);
+
+            plugins.fmp.multitools.experiment.spot.Spot spot = new plugins.fmp.multitools.experiment.spot.Spot();
+            spot.getProperties().setName("A");
+            Source source = plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader.FILTER;
+            plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult measurement =
+                    new plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult(source.method,
+                            new double[] {0, 20}, new double[2], "pixels", Collections.emptyMap(),
+                            Collections.singletonList(new plugins.fmp.multitools.experiment.spot.measurement.SpotMeasuredQuantity(
+                                    source.quantity, "intensity", new double[] {100, 100}, new int[2])));
+            Fraction fraction = new Fraction("A", 0, "", "", "active", Review.RESOLVED, false, "",
+                    new double[] {0, 20}, new double[2], new double[2], new double[2], new int[2], new long[2]);
+            panel.showSpot(new Input(spot, Collections.singletonMap(source, measurement)), fraction, null, seconds -> 0);
+            assertEquals("A", panel.spotSelector.getSelectedItem());
+            assertEquals(Collections.singletonList("B"), selected);
+            assertChartsHaveNoTitles(panel);
+            assertNull(SpotSecondaryCharts.manualFraction(fraction).getTitle());
+            panel.setSpotNavigationEnabled(false);
+            assertFalse(panel.spotSelector.isEnabled());
+            panel.clear();
+            assertEquals(0, panel.spotSelector.getItemCount());
+            assertEquals(Collections.singletonList("B"), selected);
+        });
+    }
+
+    private static void assertChartsHaveNoTitles(Container container) {
+        for (Component component : container.getComponents()) {
+            if (component instanceof ChartPanel) {
+                JFreeChart chart = ((ChartPanel) component).getChart();
+                assertNotNull(chart);
+                assertNull(chart.getTitle());
+            } else if (component instanceof Container) assertChartsHaveNoTitles((Container) component);
+        }
+    }
+
+    @Test public void calibrationGuidesRestorePerSpotAndMeasurementAndShareUpdatesBetweenCharts() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            Source filter = plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader.FILTER;
+            Source kymo = plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader.KYMO;
+            Map<String, Map<Source, Calibration>> saved = new LinkedHashMap<>();
+            Map<Source, Calibration> a = new LinkedHashMap<>();
+            a.put(filter, new Calibration(5, 120)); a.put(kymo, new Calibration(10, 80));
+            saved.put("A", a);
+            saved.put("B", new LinkedHashMap<>(Collections.singletonMap(filter, new Calibration(-2, 220))));
+            int[] changed = {0};
+            PlateauEvidenceChartPanel chart = new PlateauEvidenceChartPanel(value -> { }, true);
+            chart.bindCalibrations(saved, () -> changed[0]++);
+            assertGuideLevels(chart, "A", filter, 5, 120);
+            assertGuideLevels(chart, "A", kymo, 10, 80);
+            assertGuideLevels(chart, "B", filter, -2, 220);
+            assertGuideLevels(chart, "A", filter, 5, 120);
+            // Another chart can edit the shared calibration without changing this chart's spot.
+            saved.get("A").put(filter, new Calibration(7, 150));
+            chart.updateGuides(true, .5);
+            CombinedDomainXYPlot combined = (CombinedDomainXYPlot) chart.getChart().getXYPlot();
+            assertMarkerLevel((XYPlot) combined.getSubplots().get(0), "Hmax", 150);
+            for (Component control : chart.referenceControls().getComponents())
+                if (control instanceof JButton && ((JButton) control).getText().equals("Reset references"))
+                    ((JButton) control).doClick();
+            assertEquals(1, changed[0]);
+            assertFalse(saved.containsKey("A"));
+            assertEquals(220, saved.get("B").get(filter).hmax, 0);
+            assertGuideLevels(chart, "A", filter, 0, 100);
+        });
+    }
+
+    private static void assertGuideLevels(PlateauEvidenceChartPanel chart, String spot, Source source, double hmin, double hmax) {
+        XYPlot plot = new XYPlot(null, null, new NumberAxis("Signal"), null);
+        CombinedDomainXYPlot combined = new CombinedDomainXYPlot(new NumberAxis("Time"));
+        combined.add(plot);
+        chart.setChart(new JFreeChart(combined));
+        chart.setReferences(spot, Collections.singletonMap(plot, new PlateauEvidenceChartPanel.Reference(source, 100)));
+        chart.updateGuides(true, .5);
+        assertMarkerLevel(plot, "Hmin", hmin);
+        assertMarkerLevel(plot, "Hmax", hmax);
+        assertMarkerLevel(plot, "Level", hmin + .5 * (hmax - hmin));
+    }
+
+    private static void assertMarkerLevel(XYPlot plot, String label, double expected) {
+        for (Object value : plot.getRangeMarkers(org.jfree.chart.ui.Layer.FOREGROUND)) {
+            org.jfree.chart.plot.ValueMarker marker = (org.jfree.chart.plot.ValueMarker) value;
+            if (marker.getLabel().startsWith(label)) {
+                assertEquals(expected, marker.getValue(), 0);
+                return;
+            }
+        }
+        fail("Missing guide " + label);
+    }
+
     @Test public void calculationAndDisplaySourcesAreIndependentAndSupportMoreThanTwoInputs() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             CalculateSpotConsumptionPanel panel = new CalculateSpotConsumptionPanel();
