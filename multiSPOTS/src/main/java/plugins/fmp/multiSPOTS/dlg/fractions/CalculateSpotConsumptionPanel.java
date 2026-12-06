@@ -64,6 +64,14 @@ import org.jfree.data.Range;
 import icy.gui.frame.IcyFrame;
 import icy.gui.frame.IcyFrameAdapter;
 import icy.gui.frame.IcyFrameEvent;
+import icy.gui.viewer.Viewer;
+import icy.gui.viewer.ViewerEvent;
+import icy.gui.viewer.ViewerEvent.ViewerEventType;
+import icy.gui.viewer.ViewerListener;
+import icy.sequence.DimensionId;
+import icy.sequence.Sequence;
+import icy.sequence.SequenceEvent;
+import icy.sequence.SequenceListener;
 import plugins.fmp.multiSPOTS.MultiSPOTS;
 import plugins.fmp.multitools.experiment.Experiment;
 import plugins.fmp.multitools.experiment.spot.Spot;
@@ -88,7 +96,7 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryStore;
 import plugins.fmp.multitools.tools.chart.interaction.SpotChartRoiFocus;
 
 /** Calculate, review with external zoomable evidence, then save one secondary snapshot. */
-public final class CalculateSpotConsumptionPanel extends JPanel {
+public final class CalculateSpotConsumptionPanel extends JPanel implements SequenceListener, ViewerListener {
 	private static final long serialVersionUID = 1L;
 	private static final int REQUIRED_FILTER = 0;
 	private static final int MANUAL_PLATEAUS_FILTER = 3;
@@ -120,7 +128,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	private final JPanel plateauFields = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 3));
 	private final JLabel plateauEndLabel = new JLabel("Last plateau camera frame (inclusive)");
 	private final JSpinner plateauEnd = new JSpinner(new SpinnerNumberModel(0, 0, Integer.MAX_VALUE, 1));
-	private final JSpinner remaining = new JSpinner(new SpinnerNumberModel(0.10, 0.0, null, 0.01));
+	private final JSpinner consumed = new JSpinner(new SpinnerNumberModel(0.90, 0.0, 1.0, 0.01));
 	private final JTextField reason = new JTextField(32);
 	private final JSpinner intactPercent = new JSpinner(new SpinnerNumberModel(80.0, 1.0, 100.0, 1.0));
 	private final JSpinner emptyPercent = new JSpinner(new SpinnerNumberModel(12.0, 0.0, 99.0, 1.0));
@@ -155,9 +163,12 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	private int acceptedExperiment = -1;
 	private IcyFrame workspace;
 	private IcyFrame evidenceFrame;
+	private Sequence cursorSequence;
+	private Viewer cursorViewer;
 	private JTabbedPane evidenceTabs;
 	private IcyFrame aggregateFrame;
-	private final PlateauEvidenceChartPanel evidenceChart = new PlateauEvidenceChartPanel(remaining::setValue);
+	private final PlateauEvidenceChartPanel evidenceChart = new PlateauEvidenceChartPanel(
+			remaining -> consumed.setValue(Math.round((1 - remaining) * 10000) / 10000.0));
 	private final ManualFractionPanel manualFraction = new ManualFractionPanel(
 			() -> editManualIntervals(false), () -> editManualIntervals(true));
 	private final ChartPanel aggregateChart = new ChartPanel(null);
@@ -170,6 +181,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	}
 
 	private void init() {
+		evidenceChart.bindFrameNavigation(this::seekCameraMinutes);
+		manualFraction.bindFrameNavigation(this::seekCameraMinutes);
 		evidenceChart.bindCalibrations(calibrations, this::calibrationChanged);
 		manualFraction.bindCalibrations(calibrations, this::calibrationChanged);
 		manualFraction.bindSpotSelection(this::selectManualSpot);
@@ -241,8 +254,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 				return component;
 			}
 		});
-		remaining.setEditor(new JSpinner.NumberEditor(remaining, "0.00##"));
-		remaining.setToolTipText("Drag the plateau or Hmax guide in the evidence chart. Apply accepts values from 0 to 1.");
+		consumed.setEditor(new JSpinner.NumberEditor(consumed, "0.00##"));
+		consumed.setToolTipText("Cumulative fraction consumed: 0 = intact, 1 = fully consumed. Drag the plateau or Hmax guide in the evidence chart.");
 
 		JPanel decisionPanel = new JPanel(flowLayout);
 		decisionPanel.add(decisionKind);
@@ -251,8 +264,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 		decisionPanel.add(goToFrameButton);
 		plateauFields.add(plateauEndLabel);
 		plateauFields.add(plateauEnd);
-		plateauFields.add(new JLabel("Fraction remaining"));
-		plateauFields.add(remaining);
+		plateauFields.add(new JLabel("Fraction consumed"));
+		plateauFields.add(consumed);
 		refreshDecisionFields();
 
 		JPanel reasonPanel = new JPanel(flowLayout);
@@ -301,7 +314,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 			refreshDecisionFields();
 			refreshActions();
 		});
-		remaining.addChangeListener(e -> updatePlateauGuides());
+		consumed.addChangeListener(e -> updatePlateauGuides());
 
 		calculationInputs.addListSelectionListener(e -> {
 			if (!e.getValueIsAdjusting()) {
@@ -364,7 +377,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	private void updatePlateauGuides() {
 		evidenceChart.updateGuides(!busy && selectedName() != null
 				&& isPlateauDecision(decisionKind.getSelectedItem()),
-				((Number) remaining.getValue()).doubleValue());
+				1 - ((Number) consumed.getValue()).doubleValue());
 	}
 
 	private void showPolicy() {
@@ -456,6 +469,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	}
 
 	private void clearState() {
+		listenForCameraFrames(null);
 		calibrations.clear();
 		manualFraction.clear();
 		evidenceChart.setReferences(null, java.util.Collections.emptyMap());
@@ -741,12 +755,12 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 				}
 			}
 			if (decision.kind == DecisionKind.MANUAL_PLATEAU) {
-				remaining.setValue(decision.remainingFraction);
+				consumed.setValue(1 - decision.remainingFraction);
 			}
 			reason.setText(decision.kind == DecisionKind.MANUAL_PLATEAU ? plateauComment(decision.reason) : decision.reason);
 		} else if (displayingDecision || isPlateauDecision(decisionKind.getSelectedItem())) {
 			decisionKind.setSelectedItem(DecisionKind.ACCEPT);
-			remaining.setValue(0.10);
+			consumed.setValue(0.90);
 			reason.setText("");
 		}
 		displayingDecision = decision != null;
@@ -789,16 +803,18 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 			double level = Double.NaN;
 			double end = Double.NaN;
 			if (plateau) {
-				remaining.commitEdit();
-				level = ((Number) remaining.getValue()).doubleValue();
-				if (!(level >= 0 && level <= 1)) {
-					throw new IllegalArgumentException("The fraction remaining must be between 0 and 1. Check the plateau and Hmax levels.");
+				consumed.commitEdit();
+				double consumedFraction = ((Number) consumed.getValue()).doubleValue();
+				if (!(consumedFraction >= 0 && consumedFraction <= 1)) {
+					throw new IllegalArgumentException("The fraction consumed must be between 0 and 1. Check the plateau and Hmax levels.");
 				}
+				// Stored plateau decisions and signal calibration still use fraction remaining.
+				level = 1 - consumedFraction;
 				if (kind == DecisionKind.MANUAL_INTERVALS) {
 					String comment = reason.getText().trim();
-					note = "Zero before camera frame " + frameIndex + ", then " + level + " remaining through the end"
+					note = "Zero before camera frame " + frameIndex + ", then " + consumedFraction + " consumed through the end"
 							+ (comment.isEmpty() ? "" : ". " + comment);
-					Decision decision = new Decision(zeroThenPlateau(fraction.times, time, level), note,
+					Decision decision = new Decision(zeroThenPlateau(fraction.times, time, consumedFraction), note,
 							result.descriptor.inputFingerprint);
 					recalculateDecisions(fraction.spot, decision);
 					return;
@@ -816,12 +832,12 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 				if (firstSample == fraction.times.length || fraction.times[firstSample] > end) {
 					throw new IllegalArgumentException("Choose a plateau interval containing a calculated sample");
 				}
-				note = "Manual plateau: " + level + " remaining, camera frames " + frameIndex + " to " + endFrame
+				note = "Manual plateau: " + consumedFraction + " consumed, camera frames " + frameIndex + " to " + endFrame
 						+ (reason.getText().trim().isEmpty() ? "" : ". " + reason.getText().trim());
 				String calibration = evidenceChart.calibration(fraction.spot, level);
 				Decision previous = decisions.get(fraction.spot);
 				if (calibration.isEmpty() && previous != null && previous.kind == DecisionKind.MANUAL_PLATEAU
-						&& previous.remainingFraction == level) {
+						&& Math.abs(previous.remainingFraction - level) < 1e-12) {
 					String marker = "\nGuide calibration: ";
 					int start = previous.reason.lastIndexOf(marker);
 					if (start >= 0) calibration = previous.reason.substring(start + marker.length());
@@ -834,7 +850,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 		}
 	}
 
-	static List<ManualInterval> zeroThenPlateau(double[] times, double start, double remaining) {
+	static List<ManualInterval> zeroThenPlateau(double[] times, double start, double consumed) {
 		int first = Arrays.binarySearch(times, start);
 		if (first < 0) first = -first - 1;
 		if (first == times.length) {
@@ -842,7 +858,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 		}
 		List<ManualInterval> intervals = new ArrayList<>(2);
 		if (first > 0) intervals.add(new ManualInterval(times[0], times[first - 1], 0));
-		intervals.add(new ManualInterval(start, times[times.length - 1], 1 - remaining));
+		intervals.add(new ManualInterval(start, times[times.length - 1], consumed));
 		return intervals;
 	}
 
@@ -952,7 +968,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 	private static void appendDecision(StringBuilder text, String spot, Decision decision, String status) {
 		text.append(spot).append(" — ").append(decisionLabel(decision.kind)).append('\n').append(status);
 		if (decision.kind == DecisionKind.MANUAL_PLATEAU) {
-			text.append(decision.remainingFraction).append(" remaining, ").append(decision.timeSeconds).append("–")
+			text.append(1 - decision.remainingFraction).append(" consumed, ").append(decision.timeSeconds).append("–")
 					.append(decision.endTimeSeconds).append(" s\n");
 		} else if (decision.kind == DecisionKind.MANUAL_INTERVALS) {
 			for (ManualInterval interval : decision.intervals)
@@ -1024,6 +1040,12 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 		if (evidenceFrame == null || !evidenceFrame.isVisible()) {
 			evidenceFrame = new IcyFrame("Spot evidence - curves, kymograph and fraction", true, true, true, true);
 			evidenceFrame.setLayout(new BorderLayout());
+			IcyFrame openedFrame = evidenceFrame;
+			evidenceFrame.addFrameListener(new IcyFrameAdapter() {
+				@Override public void icyFrameClosed(IcyFrameEvent e) {
+					if (evidenceFrame == openedFrame) listenForCameraFrames(null);
+				}
+			});
 			JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, evidenceChart, strip);
 			split.setResizeWeight(.8);
 			JPanel evidenceTab = new JPanel(new BorderLayout());
@@ -1040,6 +1062,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 		refreshEvidence();
 		evidenceTabs.setSelectedIndex(manualEdit ? 1 : 0);
 		evidenceFrame.setVisible(true);
+		listenForCameraFrames(experiment == null || experiment.getSeqCamData() == null
+				? null : experiment.getSeqCamData().getSequence());
 		evidenceFrame.requestFocus();
 	}
 
@@ -1079,6 +1103,11 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 				moveToSeconds(clock[start]);
 			}
 		}
+		// Reviewing another spot can refresh or replace the camera viewer.
+		listenForCameraFrames(experiment == null || experiment.getSeqCamData() == null
+				? null : experiment.getSeqCamData().getSequence());
+		evidenceChart.revealFrame();
+		manualFraction.revealFrame();
 	}
 
 	private static double firstRelevantTime(Fraction fraction) {
@@ -1177,6 +1206,80 @@ public final class CalculateSpotConsumptionPanel extends JPanel {
 			}
 		}
 		return best;
+	}
+
+	private void listenForCameraFrames(Sequence sequence) {
+		if (cursorSequence != sequence) {
+			if (cursorViewer != null) cursorViewer.removeListener(this);
+			cursorViewer = null;
+			if (cursorSequence != null) cursorSequence.removeListener(this);
+			cursorSequence = sequence;
+			if (sequence != null) sequence.addListener(this);
+		}
+		attachCameraViewer();
+	}
+
+	private void attachCameraViewer() {
+		Viewer viewer = cursorSequence == null ? null : cursorSequence.getFirstViewer();
+		if (viewer != cursorViewer) {
+			if (cursorViewer != null) cursorViewer.removeListener(this);
+			cursorViewer = viewer;
+			if (viewer != null) viewer.addListener(this);
+		}
+		refreshCameraCursor();
+	}
+
+	private void refreshCameraCursor() {
+		if (!SwingUtilities.isEventDispatchThread()) {
+			SwingUtilities.invokeLater(this::refreshCameraCursor);
+			return;
+		}
+		double[] clock = cameraClock();
+		// Keep the review cursor usable even before a camera viewer is available.
+		int image = cursorViewer != null ? cursorViewer.getPositionT()
+				: experiment != null && evidenceFrame != null && evidenceFrame.isVisible()
+						? ((Number) frame.getValue()).intValue() : -1;
+		double minutes = image >= 0 && image < clock.length ? clock[image] / 60.0 : Double.NaN;
+		evidenceChart.showFrameMinutes(minutes);
+		manualFraction.showFrameMinutes(minutes);
+	}
+
+	private void seekCameraMinutes(double minutes) {
+		attachCameraViewer();
+		double[] clock = cameraClock();
+		if (clock.length == 0) return;
+		if (cursorViewer == null) {
+			moveToSeconds(minutes * 60);
+			listenForCameraFrames(experiment == null || experiment.getSeqCamData() == null
+					? null : experiment.getSeqCamData().getSequence());
+			return;
+		}
+		int image = nearestCameraFrame(clock, minutes * 60);
+		Sequence sequence = cursorViewer.getSequence();
+		if (sequence == null || sequence.getSizeT() <= 0) return;
+		image = Math.min(image, sequence.getSizeT() - 1);
+		if (image != cursorViewer.getPositionT()) cursorViewer.setPositionT(image);
+		refreshCameraCursor();
+	}
+
+	@Override public void sequenceChanged(SequenceEvent event) {
+		if (cursorViewer == null) attachCameraViewer();
+	}
+
+	@Override public void sequenceClosed(Sequence sequence) {
+		if (sequence == cursorSequence) listenForCameraFrames(null);
+	}
+
+	@Override public void viewerChanged(ViewerEvent event) {
+		if (event.getSource() == cursorViewer && event.getType() == ViewerEventType.POSITION_CHANGED
+				&& event.getDim() == DimensionId.T) refreshCameraCursor();
+	}
+
+	@Override public void viewerClosed(Viewer viewer) {
+		if (viewer != cursorViewer) return;
+		viewer.removeListener(this);
+		cursorViewer = null;
+		refreshCameraCursor();
 	}
 
 	private interface Work {

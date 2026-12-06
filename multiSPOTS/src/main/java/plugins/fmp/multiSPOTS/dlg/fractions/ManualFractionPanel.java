@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.DoubleToIntFunction;
+import java.util.function.DoubleConsumer;
 import java.util.function.Consumer;
 
 import javax.swing.JButton;
@@ -21,7 +22,6 @@ import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.table.DefaultTableModel;
 
-import org.jfree.chart.ChartPanel;
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
@@ -42,7 +42,7 @@ final class ManualFractionPanel extends JPanel {
 	private final DefaultTableModel rows = new DefaultTableModel(
 			new String[] { "First camera frame", "Last camera frame (inclusive)", "Fraction consumed" }, 0);
 	private final JTable table = new JTable(rows);
-	private final ChartPanel previewChart = new ChartPanel(null);
+	private final FrameCursorChartPanel previewChart = new FrameCursorChartPanel();
 	private final JComboBox<Source> measurement = new JComboBox<>();
 	final JComboBox<String> spotSelector = new JComboBox<>();
 	private Consumer<String> spotSelected = name -> { };
@@ -149,6 +149,21 @@ final class ManualFractionPanel extends JPanel {
 
 	void bindCalibrations(Map<String, Map<Source, Calibration>> calibrations, Runnable changed) {
 		measurementChart.bindCalibrations(calibrations, changed);
+	}
+
+	void bindFrameNavigation(DoubleConsumer picked) {
+		measurementChart.bindFrameNavigation(picked);
+		previewChart.bindFrameNavigation(picked);
+	}
+
+	void showFrameMinutes(double minutes) {
+		measurementChart.showFrameMinutes(minutes);
+		previewChart.showFrameMinutes(minutes);
+	}
+
+	void revealFrame() {
+		measurementChart.revealFrame();
+		previewChart.revealFrame();
 	}
 
 	void bindSpotSelection(Consumer<String> selected) {

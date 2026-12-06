@@ -20,9 +20,128 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 
 /** Replacement workflow contract; native chart/camera interaction is verified in Eclipse. */
 public class CalculateSpotFractionsPanelTest {
+    @Test public void reviewedFrameIsVisibleAtRecordingStartAndOutsidePreviousSpotZoom() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            for (FrameCursorChartPanel panel : Arrays.asList(new FrameCursorChartPanel(),
+                    new PlateauEvidenceChartPanel(value -> { }))) {
+                NumberAxis time = new NumberAxis("Minutes");
+                CombinedDomainXYPlot combined = new CombinedDomainXYPlot(time);
+                combined.add(new XYPlot(null, null, new NumberAxis("Signal"), null));
+                panel.setChart(new JFreeChart(combined));
+                for (double minutes : new double[] {0, 5, 25, 30, 45}) {
+                    time.setRange(20, 30); // Zoom retained from the previous spot.
+                    panel.showFrameMinutes(minutes);
+                    panel.revealFrame();
+                    assertEquals(10, time.getRange().getLength(), 1e-12);
+                    assertTrue("Cursor must be inside the plot, away from either axis",
+                            minutes > time.getLowerBound() && minutes < time.getUpperBound());
+                    if (minutes == 25) {
+                        assertEquals(20, time.getLowerBound(), 0);
+                        assertEquals(30, time.getUpperBound(), 0);
+                    }
+                    org.jfree.chart.plot.ValueMarker marker = (org.jfree.chart.plot.ValueMarker)
+                            ((XYPlot) combined.getSubplots().get(0))
+                            .getDomainMarkers(org.jfree.chart.ui.Layer.FOREGROUND).iterator().next();
+                    assertEquals(minutes, marker.getValue(), 0);
+                    assertEquals(1f, marker.getAlpha(), 0);
+                }
+            }
+        });
+    }
+
+    @Test public void evidenceAndManualGuidesLabelConsumptionWithoutReversingSignalLevels() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            Source filter = plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader.FILTER;
+            for (boolean manual : new boolean[] {false, true}) {
+                PlateauEvidenceChartPanel chart = new PlateauEvidenceChartPanel(value -> { }, manual);
+                Map<String, Map<Source, Calibration>> calibrations = new LinkedHashMap<>();
+                calibrations.put("A", Collections.singletonMap(filter, new Calibration(20, 100)));
+                chart.bindCalibrations(calibrations, () -> { });
+                XYPlot plot = new XYPlot(null, null, new NumberAxis("Signal"), null);
+                CombinedDomainXYPlot combined = new CombinedDomainXYPlot(new NumberAxis("Minutes"));
+                combined.add(plot);
+                chart.setChart(new JFreeChart(combined));
+                chart.setReferences("A", Collections.singletonMap(plot,
+                        new PlateauEvidenceChartPanel.Reference(filter, 100)));
+                for (double remaining : new double[] {1, .25, 0}) {
+                    chart.updateGuides(true, remaining);
+                    String prefix = manual ? "Level" : "Plateau";
+                    assertMarkerLevel(plot, prefix, 20 + remaining * 80);
+                    String expected = String.format(Locale.ROOT, "%.1f%% consumed", (1 - remaining) * 100);
+                    boolean found = false;
+                    for (Object value : plot.getRangeMarkers(org.jfree.chart.ui.Layer.FOREGROUND)) {
+                        org.jfree.chart.plot.ValueMarker marker = (org.jfree.chart.plot.ValueMarker) value;
+                        if (marker.getLabel().startsWith(prefix)) {
+                            assertTrue(marker.getLabel(), marker.getLabel().contains(expected));
+                            found = true;
+                        }
+                    }
+                    assertTrue(found);
+                }
+            }
+        });
+    }
+
+    @Test public void cameraCursorDragsAcrossSubplotsAfterScalingAndZoomAndSurvivesChartRefresh() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            for (FrameCursorChartPanel panel : Arrays.asList(new FrameCursorChartPanel(),
+                    new PlateauEvidenceChartPanel(value -> fail("Frame drag changed the plateau")))) {
+                NumberAxis time = new NumberAxis("Minutes");
+                time.setRange(2, 10);
+                CombinedDomainXYPlot combined = new CombinedDomainXYPlot(time);
+                combined.add(new XYPlot(null, null, new NumberAxis("Signal"), null));
+                combined.add(new XYPlot(null, null, new NumberAxis("Fraction"), null));
+                panel.setChart(new JFreeChart(combined));
+                panel.showFrameMinutes(4);
+                double[] picked = {-1};
+                panel.bindFrameNavigation(minutes -> {
+                    picked[0] = minutes;
+                    panel.showFrameMinutes(minutes); // Simulate the camera frame callback.
+                });
+                for (int width : new int[] {1000, 400}) {
+                    panel.setSize(width, 500);
+                    paint(panel);
+                    Rectangle2D javaArea = panel.getChartRenderingInfo().getPlotInfo().getSubplotInfo(1).getDataArea();
+                    Rectangle2D area = new Rectangle2D.Double(
+                            panel.getInsets().left + javaArea.getX() * panel.getScaleX(),
+                            panel.getInsets().top + javaArea.getY() * panel.getScaleY(),
+                            javaArea.getWidth() * panel.getScaleX(), javaArea.getHeight() * panel.getScaleY());
+                    int from = (int) Math.round(time.valueToJava2D(4, area, combined.getDomainAxisEdge()));
+                    int to = (int) Math.round(time.valueToJava2D(7, area, combined.getDomainAxisEdge()));
+                    int y = (int) area.getCenterY();
+                    panel.mousePressed(cursorEvent(panel, java.awt.event.MouseEvent.MOUSE_PRESSED, from, y));
+                    panel.mouseDragged(cursorEvent(panel, java.awt.event.MouseEvent.MOUSE_DRAGGED, to, y));
+                    panel.mouseReleased(cursorEvent(panel, java.awt.event.MouseEvent.MOUSE_RELEASED, to, y));
+                    assertEquals(7, picked[0], .04);
+                    assertEquals(2, time.getLowerBound(), 0);
+                    assertEquals(10, time.getUpperBound(), 0);
+                    for (Object child : combined.getSubplots()) {
+                        org.jfree.chart.plot.ValueMarker marker = (org.jfree.chart.plot.ValueMarker)
+                                ((XYPlot) child).getDomainMarkers(org.jfree.chart.ui.Layer.FOREGROUND).iterator().next();
+                        assertEquals(picked[0], marker.getValue(), 0);
+                        assertEquals(1f, marker.getAlpha(), 0);
+                    }
+                    panel.showFrameMinutes(4);
+                }
+                XYPlot replacement = new XYPlot(null, new NumberAxis("Minutes"), new NumberAxis("Signal"), null);
+                panel.setChart(new JFreeChart(replacement));
+                org.jfree.chart.plot.ValueMarker marker = (org.jfree.chart.plot.ValueMarker)
+                        replacement.getDomainMarkers(org.jfree.chart.ui.Layer.FOREGROUND).iterator().next();
+                assertEquals(4, marker.getValue(), 0);
+                panel.showFrameMinutes(Double.NaN);
+                assertEquals(0f, marker.getAlpha(), 0);
+            }
+        });
+    }
+
+    private static java.awt.event.MouseEvent cursorEvent(JComponent panel, int type, int x, int y) {
+        return new java.awt.event.MouseEvent(panel, type, 0, java.awt.event.InputEvent.BUTTON1_DOWN_MASK,
+                x, y, 1, false, java.awt.event.MouseEvent.BUTTON1);
+    }
+
     @Test public void zeroThenPlateauCoversSamplesEvenBetweenCameraFrames() {
         double[] times = {0, 20, 35, 40, 60, 85};
-        List<ManualInterval> intervals = CalculateSpotConsumptionPanel.zeroThenPlateau(times, 40, .14);
+        List<ManualInterval> intervals = CalculateSpotConsumptionPanel.zeroThenPlateau(times, 40, .86);
         assertEquals(2, intervals.size());
         assertEquals(0, intervals.get(0).start, 0);
         assertEquals(35, intervals.get(0).end, 0);
@@ -30,10 +149,16 @@ public class CalculateSpotFractionsPanelTest {
         assertEquals(40, intervals.get(1).start, 0);
         assertEquals(85, intervals.get(1).end, 0);
         assertEquals(.86, intervals.get(1).consumed, 1e-12);
-        List<ManualInterval> fromFirstFrame = CalculateSpotConsumptionPanel.zeroThenPlateau(times, 0, .14);
+        List<ManualInterval> fromFirstFrame = CalculateSpotConsumptionPanel.zeroThenPlateau(times, 0, .86);
         assertEquals(1, fromFirstFrame.size());
         assertEquals(0, fromFirstFrame.get(0).start, 0);
         assertEquals(85, fromFirstFrame.get(0).end, 0);
+        assertEquals(.86, fromFirstFrame.get(0).consumed, 0);
+        for (double consumed : new double[] {0, 1}) {
+            List<ManualInterval> boundary = CalculateSpotConsumptionPanel.zeroThenPlateau(times, 40, consumed);
+            assertEquals(0, boundary.get(0).consumed, 0);
+            assertEquals(consumed, boundary.get(1).consumed, 0);
+        }
     }
 
     @Test public void manualSpotSelectorBrowsesWithoutCallbacksDuringDisplayRefreshAndChartsHaveNoTitles() throws Exception {

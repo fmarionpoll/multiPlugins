@@ -15,7 +15,6 @@ import javax.swing.JButton;
 import javax.swing.JPanel;
 import javax.swing.JToggleButton;
 
-import org.jfree.chart.ChartPanel;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
 import org.jfree.chart.plot.PlotRenderingInfo;
 import org.jfree.chart.plot.ValueMarker;
@@ -27,7 +26,7 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Calibration;
 
 /** Draggable intact-reference and plateau levels on the primary evidence plots. */
-final class PlateauEvidenceChartPanel extends ChartPanel {
+final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 	private static final long serialVersionUID = 1L;
 	private static final Color GUIDE_COLOR = new Color(38, 78, 160);
 	private static final Color REFERENCE_COLOR = new Color(139, 73, 28);
@@ -58,7 +57,7 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 	}
 
 	PlateauEvidenceChartPanel(DoubleConsumer fractionPicked, boolean intervalEditor) {
-		super(null);
+		super();
 		this.fractionPicked = fractionPicked;
 		this.intervalEditor = intervalEditor;
 		referencePicker.addItemListener(e -> referencePicker.setText(referencePicker.isSelected()
@@ -141,7 +140,7 @@ final class PlateauEvidenceChartPanel extends ChartPanel {
 						guide.fixedBaseline ? " (fixed)" : ""));
 				String levelLabel = intervalEditor
 						? String.format(Locale.ROOT, "Level %.2f (%.1f%% consumed)", level, (1 - remaining) * 100)
-						: String.format(Locale.ROOT, "Plateau %.2f (%.1f%%)", level, remaining * 100);
+						: String.format(Locale.ROOT, "Plateau %.2f (%.1f%% consumed)", level, (1 - remaining) * 100);
 				updateMarker(guide.plateau, level, levelLabel);
 				updateMarker(guide.intact, guide.reference, String.format(Locale.ROOT, "Hmax %.2f (%s)", guide.reference,
 						manualReferences.containsKey(key) ? "stored / manual" : "automatic"));
