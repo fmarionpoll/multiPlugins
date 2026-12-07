@@ -172,6 +172,7 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 	@Override
 	public void mousePressed(MouseEvent event) {
 		suppressClick = false;
+		if (!referencePicker.isSelected() && beginBoundaryGesture(event)) return;
 		if (enabled && SwingUtilities.isLeftMouseButton(event)) {
 			Point2D point = translateScreenToJava2D(event.getPoint());
 			for (Map.Entry<XYPlot, Guide> entry : guides.entrySet()) {
@@ -209,7 +210,7 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 				}
 			}
 		}
-		super.mousePressed(event);
+		pressCameraOrChart(event);
 	}
 
 	private double distanceToMarker(XYPlot plot, ValueMarker marker, Rectangle2D area, Point2D point) {

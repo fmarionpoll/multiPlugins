@@ -866,7 +866,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		Fraction fraction = selectedFraction();
 		if (fraction == null || busy || !recipeCurrent()) return;
 		try {
-			Decision candidate = manualFraction.decision(cameraClock(), fraction, result.descriptor.inputFingerprint);
+			Decision candidate = manualFraction.decision(result.descriptor.inputFingerprint);
 			if (applyIntervals) {
 				recalculateDecisions(fraction.spot, candidate);
 				return;
@@ -1073,8 +1073,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		if (input == null || fraction == null) {
 			return;
 		}
-		double[] manualClock = cameraClock();
-		manualFraction.showSpot(input, fraction, decisions.get(fraction.spot), seconds -> nearestCameraFrame(manualClock, seconds));
+		manualFraction.showSpot(input, fraction, decisions.get(fraction.spot), cameraClock());
 		Range zoom = evidenceChart.getChart() == null ? null
 				: evidenceChart.getChart().getXYPlot().getDomainAxis().getRange();
 		Map<XYPlot, PlateauEvidenceChartPanel.Reference> references = new LinkedHashMap<>();
@@ -1198,7 +1197,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		}
 	}
 
-	private static int nearestCameraFrame(double[] clock, double seconds) {
+	static int nearestCameraFrame(double[] clock, double seconds) {
 		int best = 0;
 		for (int i = 1; i < clock.length; i++) {
 			if (Math.abs(clock[i] - seconds) < Math.abs(clock[best] - seconds)) {

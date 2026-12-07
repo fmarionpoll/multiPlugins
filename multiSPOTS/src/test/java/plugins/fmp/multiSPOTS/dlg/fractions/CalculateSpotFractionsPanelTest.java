@@ -184,7 +184,7 @@ public class CalculateSpotFractionsPanelTest {
                                     source.quantity, "intensity", new double[] {100, 100}, new int[2])));
             Fraction fraction = new Fraction("A", 0, "", "", "active", Review.RESOLVED, false, "",
                     new double[] {0, 20}, new double[2], new double[2], new double[2], new int[2], new long[2]);
-            panel.showSpot(new Input(spot, Collections.singletonMap(source, measurement)), fraction, null, seconds -> 0);
+            panel.showSpot(new Input(spot, Collections.singletonMap(source, measurement)), fraction, null, fraction.times);
             assertEquals("A", panel.spotSelector.getSelectedItem());
             assertEquals(Collections.singletonList("B"), selected);
             assertChartsHaveNoTitles(panel);
@@ -195,6 +195,98 @@ public class CalculateSpotFractionsPanelTest {
             assertEquals(0, panel.spotSelector.getItemCount());
             assertEquals(Collections.singletonList("B"), selected);
         });
+    }
+
+    @Test public void manualBoundariesSplitSevenIntervalsAndDragTheirSharedFrameLimits() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            double[] clock = {0, 40, 100, 160, 230, 290, 360, 430, 515, 600};
+            double[] samples = {0, 40, 98, 100, 160, 230, 290, 360, 430, 515, 600};
+            plugins.fmp.multitools.experiment.spot.Spot spot = new plugins.fmp.multitools.experiment.spot.Spot();
+            spot.getProperties().setName("A");
+            Source source = plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader.FILTER;
+            plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult measurement =
+                    new plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult(source.method, clock,
+                            new double[clock.length], "pixels", Collections.emptyMap(),
+                            Collections.singletonList(new plugins.fmp.multitools.experiment.spot.measurement.SpotMeasuredQuantity(
+                                    source.quantity, "intensity", new double[clock.length], new int[clock.length])));
+            Input input = new Input(spot, Collections.singletonMap(source, measurement));
+            int n = samples.length;
+            Fraction fraction = new Fraction("A", 0, "", "", "active", Review.RESOLVED, false, "",
+                    samples, new double[n], new double[n], new double[n], new int[n], new long[n]);
+            ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
+            panel.showSpot(input, fraction, null, clock);
+            panel.setActionsEnabled(true);
+            JTable table = descendants(panel, JTable.class).get(0);
+            JToggleButton place = descendants(panel, JToggleButton.class).stream()
+                    .filter(button -> button.getText().equals("Add boundaries")).findFirst().get();
+            List<FrameCursorChartPanel> charts = descendants(panel, FrameCursorChartPanel.class);
+            FrameCursorChartPanel signal = charts.stream().filter(PlateauEvidenceChartPanel.class::isInstance)
+                    .findFirst().get();
+            FrameCursorChartPanel preview = charts.stream().filter(chart -> chart != signal).findFirst().get();
+            place.doClick();
+            for (int frame = 2; frame <= 7; frame++) {
+                FrameCursorChartPanel chart = frame % 2 == 0 ? signal : preview;
+                chart.mousePressed(chartEventAt(chart, java.awt.event.MouseEvent.MOUSE_PRESSED, clock[frame]));
+                chart.mouseReleased(chartEventAt(chart, java.awt.event.MouseEvent.MOUSE_RELEASED, clock[frame]));
+            }
+            place.doClick();
+            assertEquals(7, table.getRowCount());
+            assertEquals(0, table.getValueAt(0, 0));
+            assertEquals(0.0, table.getValueAt(0, 2));
+            assertEquals(clock.length - 1, table.getValueAt(6, 1));
+            for (int row = 1; row < table.getRowCount(); row++) {
+                assertEquals(row + 1, table.getValueAt(row, 0));
+                assertEquals(row, table.getValueAt(row - 1, 1));
+                table.setValueAt(row / 10.0, row, 2);
+            }
+            assertTrue(panel.decision("inputs").intervals.get(0).end >= 98);
+            preview.mousePressed(chartEventAt(preview, java.awt.event.MouseEvent.MOUSE_PRESSED, 100));
+            preview.mouseDragged(chartEventAt(preview, java.awt.event.MouseEvent.MOUSE_DRAGGED, 230));
+            assertEquals(2, table.getValueAt(1, 0)); // Cannot cross the next boundary.
+            preview.mouseDragged(chartEventAt(preview, java.awt.event.MouseEvent.MOUSE_DRAGGED, 40));
+            assertEquals(0, table.getValueAt(0, 1));
+            assertEquals(1, table.getValueAt(1, 0));
+            preview.mouseReleased(chartEventAt(preview, java.awt.event.MouseEvent.MOUSE_RELEASED, 40));
+            table.setValueAt(.05, 0, 2);
+            Decision decision = panel.decision("inputs");
+            assertEquals(.05, decision.intervals.get(0).consumed, 0);
+            assertEquals(40, decision.intervals.get(1).start, 0);
+            assertEquals(600, decision.intervals.get(6).end, 0);
+            panel.showSpot(input, fraction, decision, clock);
+            assertEquals(0, table.getValueAt(0, 1));
+            assertEquals(1, table.getValueAt(1, 0));
+            for (FrameCursorChartPanel chart : charts) {
+                XYPlot plot = chart.getChart().getXYPlot();
+                if (plot instanceof CombinedDomainXYPlot)
+                    plot = (XYPlot) ((CombinedDomainXYPlot) plot).getSubplots().get(0);
+                assertEquals(7, plot.getDomainMarkers(org.jfree.chart.ui.Layer.FOREGROUND).size());
+                table.setValueAt(8, 6, 1);
+                assertEquals(8, plot.getDomainMarkers(org.jfree.chart.ui.Layer.FOREGROUND).size());
+                table.setValueAt(9, 6, 1);
+                assertEquals(7, plot.getDomainMarkers(org.jfree.chart.ui.Layer.FOREGROUND).size());
+            }
+        });
+    }
+
+    private static <T extends Component> List<T> descendants(Container container, Class<T> type) {
+        List<T> result = new ArrayList<>();
+        for (Component component : container.getComponents()) {
+            if (type.isInstance(component)) result.add(type.cast(component));
+            if (component instanceof Container) result.addAll(descendants((Container) component, type));
+        }
+        return result;
+    }
+
+    private static java.awt.event.MouseEvent chartEventAt(FrameCursorChartPanel chart, int type, double seconds) {
+        chart.setSize(1000, 260);
+        XYPlot plot = chart.getChart().getXYPlot();
+        plot.getDomainAxis().setRange(0, 10.5);
+        paint(chart);
+        org.jfree.chart.plot.PlotRenderingInfo info = chart.getChartRenderingInfo().getPlotInfo();
+        Rectangle2D area = (info.getSubplotCount() > 0 ? info.getSubplotInfo(0) : info).getDataArea();
+        double x = plot.getDomainAxis().valueToJava2D(seconds / 60, area, plot.getDomainAxisEdge());
+        return cursorEvent(chart, type, (int) Math.round(chart.getInsets().left + x * chart.getScaleX()),
+                (int) Math.round(chart.getInsets().top + area.getCenterY() * chart.getScaleY()));
     }
 
     private static void assertChartsHaveNoTitles(Container container) {

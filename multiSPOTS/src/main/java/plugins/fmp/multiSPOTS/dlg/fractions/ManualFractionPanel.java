@@ -5,10 +5,11 @@ import java.awt.FlowLayout;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.DoubleToIntFunction;
+import java.util.TreeMap;
 import java.util.function.DoubleConsumer;
 import java.util.function.Consumer;
 
@@ -20,6 +21,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import javax.swing.table.DefaultTableModel;
 
 import org.jfree.chart.JFreeChart;
@@ -50,27 +52,34 @@ final class ManualFractionPanel extends JPanel {
 	private final PlateauEvidenceChartPanel measurementChart = new PlateauEvidenceChartPanel(this::setIntervalLevel, true);
 	private final JTextField comment = new JTextField(22);
 	private final JLabel status = new JLabel();
+	private final JButton add = new JButton("Add interval");
+	private final JToggleButton placeBoundary = new JToggleButton("Add boundaries");
+	private final JButton remove = new JButton("Remove selected interval");
 	private final JButton preview = new JButton("Preview intervals");
 	private final JButton apply = new JButton("Apply intervals");
 	private String spot;
 	private Input measurementInput;
+	private double[] clock = new double[0];
+	private double[] sampleTimes = new double[0];
 	private Decision shownDecision;
 	private int revision;
 	private boolean showingSpot;
+	private boolean updatingBoundaries;
 	private boolean changingMeasurements;
 	private boolean editable;
 
 	ManualFractionPanel(Runnable previewAction, Runnable applyAction) {
 		super(new BorderLayout());
 		table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-		JButton add = new JButton("Add interval");
-		add.addActionListener(e -> {
-			rows.addRow(new Object[] { "", "", "" });
-			int row = rows.getRowCount() - 1;
-			table.setRowSelectionInterval(row, row);
+		add.addActionListener(e -> addInterval());
+		placeBoundary.setToolTipText("Click a chart to split an interval. Drag a teal line to change a boundary.");
+		placeBoundary.addActionListener(e -> {
+			if (placeBoundary.isSelected()) status.setText("Click each transition on either chart. Drag the teal lines to adjust.");
 		});
-		JButton remove = new JButton("Remove selected interval");
+		measurementChart.bindBoundaryPlacement(placeBoundary::isSelected, this::splitAt);
+		previewChart.bindBoundaryPlacement(placeBoundary::isSelected, this::splitAt);
 		remove.addActionListener(e -> {
+			if (!finishCellEdit()) return;
 			int[] selected = table.getSelectedRows();
 			for (int index = selected.length - 1; index >= 0; index--) {
 				rows.removeRow(selected[index]);
@@ -78,6 +87,7 @@ final class ManualFractionPanel extends JPanel {
 		});
 		JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT));
 		buttons.add(add);
+		buttons.add(placeBoundary);
 		buttons.add(remove);
 		buttons.add(new JLabel("Comment"));
 		buttons.add(comment);
@@ -99,8 +109,7 @@ final class ManualFractionPanel extends JPanel {
 		apply.addActionListener(e -> applyAction.run());
 		rows.addTableModelListener(e -> {
 			revision++;
-			if (!showingSpot) status.setText("Interval edits pending. Click Apply intervals, then 3. Save in the calculation window.");
-			updateMeasurementGuides();
+			if (!showingSpot && !updatingBoundaries) intervalsChanged();
 		});
 		table.getSelectionModel().addListSelectionListener(e -> updateMeasurementGuides());
 		measurement.addActionListener(e -> {
@@ -109,7 +118,7 @@ final class ManualFractionPanel extends JPanel {
 		JPanel measurementControls = measurementChart.referenceControls();
 		measurementControls.add(new JLabel("Measurement"), 0);
 		measurementControls.add(measurement, 1);
-		measurementControls.add(new JLabel("Select an interval row to set its level"));
+		measurementControls.add(new JLabel("Select a row to set its level"));
 		JPanel measurementPanel = new JPanel(new BorderLayout());
 		measurementPanel.add(measurementControls, BorderLayout.NORTH);
 		measurementPanel.add(measurementChart, BorderLayout.CENTER);
@@ -120,30 +129,40 @@ final class ManualFractionPanel extends JPanel {
 		add(top, BorderLayout.NORTH);
 		add(split, BorderLayout.CENTER);
 		add(status, BorderLayout.SOUTH);
+		setActionsEnabled(false);
 	}
 
-	void showSpot(Input input, Fraction fraction, Decision decision, DoubleToIntFunction frameAt) {
+	void showSpot(Input input, Fraction fraction, Decision decision, double[] clock) {
+		this.clock = clock;
+		sampleTimes = fraction.times;
 		changingSpots = true;
 		spotSelector.setSelectedItem(fraction.spot);
 		changingSpots = false;
 		if (!Objects.equals(spot, fraction.spot) || shownDecision != decision) {
+			placeBoundary.setSelected(false);
 			spot = fraction.spot;
 			shownDecision = decision;
 			showingSpot = true;
 			rows.setRowCount(0);
 			comment.setText("");
 			if (decision != null && decision.kind == DecisionKind.MANUAL_INTERVALS) {
-				for (ManualInterval interval : decision.intervals)
-					rows.addRow(new Object[] { frameAt.applyAsInt(interval.start), frameAt.applyAsInt(interval.end), interval.consumed });
+				for (ManualInterval interval : decision.intervals) {
+					int last = frameAt(interval.end);
+					// An adjacent row can cover calculated samples between camera frames.
+					if (last > 0 && interval.end == Math.nextDown(clock[last])) last--;
+					rows.addRow(new Object[] { frameAt(interval.start), last, interval.consumed });
+				}
 				comment.setText(decision.reason);
 			} else if (decision != null && decision.kind == DecisionKind.MANUAL_PLATEAU) {
-				rows.addRow(new Object[] { frameAt.applyAsInt(decision.timeSeconds), frameAt.applyAsInt(decision.endTimeSeconds),
+				rows.addRow(new Object[] { frameAt(decision.timeSeconds), frameAt(decision.endTimeSeconds),
 						1 - decision.remainingFraction });
 			}
 			showingSpot = false;
 			if (rows.getRowCount() > 0) table.setRowSelectionInterval(0, 0);
 		}
 		if (measurementInput != input) setMeasurementInput(input);
+		else updateMeasurementGuides();
+		updateIntervalBoundaries();
 		showChart(fraction, "Current result. Frames start at 0. Unedited samples use the automatic result when you apply intervals.");
 	}
 
@@ -184,6 +203,9 @@ final class ManualFractionPanel extends JPanel {
 
 	void clear() {
 		spot = null;
+		clock = new double[0];
+		sampleTimes = new double[0];
+		placeBoundary.setSelected(false);
 		setSpots(Collections.emptyList());
 		setSpotNavigationEnabled(false);
 		shownDecision = null;
@@ -200,9 +222,141 @@ final class ManualFractionPanel extends JPanel {
 
 	void setActionsEnabled(boolean enabled) {
 		editable = enabled;
+		remove.setEnabled(enabled);
+		table.setEnabled(enabled);
 		preview.setEnabled(enabled);
 		apply.setEnabled(enabled);
 		updateMeasurementGuides();
+		updateIntervalBoundaries();
+	}
+
+	private void addInterval() {
+		if (!finishCellEdit()) return;
+		int row = rows.getRowCount();
+		int previousEnd = row == 0 ? -1 : frameInCell(row - 1, 1);
+		Object first = row == 0 ? 0 : previousEnd >= 0 && previousEnd < clock.length - 1 ? previousEnd + 1 : "";
+		rows.addRow(new Object[] { first,
+				clock.length - 1, row == 0 ? 0.0 : "" });
+		table.setRowSelectionInterval(row, row);
+	}
+
+	private void splitAt(double minutes) {
+		if (!finishCellEdit()) return;
+		int frame = frameAt(minutes * 60);
+		int count = rows.getRowCount();
+		TreeMap<Integer, IntervalBoundary> boundaries = intervalBoundaries();
+		for (int row = 0; row < Math.max(1, count); row++) {
+			int first = count == 0 ? 0 : frameInCell(row, 0);
+			int last = count == 0 ? clock.length - 1 : frameInCell(row, 1);
+			if (first < 0 || last >= clock.length || frame <= first || frame > last) continue;
+			if (!hasSamples(clock[first], Math.nextDown(clock[frame]))
+					|| !hasSamples(clock[frame], intervalEnd(last, boundaries))) {
+				status.setText("Choose a boundary with calculated samples on both sides.");
+				return;
+			}
+			updatingBoundaries = true;
+			if (count == 0) rows.addRow(new Object[] { 0, frame - 1, 0.0 });
+			else rows.setValueAt(frame - 1, row, 1);
+			rows.insertRow(row + 1, new Object[] { frame, last, "" });
+			table.setRowSelectionInterval(row + 1, row + 1);
+			table.scrollRectToVisible(table.getCellRect(row + 1, 0, true));
+			updatingBoundaries = false;
+			intervalsChanged();
+			return;
+		}
+		status.setText("Click inside an interval to split it.");
+	}
+
+	private int frameAt(double seconds) {
+		return CalculateSpotConsumptionPanel.nearestCameraFrame(clock, seconds);
+	}
+
+	private int frameInCell(int row, int column) {
+		try {
+			return Integer.parseInt(Objects.toString(rows.getValueAt(row, column), "").trim());
+		} catch (NumberFormatException ignored) {
+			return -1;
+		}
+	}
+
+	private boolean finishCellEdit() {
+		return !table.isEditing() || table.getCellEditor().stopCellEditing();
+	}
+
+	private TreeMap<Integer, IntervalBoundary> intervalBoundaries() {
+		TreeMap<Integer, IntervalBoundary> boundaries = new TreeMap<>();
+		for (int row = 0; row < rows.getRowCount(); row++) {
+			int first = frameInCell(row, 0);
+			int last = frameInCell(row, 1);
+			if (first >= 0 && last >= first && last < clock.length) {
+				boundaries.computeIfAbsent(first, frame -> new IntervalBoundary()).after = row;
+				boundaries.computeIfAbsent(last + 1, frame -> new IntervalBoundary()).before = row;
+			}
+		}
+		return boundaries;
+	}
+
+	private void updateIntervalBoundaries() {
+		TreeMap<Integer, IntervalBoundary> boundaries = intervalBoundaries();
+		Map<Double, DoubleConsumer> positions = new LinkedHashMap<>();
+		boundaries.forEach((frame, boundary) -> {
+			if (frame == 0 || frame == clock.length) return;
+			Integer previous = boundaries.lowerKey(frame);
+			Integer next = boundaries.higherKey(frame);
+			int min = previous == null ? 0 : previous + 1;
+			int max = next == null ? clock.length - 1 : next - 1;
+			positions.put(clock[frame] / 60, minutes -> moveBoundary(boundary, min, max, minutes));
+		});
+		measurementChart.showBoundaries(positions, editable);
+		previewChart.showBoundaries(positions, editable);
+		add.setEnabled(editable && clock.length > 0);
+		placeBoundary.setEnabled(editable && clock.length > 1);
+	}
+
+	private void moveBoundary(IntervalBoundary boundary, int min, int max, double minutes) {
+		if (!finishCellEdit()) return;
+		int frame = Math.max(min, Math.min(max, frameAt(minutes * 60)));
+		int before = boundary.before;
+		int after = boundary.after;
+		if ((before < 0 || frameInCell(before, 1) == frame - 1)
+				&& (after < 0 || frameInCell(after, 0) == frame)) return;
+		TreeMap<Integer, IntervalBoundary> boundaries = intervalBoundaries();
+		if (before >= 0) {
+			int first = frameInCell(before, 0);
+			if (first < 0 || first >= frame || !hasSamples(clock[first],
+					after >= 0 ? Math.nextDown(clock[frame]) : clock[frame - 1])) return;
+		}
+		if (after >= 0) {
+			int last = frameInCell(after, 1);
+			if (last < frame || last >= clock.length || !hasSamples(clock[frame], intervalEnd(last, boundaries))) return;
+		}
+		updatingBoundaries = true;
+		if (before >= 0) rows.setValueAt(frame - 1, before, 1);
+		if (after >= 0) rows.setValueAt(frame, after, 0);
+		updatingBoundaries = false;
+		intervalsChanged();
+	}
+
+	private void intervalsChanged() {
+		status.setText("Interval edits pending. Click Apply intervals, then 3. Save in the calculation window.");
+		updateMeasurementGuides();
+		updateIntervalBoundaries();
+	}
+
+	private double intervalEnd(int last, Map<Integer, IntervalBoundary> boundaries) {
+		IntervalBoundary next = boundaries.get(last + 1);
+		return next != null && next.after >= 0 ? Math.nextDown(clock[last + 1]) : clock[last];
+	}
+
+	private boolean hasSamples(double first, double last) {
+		int sample = Arrays.binarySearch(sampleTimes, first);
+		if (sample < 0) sample = -sample - 1;
+		return sample < sampleTimes.length && sampleTimes[sample] <= last;
+	}
+
+	private static final class IntervalBoundary {
+		int before = -1;
+		int after = -1;
 	}
 
 	private void setMeasurementInput(Input input) {
@@ -262,22 +416,24 @@ final class ManualFractionPanel extends JPanel {
 		measurementChart.updateGuides(editable && measurementInput != null, 1 - consumed);
 	}
 
-	Decision decision(double[] clock, Fraction fraction, String fingerprint) {
-		if (table.isEditing() && !table.getCellEditor().stopCellEditing())
+	Decision decision(String fingerprint) {
+		if (!finishCellEdit())
 			throw new IllegalArgumentException("Finish editing the selected interval");
 		List<ManualInterval> intervals = new ArrayList<>();
+		TreeMap<Integer, IntervalBoundary> boundaries = intervalBoundaries();
 		for (int row = 0; row < rows.getRowCount(); row++) {
 			try {
-				int first = Integer.parseInt(rows.getValueAt(row, 0).toString().trim());
-				int last = Integer.parseInt(rows.getValueAt(row, 1).toString().trim());
-				double consumed = Double.parseDouble(rows.getValueAt(row, 2).toString().trim());
+				int first = frameInCell(row, 0);
+				int last = frameInCell(row, 1);
 				if (first < 0 || last < first || last >= clock.length)
 					throw new IllegalArgumentException("Choose a valid inclusive camera-frame range");
-				int sample = Arrays.binarySearch(fraction.times, clock[first]);
-				if (sample < 0) sample = -sample - 1;
-				if (sample == fraction.times.length || fraction.times[sample] > clock[last])
+				String level = Objects.toString(rows.getValueAt(row, 2), "").trim();
+				if (level.isEmpty()) throw new IllegalArgumentException("Enter a fraction consumed");
+				double consumed = Double.parseDouble(level);
+				double end = intervalEnd(last, boundaries);
+				if (!hasSamples(clock[first], end))
 					throw new IllegalArgumentException("The interval contains no calculated samples");
-				intervals.add(new ManualInterval(clock[first], clock[last], consumed));
+				intervals.add(new ManualInterval(clock[first], end, consumed));
 			} catch (IllegalArgumentException ex) {
 				throw new IllegalArgumentException("Row " + (row + 1) + ". " + ex.getMessage(), ex);
 			}
