@@ -49,6 +49,7 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 	private XYPlot dragging;
 	private boolean draggingReference;
 	private boolean draggingBaseline;
+	private boolean keepIntactDuringDrag;
 	private boolean enabled;
 	private boolean suppressClick;
 
@@ -184,7 +185,7 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 				if (referencePicker.isSelected()) {
 					double reference = plot.getRangeAxis().java2DToValue(point.getY(), area, plot.getRangeAxisEdge());
 					if (Double.isFinite(reference) && reference > entry.getValue().baseline) {
-						setManualReference(entry.getValue(), reference);
+						setManualReference(entry.getValue(), reference, intervalEditor && remaining == 1);
 						referencePicker.setSelected(false);
 					}
 					suppressClick = true;
@@ -205,6 +206,7 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 					// When both lines coincide, grab Hmax near its left label or the plateau on the right.
 					draggingReference = intactDistance == plateauDistance
 							? point.getX() < area.getCenterX() : intactDistance < plateauDistance;
+					keepIntactDuringDrag = intervalEditor && remaining == 1;
 					suppressClick = true;
 					return;
 				}
@@ -218,10 +220,10 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 		return Math.abs(point.getY() - y) * getScaleY();
 	}
 
-	private void setManualReference(Guide guide, double reference) {
+	private void setManualReference(Guide guide, double reference, boolean keepIntact) {
 		double plateau = guide.visible ? guide.plateau.getValue() : guide.baseline + remaining * (reference - guide.baseline);
 		manualReferences.put(guide.input.source, reference);
-		updateRatio(guide, (plateau - guide.baseline) / (reference - guide.baseline));
+		updateRatio(guide, (plateau - guide.baseline) / (reference - guide.baseline), keepIntact);
 	}
 
 	double remainingAtLevel(XYPlot plot, double level) {
@@ -229,7 +231,7 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 		return guide == null || !guide.visible ? Double.NaN : (level - guide.baseline) / (guide.reference - guide.baseline);
 	}
 
-	private void updateRatio(Guide guide, double ratio) {
+	private void updateRatio(Guide guide, double ratio, boolean keepIntact) {
 		lastAdjusted = guide;
 		if (calibrations != null && spot != null) {
 			Calibration levels = new Calibration(baselines.getOrDefault(guide.input.source, 0.0),
@@ -237,6 +239,11 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 			Calibration previous = calibrations.computeIfAbsent(spot, key -> new LinkedHashMap<>()).put(guide.input.source, levels);
 			if (previous == null || Double.compare(previous.hmin, levels.hmin) != 0
 					|| Double.compare(previous.hmax, levels.hmax) != 0) calibrationChanged.run();
+		}
+		if (keepIntact) {
+			// A zero-consumption interval follows Hmax when the reference is recalibrated.
+			updateGuides(true, 1);
+			return;
 		}
 		double fraction = Math.round(Math.max(0, ratio) * 10000) / 10000.0;
 		fractionPicked.accept(fraction);
@@ -259,14 +266,14 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 				if (level < guide.reference) {
 					double plateau = guide.plateau.getValue();
 					baselines.put(guide.input.source, level);
-					updateRatio(guide, (plateau - level) / (guide.reference - level));
+					updateRatio(guide, (plateau - level) / (guide.reference - level), keepIntactDuringDrag);
 				}
 			} else if (draggingReference) {
 				if (level > guide.baseline) {
-					setManualReference(guide, level);
+					setManualReference(guide, level, keepIntactDuringDrag);
 				}
 			} else {
-				updateRatio(guide, remainingAtLevel(dragging, level));
+				updateRatio(guide, remainingAtLevel(dragging, level), false);
 			}
 		}
 	}

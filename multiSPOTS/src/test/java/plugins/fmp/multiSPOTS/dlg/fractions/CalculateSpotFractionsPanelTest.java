@@ -16,10 +16,60 @@ import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
 import org.jfree.chart.plot.XYPlot;
 import org.junit.Test;
+import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasuredQuantity;
+import plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult;
+import plugins.fmp.multitools.experiment.spot.measurement.SpotSampleFlags;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.*;
 
 /** Replacement workflow contract; native chart/camera interaction is verified in Eclipse. */
 public class CalculateSpotFractionsPanelTest {
+    @Test public void recalibratingAnIntactManualIntervalKeepsZeroConsumption() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            Source filter = SpotSecondaryInputLoader.FILTER;
+            List<Double> changes = new ArrayList<>();
+            PlateauEvidenceChartPanel chart = new PlateauEvidenceChartPanel(changes::add, true);
+            Map<String, Map<Source, Calibration>> calibrations = new LinkedHashMap<>();
+            calibrations.put("A", new LinkedHashMap<>(Collections.singletonMap(filter, new Calibration(10, 80))));
+            chart.bindCalibrations(calibrations, () -> { });
+            NumberAxis signal = new NumberAxis("Signal");
+            signal.setRange(0, 150);
+            XYPlot plot = new XYPlot(null, null, signal, null);
+            CombinedDomainXYPlot combined = new CombinedDomainXYPlot(new NumberAxis("Minutes"));
+            combined.add(plot);
+            chart.setChart(new JFreeChart(combined));
+            chart.setReferences("A", Collections.singletonMap(plot, new PlateauEvidenceChartPanel.Reference(filter, 80)));
+            chart.updateGuides(true, 1);
+            chart.setSize(1000, 300);
+            paint(chart);
+            Rectangle2D area = chart.getChartRenderingInfo().getPlotInfo().getSubplotInfo(0).getDataArea();
+            int left = chart.getInsets().left + (int) Math.round((area.getX() + area.getWidth() * .25) * chart.getScaleX());
+            int right = chart.getInsets().left + (int) Math.round((area.getX() + area.getWidth() * .75) * chart.getScaleX());
+            java.util.function.DoubleToIntFunction y = level -> chart.getInsets().top
+                    + (int) Math.round(signal.valueToJava2D(level, area, plot.getRangeAxisEdge()) * chart.getScaleY());
+
+            descendants(chart.referenceControls(), JToggleButton.class).get(0).doClick();
+            chart.mousePressed(cursorEvent(chart, java.awt.event.MouseEvent.MOUSE_PRESSED, left, y.applyAsInt(120)));
+            chart.mouseReleased(cursorEvent(chart, java.awt.event.MouseEvent.MOUSE_RELEASED, left, y.applyAsInt(120)));
+            double hmax = calibrations.get("A").get(filter).hmax;
+            assertEquals(120, hmax, 1);
+            assertMarkerLevel(plot, "Level", hmax);
+            assertTrue(changes.isEmpty());
+
+            chart.mousePressed(cursorEvent(chart, java.awt.event.MouseEvent.MOUSE_PRESSED, left, y.applyAsInt(10)));
+            chart.mouseDragged(cursorEvent(chart, java.awt.event.MouseEvent.MOUSE_DRAGGED, left, y.applyAsInt(20)));
+            chart.mouseReleased(cursorEvent(chart, java.awt.event.MouseEvent.MOUSE_RELEASED, left, y.applyAsInt(20)));
+            assertEquals(20, calibrations.get("A").get(filter).hmin, 1);
+            assertTrue(changes.isEmpty());
+
+            chart.mousePressed(cursorEvent(chart, java.awt.event.MouseEvent.MOUSE_PRESSED, right, y.applyAsInt(hmax)));
+            chart.mouseDragged(cursorEvent(chart, java.awt.event.MouseEvent.MOUSE_DRAGGED, right, y.applyAsInt(60)));
+            chart.mouseReleased(cursorEvent(chart, java.awt.event.MouseEvent.MOUSE_RELEASED, right, y.applyAsInt(60)));
+            assertEquals(1, changes.size());
+            assertEquals(.4, changes.get(0), .02);
+        });
+    }
+
     @Test public void reviewedFrameIsVisibleAtRecordingStartAndOutsidePreviousSpotZoom() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             for (FrameCursorChartPanel panel : Arrays.asList(new FrameCursorChartPanel(),
@@ -412,6 +462,71 @@ public class CalculateSpotFractionsPanelTest {
             assertEquals(0.0, table.getValueAt(0, 2));
             assertEquals(120, panel.decision("inputs").intervals.get(0).end, 0);
         });
+    }
+
+    @Test public void partialProposalStartsAtTheFirstClearLowerFrameAndOpensAsAnEditableDraft() throws Exception {
+        double[] clock = new double[44];
+        for (int i = 0; i < clock.length; i++) clock[i] = i * 20;
+        double[] raw = new double[clock.length];
+        Arrays.fill(raw, 0, 22, 100);
+        Arrays.fill(raw, 22, raw.length, 50);
+        int[] flags = new int[clock.length];
+        flags[21] = flags[22] = SpotSampleFlags.OCCLUDED;
+        SpotMethodResult filter = filteredMeasurement(clock, raw, flags);
+        PartialConsumptionProposal proposal = PartialConsumptionProposal.suggest(
+                filter, new Calibration(0, 100), clock, Settings.defaults());
+        assertNotNull(proposal);
+        assertEquals(23, proposal.firstConsumedFrame);
+        assertEquals(.5, proposal.consumed, 0);
+
+        SwingUtilities.invokeAndWait(() -> {
+            plugins.fmp.multitools.experiment.spot.Spot spot = new plugins.fmp.multitools.experiment.spot.Spot();
+            spot.getProperties().setName("A");
+            Input input = new Input(spot, Collections.singletonMap(SpotSecondaryInputLoader.FILTER, filter));
+            int n = clock.length;
+            Fraction fraction = new Fraction("A", 0, "", "", "active", Review.REQUIRED, false, "",
+                    clock, new double[n], new double[n], new double[n], new int[n], new long[n]);
+            ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
+            panel.showSpot(input, fraction, null, clock);
+            panel.setActionsEnabled(true);
+            assertTrue(panel.showPartialProposal(proposal));
+            JTable table = descendants(panel, JTable.class).get(0);
+            assertEquals(2, table.getRowCount());
+            assertEquals(22, table.getValueAt(0, 1));
+            assertEquals(23, table.getValueAt(1, 0));
+            assertEquals(43, table.getValueAt(1, 1));
+            assertEquals(1, table.getSelectedRow());
+            assertEquals(proposal.consumed, panel.decision("inputs").intervals.get(1).consumed, 0);
+            table.setValueAt(.45, 1, 2);
+            panel.showSpot(input, fraction, null, clock);
+            assertFalse(panel.showPartialProposal(proposal));
+            assertEquals(.45, panel.decision("inputs").intervals.get(1).consumed, 0);
+        });
+    }
+
+    @Test public void partialProposalsSkipMaskingMultipleDropsAndCompleteLoss() {
+        double[] clock = new double[60];
+        for (int i = 0; i < clock.length; i++) clock[i] = i * 20;
+        double[] raw = new double[clock.length];
+        int[] flags = new int[clock.length];
+        Calibration levels = new Calibration(0, 100);
+        Settings settings = Settings.defaults();
+        Arrays.fill(raw, 100);
+        Arrays.fill(raw, 20, 40, 35);
+        Arrays.fill(flags, 20, 40, SpotSampleFlags.OCCLUDED);
+        assertNull(PartialConsumptionProposal.suggest(filteredMeasurement(clock, raw, flags), levels, clock, settings));
+        Arrays.fill(flags, 0);
+        Arrays.fill(raw, 20, 40, 75);
+        Arrays.fill(raw, 40, raw.length, 35);
+        assertNull(PartialConsumptionProposal.suggest(filteredMeasurement(clock, raw, flags), levels, clock, settings));
+        Arrays.fill(raw, 20, raw.length, 0);
+        assertNull(PartialConsumptionProposal.suggest(filteredMeasurement(clock, raw, flags), levels, clock, settings));
+    }
+
+    private static SpotMethodResult filteredMeasurement(double[] clock, double[] raw, int[] flags) {
+        Source source = SpotSecondaryInputLoader.FILTER;
+        return new SpotMethodResult(source.method, clock, new double[clock.length], "pixels", Collections.emptyMap(),
+                Collections.singletonList(new SpotMeasuredQuantity(source.quantity, "intensity", raw, flags)));
     }
 
     private static <T extends Component> List<T> descendants(Container container, Class<T> type) {

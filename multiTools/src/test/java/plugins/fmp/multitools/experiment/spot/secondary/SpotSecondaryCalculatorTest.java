@@ -148,6 +148,28 @@ public class SpotSecondaryCalculatorTest {
         Fraction f = calculate(in).fractions.get(0); int i = Arrays.binarySearch(f.times, 125);
         assertTrue(i >= 0); assertEquals(2, f.sourceMasks[i]); assertEquals(0, f.consumed[i], 0);
     }
+
+    @Test public void confirmingPriorIntervalsKeepsTheExactBoundariesAndAppliesTheRecordedEnding() {
+        double[] signal = fill(20, 100);
+        SpotSecondaryCalculator.Prepared prepared = SpotSecondaryCalculator.prepare(
+                Collections.singletonList(input("spot", filter(signal, new int[20], new double[20]), null)),
+                Collections.singletonList(FILTER), Settings.defaults());
+        Result base = prepared.result(Collections.emptyMap(), Collections.emptyList());
+        double boundary = 200;
+        Decision prior = new Decision(Arrays.asList(new ManualInterval(0, Math.nextDown(boundary), 0),
+                new ManualInterval(boundary, 380, 1)), "Reviewed intervals", "prior");
+
+        assertEquals(Review.REQUIRED, prepared.reviewSpot("spot", prior).review);
+        Decision confirmed = prior.confirmedFor(base.descriptor.inputFingerprint);
+        assertSame(prior.intervals.get(0), confirmed.intervals.get(0));
+        assertSame(prior.intervals.get(1), confirmed.intervals.get(1));
+        assertEquals(prior.reason, confirmed.reason);
+        Fraction reviewed = prepared.reviewSpot("spot", confirmed);
+        assertEquals(Review.RESOLVED, reviewed.review);
+        assertEquals(0, reviewed.consumed[9], 0);
+        assertEquals(1, reviewed.consumed[10], 0);
+        assertEquals(1, reviewed.consumed[19], 0);
+    }
     @Test public void reviewingTheSameSpotAgainStartsFromItsAutomaticFractions() {
         double[] intact = fill(20, 100);
         SpotMethodResult primary = filter(intact, new int[20], new double[20]);

@@ -96,6 +96,9 @@ public final class SpotSecondaryMeasurements {
         public Decision(List<ManualInterval> intervals, String reason, String fingerprint) {
             this(DecisionKind.MANUAL_INTERVALS, 0, reason, fingerprint, Double.NaN, Double.NaN, intervals);
         }
+        public Decision confirmedFor(String inputFingerprint) {
+            return new Decision(kind, timeSeconds, reason, inputFingerprint, remainingFraction, endTimeSeconds, intervals);
+        }
         private Decision(DecisionKind kind, double timeSeconds, String reason, String fingerprint,
                 double remainingFraction, double endTimeSeconds, List<ManualInterval> intervals) {
             if (!Double.isFinite(timeSeconds) || timeSeconds < 0 || reason == null || reason.trim().isEmpty())

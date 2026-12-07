@@ -33,6 +33,7 @@ import org.jfree.chart.plot.XYPlot;
 import plugins.fmp.multitools.experiment.spot.measurement.FilteredSignalValidity;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Decision;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Calibration;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.DecisionKind;
@@ -43,8 +44,6 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 
 final class ManualFractionPanel extends JPanel {
 	private static final long serialVersionUID = 1L;
-	private static final int PLATEAU_WINDOW = 10;
-	private static final int MIN_PLATEAU_SAMPLES = 5;
 	private final DefaultTableModel rows = new DefaultTableModel(
 			new String[] { "First camera frame", "Last camera frame (inclusive)", "Fraction consumed" }, 0);
 	private final JTable table = new JTable(rows);
@@ -71,6 +70,8 @@ final class ManualFractionPanel extends JPanel {
 	private double[] clock = new double[0];
 	private double[] sampleTimes = new double[0];
 	private Decision shownDecision;
+	private PartialConsumptionProposal shownProposal;
+	private int proposalRevision;
 	private int revision;
 	private boolean showingSpot;
 	private boolean updatingBoundaries;
@@ -148,15 +149,18 @@ final class ManualFractionPanel extends JPanel {
 
 	void showSpot(Input input, Fraction fraction, Decision decision, double[] clock) {
 		this.clock = clock;
+		boolean replaceDraft = currentFraction != fraction && shownProposal != null && revision == proposalRevision
+				&& comment.getText().equals(shownProposal.description());
 		currentFraction = fraction;
 		sampleTimes = fraction.times;
 		changingSpots = true;
 		spotSelector.setSelectedItem(fraction.spot);
 		changingSpots = false;
-		if (!Objects.equals(spot, fraction.spot) || shownDecision != decision) {
+		if (!Objects.equals(spot, fraction.spot) || shownDecision != decision || replaceDraft) {
 			placeBoundary.setSelected(false);
 			spot = fraction.spot;
 			shownDecision = decision;
+			shownProposal = null;
 			showingSpot = true;
 			rows.setRowCount(0);
 			comment.setText("");
@@ -181,6 +185,24 @@ final class ManualFractionPanel extends JPanel {
 		showChart(fraction, rows.getRowCount() == 0
 				? "Current result. Use calculated intervals to edit its plateaus, or add boundaries."
 				: "Current result. Frames start at 0. Unedited samples use the automatic result when you apply intervals.");
+	}
+
+	boolean showPartialProposal(PartialConsumptionProposal proposal) {
+		if (shownProposal == proposal) return revision == proposalRevision;
+		if (rows.getRowCount() != 0) return false;
+		int frame = proposal.firstConsumedFrame;
+		measurement.setSelectedItem(SpotSecondaryInputLoader.FILTER);
+		updatingBoundaries = true;
+		rows.addRow(new Object[] { 0, frame - 1, 0.0 });
+		rows.addRow(new Object[] { frame, clock.length - 1, proposal.consumed });
+		table.setRowSelectionInterval(1, 1);
+		if (comment.getText().trim().isEmpty()) comment.setText(proposal.description());
+		placeBoundary.setSelected(false);
+		updatingBoundaries = false;
+		shownProposal = proposal;
+		proposalRevision = revision;
+		intervalsChanged();
+		return true;
 	}
 
 	void bindCalibrations(Map<String, Map<Source, Calibration>> calibrations, Runnable changed) {
@@ -220,6 +242,7 @@ final class ManualFractionPanel extends JPanel {
 
 	void clear() {
 		currentFraction = null;
+		shownProposal = null;
 		spot = null;
 		clock = new double[0];
 		sampleTimes = new double[0];
@@ -401,14 +424,7 @@ final class ManualFractionPanel extends JPanel {
 		double[] times = data.getTimesSeconds();
 		double[] values = data.getQuantity(source.quantity).getRawValues();
 		int[] flags = FilteredSignalValidity.flags(data, source.quantity);
-		int first = Arrays.binarySearch(times, start);
-		if (first < 0) first = -first - 1;
-		List<Double> samples = new ArrayList<>(PLATEAU_WINDOW);
-		for (int i = first; i < Math.min(times.length, first + PLATEAU_WINDOW) && times[i] <= end; i++) {
-			if (flags[i] == 0 && Double.isFinite(values[i])) samples.add(values[i]);
-		}
-		if (samples.size() < MIN_PLATEAU_SAMPLES) return Double.NaN;
-		double level = SpotSecondaryCalculator.quantile(samples, .5);
+		double level = PartialConsumptionProposal.localPlateau(times, values, flags, start, end);
 		double remaining = measurementChart.remainingAtLevel(signalPlot, level);
 		if (!Double.isFinite(remaining)) return Double.NaN;
 		return Math.round(Math.max(0, Math.min(1, 1 - remaining)) * 10000) / 10000.0;
