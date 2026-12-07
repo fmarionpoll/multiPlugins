@@ -379,7 +379,11 @@ public class CalculateSpotFractionsPanelTest {
     @Test public void blankReviewReasonsProduceValidDecisionsWithoutTyping() {
         for (DecisionKind kind : DecisionKind.values()) {
             String reason = CalculateSpotConsumptionPanel.reviewReason(kind, 349, "   ");
-            Decision decision = new Decision(kind, kind == DecisionKind.CONSUMED_FROM ? 6980 : 0, reason, "inputs");
+            Decision decision = kind == DecisionKind.MANUAL_PLATEAU
+                    ? new Decision(kind, 0, reason, "inputs", .5, 100)
+                    : kind == DecisionKind.MANUAL_INTERVALS
+                    ? new Decision(Collections.singletonList(new ManualInterval(0, 100, .5)), reason, "inputs")
+                    : new Decision(kind, kind == DecisionKind.CONSUMED_FROM ? 6980 : 0, reason, "inputs");
             assertTrue(decision.reason.startsWith(CalculateSpotConsumptionPanel.decisionLabel(kind)));
             if (kind == DecisionKind.CONSUMED_FROM) {
                 assertTrue(decision.reason.contains("frame: 349"));
