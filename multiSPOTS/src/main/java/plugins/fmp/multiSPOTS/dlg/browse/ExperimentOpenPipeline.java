@@ -150,20 +150,16 @@ final class ExperimentOpenPipeline {
 				&& owner.parent0.dlgMeasure.chartsPanel != null;
 		boolean lineCharts = owner.parent0.viewOptions.isAutoGraphKymoMeasures() && owner.parent0.dlgKymos != null
 				&& owner.parent0.dlgKymos.tabKymoGraph != null;
-		if (spotCharts) {
-			owner.parent0.dlgMeasure.chartsPanel.displayChartPanels(exp);
-			if (owner.parent0.dlgKymos != null && owner.parent0.dlgKymos.tabKymoGraph != null)
-				owner.parent0.dlgKymos.tabKymoGraph.closeAllCharts();
-			return;
+		if (owner.parent0.dlgMeasure != null && owner.parent0.dlgMeasure.chartsPanel != null) {
+			if (spotCharts) owner.parent0.dlgMeasure.chartsPanel.displayChartPanels(exp);
+			else owner.parent0.dlgMeasure.chartsPanel.refreshIfDisplayed(exp);
 		}
-		if (lineCharts) {
-			if (owner.parent0.dlgMeasure != null && owner.parent0.dlgMeasure.chartsPanel != null)
-				owner.parent0.dlgMeasure.chartsPanel.closeAllCharts();
-			owner.parent0.dlgKymos.tabKymoGraph.displayChartsOnExperimentOpen();
-			return;
+		if (owner.parent0.dlgMeasureColor != null && owner.parent0.dlgMeasureColor.chartsColorPanel != null)
+			owner.parent0.dlgMeasureColor.chartsColorPanel.refreshIfDisplayed(exp);
+		if (owner.parent0.dlgKymos != null && owner.parent0.dlgKymos.tabKymoGraph != null) {
+			if (lineCharts && !spotCharts) owner.parent0.dlgKymos.tabKymoGraph.displayChartsOnExperimentOpen();
+			else owner.parent0.dlgKymos.tabKymoGraph.refreshIfDisplayed(exp);
 		}
-		if (owner.parent0.dlgKymos != null && owner.parent0.dlgKymos.tabKymoGraph != null)
-			owner.parent0.dlgKymos.tabKymoGraph.refreshIfDisplayed(exp);
 	}
 
 	private void logCageLoadCompletion(Experiment exp, int expIndex, long startTime, long endTime) {

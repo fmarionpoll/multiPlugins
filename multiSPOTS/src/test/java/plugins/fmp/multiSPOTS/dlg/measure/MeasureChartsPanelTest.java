@@ -31,6 +31,35 @@ public class MeasureChartsPanelTest {
         } finally { sequence.close(); }
     }
     @Test public void emptyExperimentHasNoFallbackSpot() { assertTrue(MeasureChartsPanel.initialSpots(new Experiment()).isEmpty()); }
+
+    @Test public void emptyMeasurementChartShowsTheRecordingAxesAndAnExplanation() {
+        String label = "Consumed quantity (spot-equivalents)";
+        String message = "No saved secondary results for this view.";
+        org.jfree.chart.ChartPanel chart = MeasureChartsPanel.emptyChart(label, message, new Dimension(400, 250), 180.0);
+        org.jfree.chart.plot.XYPlot plot = chart.getChart().getXYPlot();
+        assertEquals(0, plot.getDataset().getSeriesCount());
+        assertEquals(message, plot.getNoDataMessage());
+        assertEquals("Elapsed time (minutes)", plot.getDomainAxis().getLabel());
+        assertEquals(180, plot.getDomainAxis().getUpperBound(), 0);
+        assertEquals(label, plot.getRangeAxis().getLabel());
+    }
+
+    @Test public void switchingExperimentsRetainsTheMeasurementChartControls() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            MeasureChartsPanel panel = new MeasureChartsPanel(null, Family.FILTER);
+            panel.bindExperiment(new Experiment());
+            panel.measure.setSelectedItem(MeasureChartsPanel.SecondarySignal.AGGREGATED);
+            panel.chartHeader("Consumed quantity");
+            JComboBox<Object> chartMeasure = panel.chartMeasure;
+            JComboBox<String> chartScope = panel.chartScope;
+            panel.bindExperiment(new Experiment());
+            assertSame(chartMeasure, panel.chartMeasure);
+            assertSame(chartScope, panel.chartScope);
+            assertEquals(MeasureChartsPanel.SecondarySignal.AGGREGATED, panel.chartMeasure.getSelectedItem());
+            panel.closeAllCharts();
+        });
+    }
+
     @Test public void viewerFrameMapsOntoTheChartTimeAxis() {
         Experiment exp = new Experiment();
         exp.setCamImages_ms(new long[] { 0, 20000, 45000, 60000 });
@@ -411,6 +440,25 @@ public class MeasureChartsPanelTest {
             lines.closeAllCharts();
         });
     }
+    @Test public void everyMeasurementFamilyShowsTheSelectedSecondaryDescriptionBeforeDisplayingAChart() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            for (Family family : Family.values()) {
+                MeasureChartsPanel panel = new MeasureChartsPanel(null, family);
+                for (MeasureChartsPanel.SecondarySignal signal : MeasureChartsPanel.SecondarySignal.values()) {
+                    panel.measure.setSelectedItem(signal);
+                    List<String> visibleLabels = new ArrayList<>();
+                    labels(panel, visibleLabels);
+                    assertTrue(visibleLabels.contains(signal.description));
+                    panel.displayChartPanels(null);
+                    visibleLabels.clear();
+                    labels(panel, visibleLabels);
+                    assertTrue(visibleLabels.contains(signal.description));
+                }
+                panel.closeAllCharts();
+            }
+        });
+    }
+
     @Test public void collectionUiOffersPrimaryAndSecondarySignalsInOneSelector() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             for (Family family : Family.values()) {

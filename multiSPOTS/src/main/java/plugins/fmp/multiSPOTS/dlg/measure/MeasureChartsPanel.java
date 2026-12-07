@@ -44,11 +44,21 @@ import plugins.fmp.multitools.tools.chart.SpotChartMeasures.Family;
 /** Primary acquisition signals and common secondary fractions and aggregates. */
 public class MeasureChartsPanel extends JPanel implements SequenceListener, ViewerListener {
     private static final long serialVersionUID = 1L;
+    private static final String PRIMARY_DESCRIPTION = "Occlusions remain gaps. Calculate spot fractions provides ratios and aggregates.";
     private final MultiSPOTS owner;
     enum SecondarySignal {
-        FRACTIONS("Fractions"), AGGREGATED("Aggregated");
+        FRACTIONS("Fractions", "Spot consumption (fraction consumed)",
+                "Fraction consumed per spot. Solid lines show supported values. Dashed lines show inferred or user-assigned values."),
+        AGGREGATED("Aggregated", "Consumed quantity (spot-equivalents)",
+                "Sum of spot fractions. The complete sum requires all spots, the subtotal uses resolved spots, and the bounds include unresolved spots.");
         private final String label;
-        SecondarySignal(String label) { this.label = label; }
+        private final String band;
+        final String description;
+        SecondarySignal(String label, String band, String description) {
+            this.label = label;
+            this.band = band;
+            this.description = description;
+        }
         @Override public String toString() { return label; }
     }
     // Entries are primary Measures or experiment-wide SecondarySignals.
@@ -59,7 +69,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
     private final JLabel cageCaption = new JLabel("Cage");
     private final JLabel spotCaption = new JLabel("Spot");
     final JCheckBox flies = new JCheckBox("Show fly presence", false);
-    private final JLabel status = new JLabel("Occlusions remain gaps. Calculate spot fractions provides ratios and aggregates.");
+    private final JLabel status = new JLabel(PRIMARY_DESCRIPTION);
     private static final int CHART_BASE_WIDTH = 500;
     private static final int CHART_BASE_HEIGHT = 320;
     private static final int CHART_GAP = 4;
@@ -120,6 +130,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         measure.addActionListener(e -> {
             useFractionFallback();
             Object selected = measure.getSelectedItem();
+            showMeasureStatus(null);
             setFlyCheckboxEnabled(selected instanceof Measure && !((Measure) selected).flyOnly);
             repaintChoices();
             if (!updating) {
@@ -157,14 +168,25 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
             showChosenSpot((Spot) spotChoice.getSelectedItem());
         });
         axis.addActionListener(e -> {
-            if (activeChart == null) { status.setText("Display a chart first."); return; }
+            if (activeChart == null) { showMeasureStatus("Display a chart first."); return; }
             if (axes != null) axes.close(); axes = new AxisOptions();
             axes.initialize(owner, () -> activeChart, this::axisTargets);
         });
     }
+    private void showMeasureStatus(String detail) {
+        Object selected = measure.getSelectedItem();
+        if (selected instanceof SecondarySignal) {
+            status.setText(((SecondarySignal) selected).description);
+            status.setToolTipText(detail);
+        } else {
+            status.setText(detail == null ? PRIMARY_DESCRIPTION : detail);
+            status.setToolTipText(null);
+        }
+    }
+
     private Experiment selectedExperiment() { return owner == null ? null : owner.expListComboLazy.getSelectedItem(); }
     public void displayChartPanels(Experiment exp) {
-        if (exp == null) { status.setText("No experiment selected."); return; }
+        if (exp == null) { showMeasureStatus("No experiment selected."); return; }
         bindExperiment(exp);
         boolean single = scope.getSelectedIndex() == 2;
         boolean experimentView = scope.getSelectedIndex() == 0;
@@ -272,7 +294,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
                 : "Valid observations only; original values are unchanged.";
         if (!chosen.flyOnly && chosen.method == SpotMeasurementMethod.FILTER && "thresholded_signal".equals(chosen.quantity))
             described += " Colored dashed traces, when present, are verified intact plateau estimates or visual joins across consumed-state occlusions.";
-        finishDisplay(exp, single, experimentView, grid, charts, chartPx, band, empty, described);
+        finishDisplay(exp, experimentView, grid, charts, chartPx, band, empty, described);
     }
 
     private static void addVerifiedSignalTraces(XYPlot plot, List<Spot> spots, Measure chosen) {
@@ -300,19 +322,19 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
     private void displayFractionCharts(Experiment exp, SecondarySignal mode, boolean single,
             boolean experimentView, List<Spot> selected) {
         plots.removeAll(); frameCursors.clear(); activeChart = null;
-        String band = mode == SecondarySignal.AGGREGATED ? "Consumed quantity (spot-equivalents)" : "Spot consumption (fraction consumed)";
+        String band = mode.band;
         plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Result saved;
         try {
             saved = plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryStore.read(Paths.get(exp.getResultsDirectory()));
             if (saved == null) throw new IllegalStateException("Calculate and save common secondary measurements first.");
         } catch (Exception ex) {
             String message = ex.getMessage() == null ? "Cannot read common secondary measurements." : ex.getMessage();
-            finishDisplay(exp, single, experimentView, null, new TreeMap<Integer, ChartPanel>(), chartSize(chartScalePercent), band, message, message);
+            finishDisplay(exp, experimentView, null, Collections.emptyMap(), chartSize(chartScalePercent), band, message, message);
             return;
         }
         if (!fractionChoiceAvailable(mode)) {
             String message = fractionUnavailableMessage(mode);
-            finishDisplay(exp, single, experimentView, null, new TreeMap<Integer, ChartPanel>(), chartSize(chartScalePercent), band, message, message);
+            finishDisplay(exp, experimentView, null, Collections.emptyMap(), chartSize(chartScalePercent), band, message, message);
             return;
         }
         String spotName = spotChoice.getSelectedItem() instanceof Spot ? ((Spot) spotChoice.getSelectedItem()).getName() : null;
@@ -339,23 +361,23 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
             ChartPanel panel = styledChart(chart, size, experimentView, 11f, spotsInCage(selected, id));
             charts.put(id, panel); if (activeChart == null) activeChart = panel;
         }
-        String described = "Common secondary result: " + saved.descriptor.policy + "; inputs " + saved.descriptor.sources
-                + ". Dashed traces are inferred or user-assigned. Aggregates expose unresolved contribution bounds.";
-        finishDisplay(exp, single, experimentView, grid, charts, size, band, "No saved secondary results for this view.", described);
+        String described = saved.descriptor.policy + " | Inputs " + saved.descriptor.sources;
+        finishDisplay(exp, experimentView, grid, charts, size, band, "No saved secondary results for this view.", described);
     }
 
-    private void finishDisplay(Experiment exp, boolean single, boolean experimentView, CageChartGrid grid,
+    private void finishDisplay(Experiment exp, boolean experimentView, CageChartGrid grid,
             Map<Integer, ChartPanel> charts, Dimension chartPx, String band, String empty, String described) {
         displayedCharts.clear();
         displayedCharts.addAll(charts.values());
-        if (experimentView) lockSharedScales(displayedCharts);
-        placeCharts(experimentView ? grid : null, charts, chartPx);
-        if (activeChart == null && !single && (frame == null || !frame.isVisible())) {
-            if (frame != null) frame.setVisible(false);
-            status.setText(empty);
-            return;
+        if (charts.isEmpty()) {
+            long[] times = exp.getCamImages_ms();
+            Double endMinutes = times == null ? null : minutesAtFrame(exp, times.length - 1);
+            plots.setLayout(new GridLayout(1, 1));
+            plots.add(emptyChart(band, empty, chartPx, endMinutes));
+        } else {
+            if (experimentView) lockSharedScales(displayedCharts);
+            placeCharts(experimentView ? grid : null, charts, chartPx);
         }
-        if (activeChart == null) plots.add(new JLabel(empty));
         String title = chartWindowTitle(scope.getSelectedIndex());
         if (frame == null || !frame.isVisible()) {
             if (frame != null) frame.dispose();
@@ -371,8 +393,19 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         }
         mirrorNavigationToChart();
         frame.setVisible(true); plots.revalidate(); plots.repaint();
-        status.setText(activeChart == null ? empty : described);
+        showMeasureStatus(activeChart == null ? empty : described);
         listen(exp.getSeqCamData() == null ? null : exp.getSeqCamData().getSequence());
+    }
+
+    static ChartPanel emptyChart(String rangeLabel, String message, Dimension size, Double endMinutes) {
+        NumberAxis time = new NumberAxis("Elapsed time (minutes)");
+        if (endMinutes != null && endMinutes > 0) time.setRange(0, endMinutes);
+        XYPlot plot = new XYPlot(new XYSeriesCollection(), time, new NumberAxis(rangeLabel),
+                new XYLineAndShapeRenderer(true, false));
+        plot.setNoDataMessage(message);
+        ChartPanel panel = new ChartPanel(new JFreeChart(null, JFreeChart.DEFAULT_TITLE_FONT, plot, false));
+        panel.setPreferredSize(size);
+        return panel;
     }
 
     private ChartPanel styledChart(JFreeChart chart, Dimension size, boolean experimentView, float titleSize,
@@ -561,7 +594,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
         return Math.max(0, plot.getDomainAxis().java2DToValue(mouseX, area, plot.getDomainAxisEdge()));
     }
     @Override public void sequenceChanged(SequenceEvent event) { if (listenedViewer == null) attachViewer(listenedSequence); }
-    @Override public void sequenceClosed(Sequence sequence) { if (sequence == listenedSequence) closeAllCharts(); }
+    @Override public void sequenceClosed(Sequence sequence) { if (sequence == listenedSequence) listen(null); }
     @Override public void viewerChanged(ViewerEvent event) {
         if (event.getType() != ViewerEventType.POSITION_CHANGED || event.getDim() != DimensionId.T) return;
         if (event.getSource() == listenedViewer) refreshFrameCursor();
@@ -651,7 +684,13 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
 
     void bindExperiment(Experiment exp) {
         if (exp == null || exp == current) return;
-        closeAllCharts(); current = exp; honorChartScale = false;
+        if (axes != null) axes.close();
+        axes = null;
+        listen(null);
+        cursorGesture = false;
+        draggingCursor = false;
+        current = exp;
+        honorChartScale = false;
         updating = true;
         try {
             cage.removeAllItems(); spotChoice.removeAllItems();
