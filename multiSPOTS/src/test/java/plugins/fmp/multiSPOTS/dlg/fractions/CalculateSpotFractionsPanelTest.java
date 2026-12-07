@@ -371,6 +371,49 @@ public class CalculateSpotFractionsPanelTest {
         });
     }
 
+    @Test public void calculatedIntervalsKeepUnknownGapsAndMergeAdjoiningRows() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            double[] clock = {0, 20, 40, 60, 80, 100, 120};
+            double[] times = {0, 20, 40, 55, 60, 80, 100, 120};
+            double[] consumed = {0, 0, Double.NaN, Double.NaN, 1, 1, 1, 1};
+            double[] lower = {0, 0, 0, 0, 1, 1, 1, 1};
+            double[] upper = {0, 0, 1, 1, 1, 1, 1, 1};
+            int[] flags = {1, 2, 8, 8, 1, 2, 1, 2};
+            Fraction fraction = new Fraction("A", 0, "", "", "active", Review.OPTIONAL, false, "",
+                    times, consumed, lower, upper, flags, new long[times.length]);
+            plugins.fmp.multitools.experiment.spot.Spot spot = new plugins.fmp.multitools.experiment.spot.Spot();
+            spot.getProperties().setName("A");
+            Input input = new Input(spot, Collections.emptyMap());
+            ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
+            panel.showSpot(input, fraction, null, clock);
+            panel.setActionsEnabled(true);
+            JTable table = descendants(panel, JTable.class).get(0);
+            JButton copy = descendants(panel, JButton.class).stream()
+                    .filter(button -> button.getText().equals("Use calculated intervals")).findFirst().get();
+            JButton merge = descendants(panel, JButton.class).stream()
+                    .filter(button -> button.getText().equals("Merge selected intervals")).findFirst().get();
+            assertEquals(0, table.getRowCount());
+            copy.doClick();
+            assertEquals(2, table.getRowCount());
+            assertEquals(1, table.getValueAt(0, 1));
+            assertEquals(3, table.getValueAt(1, 0));
+            assertEquals(6, table.getValueAt(1, 1));
+            assertFalse(copy.isEnabled());
+            table.setRowSelectionInterval(0, 1);
+            merge.doClick();
+            assertEquals(2, table.getRowCount()); // The unknown frame stays outside either interval.
+            assertEquals(20, panel.decision("inputs").intervals.get(0).end, 0);
+
+            table.setValueAt(2, 0, 1);
+            merge.doClick();
+            assertEquals(1, table.getRowCount());
+            assertEquals(0, table.getValueAt(0, 0));
+            assertEquals(6, table.getValueAt(0, 1));
+            assertEquals(0.0, table.getValueAt(0, 2));
+            assertEquals(120, panel.decision("inputs").intervals.get(0).end, 0);
+        });
+    }
+
     private static <T extends Component> List<T> descendants(Container container, Class<T> type) {
         List<T> result = new ArrayList<>();
         for (Component component : container.getComponents()) {

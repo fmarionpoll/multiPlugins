@@ -60,10 +60,13 @@ final class ManualFractionPanel extends JPanel {
 	private final JButton add = new JButton("Add interval");
 	private final JToggleButton placeBoundary = new JToggleButton("Add boundaries");
 	private final JButton remove = new JButton("Remove selected interval");
+	private final JButton useCalculated = new JButton("Use calculated intervals");
+	private final JButton merge = new JButton("Merge selected intervals");
 	private final JButton preview = new JButton("Preview intervals");
 	private final JButton apply = new JButton("Apply intervals");
 	private String spot;
 	private Input measurementInput;
+	private Fraction currentFraction;
 	private XYPlot signalPlot;
 	private double[] clock = new double[0];
 	private double[] sampleTimes = new double[0];
@@ -97,6 +100,11 @@ final class ManualFractionPanel extends JPanel {
 		navigation.add(new JLabel("Spot"));
 		navigation.add(spotSelector);
 		navigation.add(showFlyPresence);
+		navigation.add(useCalculated);
+		navigation.add(merge);
+		useCalculated.addActionListener(e -> useCalculatedIntervals());
+		merge.addActionListener(e -> mergeSelectedIntervals());
+		merge.setToolTipText("Merge adjoining rows using the first interval's fraction consumed.");
 		showFlyPresence.setEnabled(false);
 		showFlyPresence.addItemListener(e -> updateFlyPresence());
 		spotSelector.setPrototypeDisplayValue("spot_000_000_000");
@@ -114,7 +122,10 @@ final class ManualFractionPanel extends JPanel {
 			revision++;
 			if (!showingSpot && !updatingBoundaries) intervalsChanged();
 		});
-		table.getSelectionModel().addListSelectionListener(e -> updateMeasurementGuides());
+		table.getSelectionModel().addListSelectionListener(e -> {
+			merge.setEnabled(editable && table.getSelectedRowCount() > 1);
+			updateMeasurementGuides();
+		});
 		measurement.addActionListener(e -> {
 			if (!changingMeasurements) showMeasurement();
 		});
@@ -137,6 +148,7 @@ final class ManualFractionPanel extends JPanel {
 
 	void showSpot(Input input, Fraction fraction, Decision decision, double[] clock) {
 		this.clock = clock;
+		currentFraction = fraction;
 		sampleTimes = fraction.times;
 		changingSpots = true;
 		spotSelector.setSelectedItem(fraction.spot);
@@ -166,7 +178,9 @@ final class ManualFractionPanel extends JPanel {
 		if (measurementInput != input) setMeasurementInput(input);
 		else updateMeasurementGuides();
 		updateIntervalBoundaries();
-		showChart(fraction, "Current result. Frames start at 0. Unedited samples use the automatic result when you apply intervals.");
+		showChart(fraction, rows.getRowCount() == 0
+				? "Current result. Use calculated intervals to edit its plateaus, or add boundaries."
+				: "Current result. Frames start at 0. Unedited samples use the automatic result when you apply intervals.");
 	}
 
 	void bindCalibrations(Map<String, Map<Source, Calibration>> calibrations, Runnable changed) {
@@ -205,6 +219,7 @@ final class ManualFractionPanel extends JPanel {
 	}
 
 	void clear() {
+		currentFraction = null;
 		spot = null;
 		clock = new double[0];
 		sampleTimes = new double[0];
@@ -241,6 +256,77 @@ final class ManualFractionPanel extends JPanel {
 		rows.addRow(new Object[] { first,
 				clock.length - 1, row == 0 ? 0.0 : "" });
 		table.setRowSelectionInterval(row, row);
+	}
+
+	private void useCalculatedIntervals() {
+		if (!finishCellEdit() || currentFraction == null || rows.getRowCount() != 0 || clock.length == 0) return;
+		double[] byFrame = new double[clock.length];
+		int sample = 0;
+		while (sample < sampleTimes.length && sampleTimes[sample] < clock[0]) sample++;
+		for (int frame = 0; frame < clock.length; frame++) {
+			double value = sample < sampleTimes.length ? currentFraction.consumed[sample] : Double.NaN;
+			int firstSample = sample;
+			double end = frame + 1 == clock.length ? clock[frame] : Math.nextDown(clock[frame + 1]);
+			// A frame with mixed or unknown fractions stays outside the editable rows.
+			while (sample < sampleTimes.length && sampleTimes[sample] <= end) {
+				if (currentFraction.consumed[sample] != value) value = Double.NaN;
+				sample++;
+			}
+			byFrame[frame] = sample > firstSample ? value : Double.NaN;
+		}
+
+		List<Object[]> calculatedRows = new ArrayList<>();
+		int nextStart = clock.length;
+		for (int last = byFrame.length - 1; last >= 0;) {
+			double value = byFrame[last];
+			if (!Double.isFinite(value)) {
+				last--;
+				continue;
+			}
+			int first = last;
+			while (first > 0 && byFrame[first - 1] == value) first--;
+			double end = nextStart == last + 1 && nextStart < clock.length
+					? Math.nextDown(clock[nextStart]) : clock[last];
+			if (hasSamples(clock[first], end)) {
+				calculatedRows.add(new Object[] { first, last, value });
+				nextStart = first;
+			}
+			last = first - 1;
+		}
+		if (calculatedRows.isEmpty()) {
+			status.setText("The current result has no calculated intervals that can be copied to camera frames.");
+			return;
+		}
+
+		updatingBoundaries = true;
+		for (int i = calculatedRows.size() - 1; i >= 0; i--) rows.addRow(calculatedRows.get(i));
+		table.setRowSelectionInterval(0, 0);
+		placeBoundary.setSelected(false);
+		updatingBoundaries = false;
+		intervalsChanged();
+	}
+
+	private void mergeSelectedIntervals() {
+		if (!finishCellEdit()) return;
+		int[] selected = table.getSelectedRows();
+		if (selected.length < 2) return;
+		int first = frameInCell(selected[0], 0);
+		int last = first - 1;
+		for (int row : selected) {
+			int start = frameInCell(row, 0);
+			int end = frameInCell(row, 1);
+			if (start < 0 || start != last + 1 || end < start || end >= clock.length) {
+				status.setText("Select adjoining intervals with no gap between them.");
+				return;
+			}
+			last = end;
+		}
+		updatingBoundaries = true;
+		rows.setValueAt(last, selected[0], 1);
+		for (int i = selected.length - 1; i > 0; i--) rows.removeRow(selected[i]);
+		table.setRowSelectionInterval(selected[0], selected[0]);
+		updatingBoundaries = false;
+		intervalsChanged();
 	}
 
 	private void removeIntervals() {
@@ -372,6 +458,8 @@ final class ManualFractionPanel extends JPanel {
 		previewChart.showBoundaries(positions, editable);
 		add.setEnabled(editable && clock.length > 0);
 		placeBoundary.setEnabled(editable && clock.length > 1);
+		useCalculated.setEnabled(editable && currentFraction != null && rows.getRowCount() == 0 && clock.length > 0);
+		merge.setEnabled(editable && table.getSelectedRowCount() > 1);
 	}
 
 	private void moveBoundary(IntervalBoundary boundary, int min, int max, double minutes) {
