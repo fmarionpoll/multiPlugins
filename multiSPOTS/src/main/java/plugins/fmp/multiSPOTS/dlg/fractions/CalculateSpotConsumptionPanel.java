@@ -78,6 +78,7 @@ import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasurementMethod;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator.Prepared;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Decision;
@@ -150,6 +151,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	private Path binDirectory;
 	private SpotSecondaryInputLoader.Loaded loaded;
 	private List<Input> calculationData;
+	private Prepared prepared;
 	private Result result;
 	private final Map<String, Decision> decisions = new LinkedHashMap<>();
 	private final Map<String, Map<Source, Calibration>> calibrations = new LinkedHashMap<>();
@@ -408,7 +410,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				return;
 			}
 			acceptedExperiment = now;
-			clearState();
+			clearState("Experiment changed. Calculate from primary measurements.");
 		});
 	}
 
@@ -465,29 +467,40 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		closing = true;
 		workspace.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
 		workspace.close();
+		workspace = null;
+		clearState("Calculate from primary measurements. Nothing is saved until Save.");
 		closing = false;
 	}
 
-	private void clearState() {
+	private void clearState(String message) {
 		listenForCameraFrames(null);
 		calibrations.clear();
 		manualFraction.clear();
 		evidenceChart.setReferences(null, java.util.Collections.emptyMap());
+		evidenceChart.setChart(null);
+		strip.show(null, null);
+		aggregateChart.setChart(null);
 		result = null;
 		loaded = null;
 		calculationData = null;
+		prepared = null;
 		experiment = null;
+		resultsDirectory = null;
+		binDirectory = null;
 		decisions.clear();
 		dirty = false;
 		reviewDirty = false;
 		tableModel.setRowCount(0);
 		explanation.setText("");
-		summary.setText("Experiment changed. Calculate from primary measurements.");
+		summary.setText(message);
 		if (evidenceFrame != null) {
 			evidenceFrame.close();
+			evidenceFrame = null;
+			evidenceTabs = null;
 		}
 		if (aggregateFrame != null) {
 			aggregateFrame.close();
+			aggregateFrame = null;
 		}
 		refreshActions();
 	}
@@ -551,7 +564,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 					});
 				}
 				workingCalibrations.keySet().retainAll(availableSpots);
-				Result calculated = SpotSecondaryCalculator.calculate(input.inputs, selected, settings, working, history);
+				Prepared calculation = SpotSecondaryCalculator.prepare(input.inputs, selected, settings);
+				Result calculated = calculation.result(working, history);
 				return () -> {
 					experiment = exp;
 					calibrations.clear();
@@ -560,6 +574,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 					binDirectory = bin;
 					loaded = input;
 					calculationData = input.inputs;
+					prepared = calculation;
 					result = calculated;
 					List<String> spotNames = new ArrayList<>();
 					for (Fraction fraction : result.fractions) spotNames.add(fraction.spot);
@@ -605,6 +620,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			return;
 		}
 		result = candidate;
+		prepared = workload.acceptedCalculation();
 		usedSettings = candidate.descriptor.settings;
 		workload.copyAppliedThresholds(intactPercent, emptyPercent, confirmations);
 		dirty = true;
@@ -872,15 +888,9 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				return;
 			}
 			int revision = manualFraction.revision();
-			Map<String, Decision> candidates = new LinkedHashMap<>(decisions);
-			candidates.put(fraction.spot, candidate);
-			List<Input> inputs = calculationData;
-			List<Source> sources = usedSources;
-			Settings settings = usedSettings;
+			Prepared calculation = prepared;
 			task("Previewing manual fraction intervals...", () -> {
-				Result previewed = SpotSecondaryCalculator.calculate(inputs, sources, settings, candidates);
-				Fraction updated = previewed.fractions.stream().filter(f -> f.spot.equals(fraction.spot))
-						.findFirst().orElseThrow(() -> new IllegalStateException("Spot is unavailable for preview"));
+				Fraction updated = calculation.reviewSpot(fraction.spot, candidate);
 				return () -> {
 					if (Objects.equals(selectedName(), fraction.spot) && manualFraction.revision() == revision) {
 						manualFraction.showChart(updated, "Preview only. Click Apply intervals, then 3. Save in the calculation window.");
@@ -907,8 +917,13 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		if (previous != null) {
 			history.add(new ArchivedDecision(editedSpot, previous, Instant.now(), editedDecision == null));
 		}
+		Prepared calculation = prepared;
+		Result current = result;
 		task("Applying review decisions...", () -> {
-			Result next = SpotSecondaryCalculator.calculate(calculationData, usedSources, usedSettings, copy, history);
+			Fraction reviewed = calculation.reviewSpot(editedSpot, editedDecision);
+			List<Fraction> fractions = new ArrayList<>(current.fractions);
+			fractions.replaceAll(fraction -> fraction.spot.equals(editedSpot) ? reviewed : fraction);
+			Result next = new Result(current.descriptor, fractions, copy, history);
 			return () -> {
 				result = next;
 				decisions.clear();
@@ -1019,9 +1034,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			return;
 		}
 		List<Source> displayed = new ArrayList<>(evidenceInputs.getSelectedValuesList());
-		boolean missing = displayed.stream().anyMatch(source -> !selectedInput().primary.containsKey(source));
-		if (missing) {
-			Set<Source> requested = new LinkedHashSet<>(usedSources);
+		if (!loaded.requestedSources.containsAll(displayed)) {
+			Set<Source> requested = new LinkedHashSet<>(loaded.requestedSources);
 			requested.addAll(displayed);
 			task("Loading display evidence; calculation is unchanged...", () -> {
 				SpotSecondaryInputLoader.Loaded more = SpotSecondaryInputLoader.load(experiment, resultsDirectory,

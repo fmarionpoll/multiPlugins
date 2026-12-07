@@ -1,6 +1,7 @@
 package plugins.fmp.multitools.service;
 
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferByte;
 import java.util.*;
 import icy.image.IcyBufferedImage;
 import icy.type.collection.array.Array1DUtil;
@@ -16,14 +17,34 @@ public final class KymoDepositEvidence {
         public final BufferedImage strip;
         Evidence(SpotMethodResult primary, BufferedImage strip) { this.primary = primary; this.strip = strip; }
     }
+
+    /** RGB planes shared by all spot bands from one cage image. */
+    public static final class CagePixels {
+        private final int width, height;
+        private final int[] red, green, blue;
+
+        public CagePixels(IcyBufferedImage image) {
+            if (image.getSizeC() < 3)
+                throw new IllegalArgumentException("Spatial kymograph evidence needs RGB pixels");
+            width = image.getWidth();
+            height = image.getHeight();
+            red = Array1DUtil.arrayToIntArray(image.getDataXY(0), image.isSignedDataType());
+            green = Array1DUtil.arrayToIntArray(image.getDataXY(1), image.isSignedDataType());
+            blue = Array1DUtil.arrayToIntArray(image.getDataXY(2), image.isSignedDataType());
+        }
+    }
+
     public static Evidence capture(IcyBufferedImage image, CageKymographSpotBands band, double[] seconds, String imageFingerprint) {
-        int width = image.getWidth(), y0 = Math.max(0, band.y0), y1 = Math.min(image.getHeight(), band.y1Exclusive), height = y1 - y0;
-        if (image.getSizeC() < 3 || height < 1 || width != seconds.length || band.geometryMissing)
+        return capture(new CagePixels(image), band, seconds, imageFingerprint);
+    }
+
+    public static Evidence capture(CagePixels image, CageKymographSpotBands band, double[] seconds, String imageFingerprint) {
+        int width = image.width, y0 = Math.max(0, band.y0), y1 = Math.min(image.height, band.y1Exclusive), height = y1 - y0;
+        if (height < 1 || width != seconds.length || band.geometryMissing)
             throw new IllegalArgumentException("Spatial kymograph evidence needs RGB pixels, a valid strip and its native clock");
-        int[] red = Array1DUtil.arrayToIntArray(image.getDataXY(0), image.isSignedDataType());
-        int[] green = Array1DUtil.arrayToIntArray(image.getDataXY(1), image.isSignedDataType());
-        int[] blue = Array1DUtil.arrayToIntArray(image.getDataXY(2), image.isSignedDataType());
-        BufferedImage preview = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        int[] red = image.red, green = image.green, blue = image.blue;
+        BufferedImage preview = new BufferedImage(width, height, BufferedImage.TYPE_3BYTE_BGR);
+        byte[] previewPixels = ((DataBufferByte) preview.getRaster().getDataBuffer()).getData();
         boolean[] footprint = new boolean[height]; int footprintRows = 0;
         int initialColumns = Math.min(width, Math.max(3, (int) Math.ceil(width * .15)));
         boolean rgb8 = true;
@@ -32,7 +53,10 @@ public final class KymoDepositEvidence {
             for (int x = 0; x < width; x++) {
                 int p = (row + y0) * width + x;
                 if (red[p] < 0 || red[p] > 255 || green[p] < 0 || green[p] > 255 || blue[p] < 0 || blue[p] > 255) rgb8 = false;
-                preview.setRGB(x, row, (clamp(red[p]) << 16) | (clamp(green[p]) << 8) | clamp(blue[p]));
+                int pixel = 3 * (row * width + x);
+                previewPixels[pixel] = (byte) clamp(blue[p]);
+                previewPixels[pixel + 1] = (byte) clamp(green[p]);
+                previewPixels[pixel + 2] = (byte) clamp(red[p]);
                 if (x >= initialColumns) continue;
                 double excess = (green[p] + blue[p]) / 2.0 - red[p];
                 if (red[p] + green[p] + blue[p] >= 90 && excess > 12) {

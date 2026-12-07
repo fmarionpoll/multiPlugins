@@ -33,6 +33,22 @@ public class KymoDepositEvidenceTest {
         assertEquals(255 * (95.0 / 340 - .04), result.getQuantity(KymoDepositEvidence.QUANTITY).getRawValues()[10], 1e-12);
         assertEquals(0, result.getQuantity(KymoDepositEvidence.QUANTITY).getEffectiveFlags()[10]);
     }
+    @Test public void sharedCagePixelsKeepStripColorsAndVerticalOffsets() {
+        IcyBufferedImage image = image();
+        pixel(image, 3, 2, 20, 60, 170);
+        pixel(image, 3, 7, 120, 70, 10);
+        image.dataChanged();
+        KymoDepositEvidence.CagePixels pixels = new KymoDepositEvidence.CagePixels(image);
+        double[] times = new double[20];
+        for (int i = 0; i < times.length; i++) times[i] = i * 60;
+        KymoDepositEvidence.Evidence top = KymoDepositEvidence.capture(pixels,
+                new CageKymographSpotBands(new Spot(), 0, 5, false), times, "test-image");
+        KymoDepositEvidence.Evidence bottom = KymoDepositEvidence.capture(pixels,
+                new CageKymographSpotBands(new Spot(), 5, 10, false), times, "test-image");
+        assertEquals(0xff143caa, top.strip.getRGB(3, 2));
+        assertEquals(0xff78460a, bottom.strip.getRGB(3, 2));
+    }
+
     @Test public void ringFootprintAllowsAGrayCenterAndNewBlueOutsideDoesNotBecomeFood() {
         IcyBufferedImage image = image();
         for (int x = 0; x < 10; x++) for (int y : new int[] {2, 3, 6, 7}) pixel(image, x, y, 50, 140, 150);

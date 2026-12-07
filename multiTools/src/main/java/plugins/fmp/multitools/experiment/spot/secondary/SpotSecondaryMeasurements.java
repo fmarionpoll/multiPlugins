@@ -213,14 +213,21 @@ public final class SpotSecondaryMeasurements {
             groups.computeIfAbsent(Arrays.asList(f.cage, f.stimulus, f.concentration), k -> new ArrayList<>()).add(f);
         List<Aggregate> result = new ArrayList<>();
         for (List<Fraction> group : groups.values()) {
-            TreeSet<Double> union = new TreeSet<>(); List<String> members = new ArrayList<>();
-            for (Fraction f : group) { members.add(f.spot); for (double t : f.times) union.add(t); }
-            double[] times = union.stream().mapToDouble(Double::doubleValue).toArray();
+            Fraction first = group.get(0);
+            boolean sharedClock = group.stream().allMatch(f -> Arrays.equals(first.times, f.times));
+            double[] times = first.times.clone();
+            if (!sharedClock) {
+                TreeSet<Double> union = new TreeSet<>();
+                for (Fraction f : group) for (double t : f.times) union.add(t);
+                times = union.stream().mapToDouble(Double::doubleValue).toArray();
+            }
+            List<String> members = new ArrayList<>();
+            for (Fraction f : group) members.add(f.spot);
             double[] sum = new double[times.length], subtotal = sum.clone(), low = sum.clone(), high = sum.clone();
             int[] missing = new int[times.length];
             for (int t = 0; t < times.length; t++) {
                 for (Fraction f : group) {
-                    int i = Arrays.binarySearch(f.times, times[t]);
+                    int i = sharedClock ? t : Arrays.binarySearch(f.times, times[t]);
                     if (i < 0) { missing[t]++; high[t]++; continue; }
                     low[t] += f.lower[i]; high[t] += f.upper[i];
                     if (Double.isFinite(f.consumed[i]) && f.lower[i] == f.upper[i]) subtotal[t] += f.consumed[i];
@@ -228,7 +235,6 @@ public final class SpotSecondaryMeasurements {
                 }
                 sum[t] = missing[t] == 0 ? subtotal[t] : Double.NaN;
             }
-            Fraction first = group.get(0);
             result.add(new Aggregate(first.cage, first.stimulus, first.concentration, members, times, sum, subtotal, low, high, missing));
         }
         return result;

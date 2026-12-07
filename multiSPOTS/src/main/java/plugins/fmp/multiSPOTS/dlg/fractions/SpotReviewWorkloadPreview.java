@@ -28,6 +28,7 @@ import javax.swing.WindowConstants;
 import javax.swing.table.DefaultTableModel;
 
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator.Prepared;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Fraction;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Input;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Result;
@@ -49,7 +50,7 @@ final class SpotReviewWorkloadPreview {
 	private SwingWorker<Comparison, Void> worker;
 	private int revision;
 	private Comparison comparison;
-	private Result accepted;
+	private Comparison accepted;
 
 	SpotReviewWorkloadPreview(Component owner, Result baseline, List<Input> inputs) {
 		this.baseline = baseline;
@@ -95,7 +96,7 @@ final class SpotReviewWorkloadPreview {
 		for (JSpinner spinner : Arrays.asList(intact, empty, confirmations)) {
 			spinner.addChangeListener(e -> schedule());
 		}
-		display(new Comparison(baseline, baseline));
+		display(new Comparison(baseline, baseline, null));
 		apply.setEnabled(false);
 		dialog.setSize(900, 520);
 		dialog.setLocationRelativeTo(owner);
@@ -107,7 +108,11 @@ final class SpotReviewWorkloadPreview {
 		if (worker != null) {
 			worker.cancel(true);
 		}
-		return accepted;
+		return accepted == null ? null : accepted.result;
+	}
+
+	Prepared acceptedCalculation() {
+		return accepted.calculation;
 	}
 
 	void copyAppliedThresholds(JSpinner intactPercent, JSpinner emptyPercent, JSpinner confirmationCount) {
@@ -143,9 +148,9 @@ final class SpotReviewWorkloadPreview {
 		worker = new SwingWorker<Comparison, Void>() {
 			@Override
 			protected Comparison doInBackground() {
-				Result next = SpotSecondaryCalculator.calculate(inputs, baseline.descriptor.sources, candidate,
-						baseline.decisions, baseline.decisionHistory);
-				return new Comparison(baseline, next);
+				Prepared calculation = SpotSecondaryCalculator.prepare(inputs, baseline.descriptor.sources, candidate);
+				Result next = calculation.result(baseline.decisions, baseline.decisionHistory);
+				return new Comparison(baseline, next, calculation);
 			}
 
 			@Override
@@ -181,7 +186,7 @@ final class SpotReviewWorkloadPreview {
 			empty.commitEdit();
 			confirmations.commitEdit();
 			if (apply.isEnabled()) {
-				accepted = comparison.result;
+				accepted = comparison;
 				dialog.dispose();
 			}
 		} catch (ParseException e) {
@@ -222,12 +227,14 @@ final class SpotReviewWorkloadPreview {
 
 	private static final class Comparison {
 		final Result result;
+		final Prepared calculation;
 		final String summary;
 		final List<Object[]> rows = new ArrayList<>();
 		final List<String> reasons = new ArrayList<>();
 
-		Comparison(Result baseline, Result result) {
+		Comparison(Result baseline, Result result, Prepared calculation) {
 			this.result = result;
+			this.calculation = calculation;
 			Map<String, Fraction> previous = new LinkedHashMap<>();
 			for (Fraction fraction : baseline.fractions) {
 				previous.put(fraction.spot, fraction);

@@ -148,6 +148,30 @@ public class SpotSecondaryCalculatorTest {
         Fraction f = calculate(in).fractions.get(0); int i = Arrays.binarySearch(f.times, 125);
         assertTrue(i >= 0); assertEquals(2, f.sourceMasks[i]); assertEquals(0, f.consumed[i], 0);
     }
+    @Test public void reviewingTheSameSpotAgainStartsFromItsAutomaticFractions() {
+        double[] intact = fill(20, 100);
+        SpotMethodResult primary = filter(intact, new int[20], new double[20]);
+        SpotSecondaryCalculator.Prepared prepared = SpotSecondaryCalculator.prepare(
+                Arrays.asList(input("edited", primary, null), input("other", primary, null)),
+                Collections.singletonList(FILTER), Settings.defaults());
+        Result base = prepared.result(Collections.emptyMap(), Collections.emptyList());
+        String fingerprint = base.descriptor.inputFingerprint;
+        Decision first = new Decision(Collections.singletonList(new ManualInterval(0, 40, .25)), "first", fingerprint);
+        Decision second = new Decision(Collections.singletonList(new ManualInterval(200, 380, .75)), "second", fingerprint);
+        Fraction firstPreview = prepared.reviewSpot("edited", first);
+        Fraction secondPreview = prepared.reviewSpot("edited", second);
+        assertEquals(.25, firstPreview.consumed[0], 0);
+        assertEquals(0, firstPreview.consumed[19], 0);
+        assertEquals(0, secondPreview.consumed[0], 0);
+        assertEquals(.75, secondPreview.consumed[19], 0);
+        assertEquals(0, base.fractions.get(0).consumed[19], 0);
+        assertSame(base.fractions.get(0), prepared.reviewSpot("edited", null));
+        Result applied = prepared.result(Collections.singletonMap("edited", second), Collections.emptyList());
+        assertSame(base.fractions.get(1), applied.fractions.get(1));
+        assertArrayEquals(secondPreview.sourceMasks, applied.fractions.get(0).sourceMasks);
+        assertEquals(.75, applied.aggregates.get(0).consumed[19], 0);
+    }
+
     @Test public void briefDisagreementRequiresTheSameSourcesToReconverge() {
         double[] a = fill(20, 100); a[7] = a[8] = 50;
         Fraction f = calculate(input("temporary disagreement", filter(a, new int[20], new double[20]),

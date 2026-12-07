@@ -16,16 +16,17 @@ public final class SpotSecondaryCalculator {
     private static final int NONE = 0, PRESENT = 1, EMPTY = 2, PARTIAL = 3, DISAGREEMENT = 4;
     private static final class Curve {
         final Source source;
-        final SpotMethodResult result;
-        final double[] times, raw, fly, visibility;
+        final double[] times, raw, fly, visibility, novelColor;
         final int[] flags;
         final double reference;
         Curve(Source source, SpotMethodResult result) {
-            this.source = source; this.result = result; times = result.getTimesSeconds();
+            this.source = source; times = result.getTimesSeconds();
             raw = result.getQuantity(source.quantity).getRawValues(); fly = result.getFlyEvidence();
             flags = FilteredSignalValidity.flags(result, source.quantity);
             visibility = result.getQuantities().containsKey("blue_visibility") ? result.getQuantity("blue_visibility").getRawValues() : null;
-            reference = reference(source, result, raw, flags);
+            SpotMeasuredQuantity novel = result.getQuantities().get("new_blue_fraction");
+            novelColor = novel == null ? null : novel.getRawValues();
+            reference = reference(source, result, times, raw, flags);
         }
         boolean hardInvalid(int i) { return !Double.isFinite(raw[i]) || (flags[i] & ~SpotSampleFlags.OCCLUDED) != 0; }
         boolean weak(int i) { return flags[i] != 0 || visibility != null && visibility[i] < .85; }
@@ -35,6 +36,32 @@ public final class SpotSecondaryCalculator {
     }
     public static Result calculate(List<Input> inputs, List<Source> sources, Settings settings, Map<String, Decision> decisions,
             List<ArchivedDecision> decisionHistory) {
+        return prepare(inputs, sources, settings).result(decisions, decisionHistory);
+    }
+
+    /** Automatic fractions for a fixed set of inputs and thresholds, before review decisions. */
+    public static final class Prepared {
+        private final Descriptor descriptor;
+        private final Map<String, Fraction> automatic;
+
+        private Prepared(Descriptor descriptor, Map<String, Fraction> automatic) {
+            this.descriptor = descriptor;
+            this.automatic = automatic;
+        }
+
+        public Fraction reviewSpot(String spot, Decision decision) {
+            return applyDecision(Objects.requireNonNull(automatic.get(spot), "Unknown spot " + spot),
+                    descriptor, decision);
+        }
+
+        public Result result(Map<String, Decision> decisions, List<ArchivedDecision> history) {
+            List<Fraction> fractions = new ArrayList<>(automatic.size());
+            automatic.forEach((spot, baseline) -> fractions.add(applyDecision(baseline, descriptor, decisions.get(spot))));
+            return new Result(descriptor, fractions, decisions, history);
+        }
+    }
+
+    public static Prepared prepare(List<Input> inputs, List<Source> sources, Settings settings) {
         if (sources.isEmpty() || sources.size() > 63 || new HashSet<>(sources).size() != sources.size())
             throw new IllegalArgumentException("Select between one and 63 distinct primary inputs");
         String fingerprint = fingerprint(inputs, sources, settings);
@@ -58,13 +85,16 @@ public final class SpotSecondaryCalculator {
         }
         if (clock.isEmpty()) throw new IllegalArgumentException("No selected primary measurements available; acquire measurements first");
         double[] times = clock.stream().mapToDouble(Double::doubleValue).toArray();
-        Map<Source, Map<Double, Double>> drift = commonDrift(curves.values(), sources);
-        List<Fraction> fractions = new ArrayList<>();
-        for (Input input : inputs) fractions.add(infer(input, curves.get(input.spot.getName()), descriptor, times, drift, decisions.get(input.spot.getName())));
-        return new Result(descriptor, fractions, decisions, decisionHistory);
+        Map<Source, Map<Double, Double>> drift = commonDrift(curves.values());
+        Map<String, Fraction> automatic = new LinkedHashMap<>();
+        for (Input input : inputs) {
+            String spot = input.spot.getName();
+            automatic.put(spot, infer(input, curves.get(spot), descriptor, times, drift));
+        }
+        return new Prepared(descriptor, automatic);
     }
     private static Fraction infer(Input input, List<Curve> curves, Descriptor descriptor, double[] times,
-            Map<Source, Map<Double, Double>> drift, Decision decision) {
+            Map<Source, Map<Double, Double>> drift) {
         int n = times.length; int[] evidence = new int[n], flags = new int[n]; long[] masks = new long[n];
         boolean requireWholeSpot = descriptor.sources.stream().anyMatch(SpotSecondaryCalculator::isWholeSpot);
         boolean[] weak = new boolean[n], lineOnlyEmpty = new boolean[n], centerClearWithRoiSignal = new boolean[n];
@@ -77,8 +107,8 @@ public final class SpotSecondaryCalculator {
             for (Curve c : curves) {
                 // Exact native timestamps only: no nearest-frame conversion or invented bin precision.
                 int i = Arrays.binarySearch(c.times, times[t]); if (i < 0 || c.hardInvalid(i)) continue;
-                if (c.result.getQuantities().containsKey("new_blue_fraction")) {
-                    double value = c.result.getQuantity("new_blue_fraction").getRawValues()[i];
+                if (c.novelColor != null) {
+                    double value = c.novelColor[i];
                     novelColor |= Double.isFinite(value) && value > .15;
                 }
                 if (!(c.reference > 0)) continue;
@@ -213,7 +243,6 @@ public final class SpotSecondaryCalculator {
         if (unavailableReference) explanation += "An input without a usable intact reference did not contribute state evidence. ";
         explanation += references;
         if (curves.size() != descriptor.sources.size()) explanation = "One or more selected primary inputs are unavailable for this spot. " + explanation;
-        boolean excluded = false;
         SpotConsumptionEvent event = input.spot.getProperties().getConsumptionEvent();
         if (input.spot.isConsumedBeforeRecording() || event != null) {
             for (int i = 0; i < n; i++) if (input.spot.isConsumedBeforeRecording() || event.applies(times[i])) {
@@ -223,46 +252,58 @@ public final class SpotSecondaryCalculator {
             if (input.spot.isConsumedBeforeRecording() || event.coversWholeRecording() || allKnown(values)) review = Review.RESOLVED;
             explanation = "Existing user observation: " + (input.spot.isConsumedBeforeRecording() ? "consumed before recording" : event.describe()) + ". " + explanation;
         }
-        if (decision != null) {
-            if (!decision.fingerprint.equals(descriptor.inputFingerprint)) {
-                review = Review.REQUIRED; explanation = "Primary inputs or policy changed: revalidate the saved decision. " + explanation;
-            } else if (decision.kind == DecisionKind.ACCEPT) {
-                if (review != Review.REQUIRED) review = Review.RESOLVED;
-            } else if (decision.kind == DecisionKind.KEEP_UNKNOWN) {
-                for (int i = 0; i < n; i++) if (!Double.isFinite(values[i])) flags[i] |= USER;
-                review = Review.RESOLVED;
-            } else if (decision.kind == DecisionKind.MANUAL_PLATEAU || decision.kind == DecisionKind.MANUAL_INTERVALS) {
-                List<ManualInterval> intervals = decision.kind == DecisionKind.MANUAL_INTERVALS ? decision.intervals
-                        : Collections.singletonList(new ManualInterval(decision.timeSeconds, decision.endTimeSeconds,
-                                1 - decision.remainingFraction));
-                boolean coversEnding = false;
-                for (ManualInterval interval : intervals) {
-                    int first = Arrays.binarySearch(times, interval.start);
-                    if (first < 0) first = -first - 1;
-                    for (int i = first; i < n && times[i] <= interval.end; i++) {
-                        values[i] = lower[i] = upper[i] = interval.consumed;
-                        flags[i] = USER;
-                        masks[i] = 0;
-                        coversEnding |= i == n - 1;
-                    }
-                }
-                if (coversEnding) {
-                    review = allKnown(values) ? Review.RESOLVED : Review.OPTIONAL;
-                }
-            } else {
-                excluded = decision.kind == DecisionKind.EXCLUDE;
-                for (int i = 0; i < n; i++) {
-                    values[i] = decision.kind == DecisionKind.INTACT ? 0
-                            : decision.kind == DecisionKind.CONSUMED_FROM ? (times[i] < decision.timeSeconds ? 0 : 1) : Double.NaN;
-                    lower[i] = Double.isFinite(values[i]) ? values[i] : 0; upper[i] = Double.isFinite(values[i]) ? values[i] : 1;
-                    flags[i] = USER | (Double.isFinite(values[i]) ? 0 : UNKNOWN);
-                }
-                review = Review.RESOLVED;
-            }
-            explanation = "User decision: " + decision.reason + ". " + explanation;
-        }
         return new Fraction(input.spot.getName(), input.spot.getProperties().getCageID(), input.spot.getProperties().getStimulus(),
-                input.spot.getProperties().getConcentration(), descriptor.id, review, excluded, explanation, times, values, lower, upper, flags, masks);
+                input.spot.getProperties().getConcentration(), descriptor.id, review, false, explanation, times, values, lower, upper, flags, masks);
+    }
+
+    private static Fraction applyDecision(Fraction baseline, Descriptor descriptor, Decision decision) {
+        if (decision == null) return baseline;
+        double[] times = baseline.times;
+        int n = times.length;
+        double[] values = baseline.consumed.clone(), lower = baseline.lower.clone(), upper = baseline.upper.clone();
+        int[] flags = baseline.flags.clone();
+        long[] masks = baseline.sourceMasks.clone();
+        Review review = baseline.review;
+        boolean excluded = false;
+        String explanation = baseline.explanation;
+        if (!decision.fingerprint.equals(descriptor.inputFingerprint)) {
+            review = Review.REQUIRED; explanation = "Primary inputs or policy changed: revalidate the saved decision. " + explanation;
+        } else if (decision.kind == DecisionKind.ACCEPT) {
+            if (review != Review.REQUIRED) review = Review.RESOLVED;
+        } else if (decision.kind == DecisionKind.KEEP_UNKNOWN) {
+            for (int i = 0; i < n; i++) if (!Double.isFinite(values[i])) flags[i] |= USER;
+            review = Review.RESOLVED;
+        } else if (decision.kind == DecisionKind.MANUAL_PLATEAU || decision.kind == DecisionKind.MANUAL_INTERVALS) {
+            List<ManualInterval> intervals = decision.kind == DecisionKind.MANUAL_INTERVALS ? decision.intervals
+                    : Collections.singletonList(new ManualInterval(decision.timeSeconds, decision.endTimeSeconds,
+                            1 - decision.remainingFraction));
+            boolean coversEnding = false;
+            for (ManualInterval interval : intervals) {
+                int first = Arrays.binarySearch(times, interval.start);
+                if (first < 0) first = -first - 1;
+                for (int i = first; i < n && times[i] <= interval.end; i++) {
+                    values[i] = lower[i] = upper[i] = interval.consumed;
+                    flags[i] = USER;
+                    masks[i] = 0;
+                    coversEnding |= i == n - 1;
+                }
+            }
+            if (coversEnding) {
+                review = allKnown(values) ? Review.RESOLVED : Review.OPTIONAL;
+            }
+        } else {
+            excluded = decision.kind == DecisionKind.EXCLUDE;
+            for (int i = 0; i < n; i++) {
+                values[i] = decision.kind == DecisionKind.INTACT ? 0
+                        : decision.kind == DecisionKind.CONSUMED_FROM ? (times[i] < decision.timeSeconds ? 0 : 1) : Double.NaN;
+                lower[i] = Double.isFinite(values[i]) ? values[i] : 0; upper[i] = Double.isFinite(values[i]) ? values[i] : 1;
+                flags[i] = USER | (Double.isFinite(values[i]) ? 0 : UNKNOWN);
+            }
+            review = Review.RESOLVED;
+        }
+        explanation = "User decision: " + decision.reason + ". " + explanation;
+        return new Fraction(baseline.spot, baseline.cage, baseline.stimulus, baseline.concentration, baseline.descriptorId,
+                review, excluded, explanation, times, values, lower, upper, flags, masks);
     }
     private static boolean isWholeSpot(Source source) {
         return source.method == SpotMeasurementMethod.FILTER || source.method == SpotMeasurementMethod.COLOR;
@@ -270,11 +311,11 @@ public final class SpotSecondaryCalculator {
 
     private static boolean allKnown(double[] values) { for (double v : values) if (!Double.isFinite(v)) return false; return true; }
     public static double initialReference(Source source, SpotMethodResult result) {
-        return reference(source, result, result.getQuantity(source.quantity).getRawValues(),
+        return reference(source, result, result.getTimesSeconds(), result.getQuantity(source.quantity).getRawValues(),
                 FilteredSignalValidity.flags(result, source.quantity));
     }
 
-    private static double reference(Source source, SpotMethodResult result, double[] raw, int[] flags) {
+    private static double reference(Source source, SpotMethodResult result, double[] times, double[] raw, int[] flags) {
         double floor = source.quantity.equals("blue_signal") ? 1 : source.quantity.contains("fraction") ? .02 : 1;
         if (source.method == SpotMeasurementMethod.FILTER) try {
             floor = Math.max(floor, Double.parseDouble(result.getParameters().getOrDefault("spot_threshold", "0")) * .15);
@@ -283,14 +324,13 @@ public final class SpotSecondaryCalculator {
         int first = -1;
         for (int i = 0; i < raw.length; i++) if (flags[i] == 0 && Double.isFinite(raw[i])) { first = i; break; }
         if (first < 0 || raw[first] <= floor) return Double.NaN;
-        double end = result.getTimesSeconds()[first] + Math.max(120, (result.getTimesSeconds()[raw.length - 1] - result.getTimesSeconds()[0]) * .15);
-        double[] times = result.getTimesSeconds();
+        double end = times[first] + Math.max(120, (times[raw.length - 1] - times[0]) * .15);
         for (int i = first; i < raw.length && times[i] <= end; i++)
             if (flags[i] == 0 && Double.isFinite(raw[i]) && raw[i] > floor) candidates.add(raw[i]);
         // Upper supported observations tolerate initial partial overlap; no global recording maximum.
         return candidates.isEmpty() ? Double.NaN : quantile(candidates, .7);
     }
-    private static Map<Source, Map<Double, Double>> commonDrift(Collection<List<Curve>> spots, List<Source> sources) {
+    private static Map<Source, Map<Double, Double>> commonDrift(Collection<List<Curve>> spots) {
         Map<Source, Map<Double, List<Double>>> samples = new LinkedHashMap<>();
         for (List<Curve> curves : spots) for (Curve c : curves) if (c.reference > 0) {
             List<Double> observed = new ArrayList<>();

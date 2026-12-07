@@ -24,8 +24,11 @@ public final class SpotSecondaryInputLoader {
         public final Map<String, BufferedImage> strips;
         public final Map<String, double[]> stripTimes;
         public final List<String> warnings;
-        Loaded(List<Input> inputs, Map<String, BufferedImage> strips, Map<String, double[]> stripTimes, List<String> warnings) {
+        public final Set<Source> requestedSources;
+        Loaded(List<Input> inputs, Map<String, BufferedImage> strips, Map<String, double[]> stripTimes,
+                List<String> warnings, List<Source> requested) {
             this.inputs = inputs; this.strips = strips; this.stripTimes = stripTimes; this.warnings = warnings;
+            requestedSources = Collections.unmodifiableSet(new LinkedHashSet<>(requested));
         }
     }
     public static Loaded load(Experiment exp, Path results, Path bin, List<Source> requested) throws IOException {
@@ -81,8 +84,9 @@ public final class SpotSecondaryInputLoader {
                     for (String file : Arrays.asList(CageKymographTimeline.FILENAME, CageKymographStripLayoutCsv.FILENAME))
                         if (!sha256(bin.resolve(file)).equals(provenance.get("artifact:" + bin.resolve(file).toAbsolutePath())))
                             throw new IOException("Kymograph layout or clock changed while loading: " + file);
+                    KymoDepositEvidence.CagePixels pixels = new KymoDepositEvidence.CagePixels(image);
                     for (CageKymographSpotBands band : bands) if (band.spot != null && !band.geometryMissing) {
-                        KymoDepositEvidence.Evidence evidence = KymoDepositEvidence.capture(image, band, seconds, hash);
+                        KymoDepositEvidence.Evidence evidence = KymoDepositEvidence.capture(pixels, band, seconds, hash);
                         primary.get(band.spot.getName()).put(KYMO, withMetadata(evidence.primary, provenance));
                         strips.put(band.spot.getName(), evidence.strip); clocks.put(band.spot.getName(), seconds);
                     }
@@ -91,7 +95,7 @@ public final class SpotSecondaryInputLoader {
         }
         List<Input> inputs = new ArrayList<>();
         for (Spot spot : spots.getSpotList()) inputs.add(new Input(spot, primary.get(spot.getName())));
-        return new Loaded(inputs, strips, clocks, warnings);
+        return new Loaded(inputs, strips, clocks, warnings, requested);
     }
     private static SpotMethodResult withMetadata(SpotMethodResult r, Map<String, String> metadata) {
         Map<String, String> parameters = new LinkedHashMap<>(r.getParameters()); if (metadata != null) parameters.putAll(metadata);
