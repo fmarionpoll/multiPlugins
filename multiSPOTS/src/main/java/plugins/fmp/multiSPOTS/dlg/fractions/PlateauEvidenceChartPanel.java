@@ -224,6 +224,11 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 		updateRatio(guide, (plateau - guide.baseline) / (reference - guide.baseline));
 	}
 
+	double remainingAtLevel(XYPlot plot, double level) {
+		Guide guide = guides.get(plot);
+		return guide == null || !guide.visible ? Double.NaN : (level - guide.baseline) / (guide.reference - guide.baseline);
+	}
+
 	private void updateRatio(Guide guide, double ratio) {
 		lastAdjusted = guide;
 		if (calibrations != null && spot != null) {
@@ -261,7 +266,7 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 					setManualReference(guide, level);
 				}
 			} else {
-				updateRatio(guide, (level - guide.baseline) / (guide.reference - guide.baseline));
+				updateRatio(guide, remainingAtLevel(dragging, level));
 			}
 		}
 	}

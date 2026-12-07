@@ -14,6 +14,7 @@ import java.util.function.DoubleConsumer;
 import java.util.function.Consumer;
 
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -29,6 +30,7 @@ import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
 import org.jfree.chart.plot.XYPlot;
 
+import plugins.fmp.multitools.experiment.spot.measurement.FilteredSignalValidity;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Decision;
@@ -41,12 +43,15 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 
 final class ManualFractionPanel extends JPanel {
 	private static final long serialVersionUID = 1L;
+	private static final int PLATEAU_WINDOW = 10;
+	private static final int MIN_PLATEAU_SAMPLES = 5;
 	private final DefaultTableModel rows = new DefaultTableModel(
 			new String[] { "First camera frame", "Last camera frame (inclusive)", "Fraction consumed" }, 0);
 	private final JTable table = new JTable(rows);
 	private final FrameCursorChartPanel previewChart = new FrameCursorChartPanel();
 	private final JComboBox<Source> measurement = new JComboBox<>();
 	final JComboBox<String> spotSelector = new JComboBox<>();
+	private final JCheckBox showFlyPresence = new JCheckBox("Show fly presence", true);
 	private Consumer<String> spotSelected = name -> { };
 	private boolean changingSpots;
 	private final PlateauEvidenceChartPanel measurementChart = new PlateauEvidenceChartPanel(this::setIntervalLevel, true);
@@ -59,6 +64,7 @@ final class ManualFractionPanel extends JPanel {
 	private final JButton apply = new JButton("Apply intervals");
 	private String spot;
 	private Input measurementInput;
+	private XYPlot signalPlot;
 	private double[] clock = new double[0];
 	private double[] sampleTimes = new double[0];
 	private Decision shownDecision;
@@ -74,17 +80,11 @@ final class ManualFractionPanel extends JPanel {
 		add.addActionListener(e -> addInterval());
 		placeBoundary.setToolTipText("Click a chart to split an interval. Drag a teal line to change a boundary.");
 		placeBoundary.addActionListener(e -> {
-			if (placeBoundary.isSelected()) status.setText("Click each transition on either chart. Drag the teal lines to adjust.");
+			if (placeBoundary.isSelected()) status.setText("Click a transition on either chart, then check the new interval's level.");
 		});
 		measurementChart.bindBoundaryPlacement(placeBoundary::isSelected, this::splitAt);
 		previewChart.bindBoundaryPlacement(placeBoundary::isSelected, this::splitAt);
-		remove.addActionListener(e -> {
-			if (!finishCellEdit()) return;
-			int[] selected = table.getSelectedRows();
-			for (int index = selected.length - 1; index >= 0; index--) {
-				rows.removeRow(selected[index]);
-			}
-		});
+		remove.addActionListener(e -> removeIntervals());
 		JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT));
 		buttons.add(add);
 		buttons.add(placeBoundary);
@@ -96,6 +96,9 @@ final class ManualFractionPanel extends JPanel {
 		JPanel navigation = new JPanel(new FlowLayout(FlowLayout.LEFT));
 		navigation.add(new JLabel("Spot"));
 		navigation.add(spotSelector);
+		navigation.add(showFlyPresence);
+		showFlyPresence.setEnabled(false);
+		showFlyPresence.addItemListener(e -> updateFlyPresence());
 		spotSelector.setPrototypeDisplayValue("spot_000_000_000");
 		spotSelector.setEnabled(false);
 		spotSelector.addActionListener(e -> {
@@ -240,6 +243,41 @@ final class ManualFractionPanel extends JPanel {
 		table.setRowSelectionInterval(row, row);
 	}
 
+	private void removeIntervals() {
+		if (!finishCellEdit()) return;
+		int[] selected = table.getSelectedRows();
+		if (selected.length == 0) return;
+		updatingBoundaries = true;
+		for (int index = selected.length - 1; index >= 0; index--) {
+			int row = selected[index];
+			mergeRemovedInterval(row);
+			rows.removeRow(row);
+		}
+		if (rows.getRowCount() > 0) {
+			int neighbor = Math.max(0, selected[0] - 1);
+			table.setRowSelectionInterval(neighbor, neighbor);
+		}
+		updatingBoundaries = false;
+		intervalsChanged();
+	}
+
+	private void mergeRemovedInterval(int row) {
+		int first = frameInCell(row, 0);
+		int last = frameInCell(row, 1);
+		if (first < 0 || last < first || last >= clock.length) return;
+		TreeMap<Integer, IntervalBoundary> boundaries = intervalBoundaries();
+		IntervalBoundary start = boundaries.get(first);
+		IntervalBoundary end = boundaries.get(last + 1);
+		// Shared edges join adjacent intervals. Leave independent ranges and ambiguous overlaps alone.
+		if (start.after != row || end.before != row || !Objects.equals(boundaries.higherKey(first), last + 1)) return;
+		if (start.before >= 0) {
+			int mergedLast = boundaries.higherKey(last + 1) == null ? clock.length - 1 : last;
+			rows.setValueAt(mergedLast, start.before, 1);
+		} else if (end.after >= 0) {
+			rows.setValueAt(first, end.after, 0);
+		}
+	}
+
 	private void splitAt(double minutes) {
 		if (!finishCellEdit()) return;
 		int frame = frameAt(minutes * 60);
@@ -249,22 +287,45 @@ final class ManualFractionPanel extends JPanel {
 			int first = count == 0 ? 0 : frameInCell(row, 0);
 			int last = count == 0 ? clock.length - 1 : frameInCell(row, 1);
 			if (first < 0 || last >= clock.length || frame <= first || frame > last) continue;
+			double rightEnd = intervalEnd(last, boundaries);
 			if (!hasSamples(clock[first], Math.nextDown(clock[frame]))
-					|| !hasSamples(clock[frame], intervalEnd(last, boundaries))) {
+					|| !hasSamples(clock[frame], rightEnd)) {
 				status.setText("Choose a boundary with calculated samples on both sides.");
 				return;
 			}
+			double consumed = estimateIntervalConsumption(clock[frame], rightEnd);
 			updatingBoundaries = true;
 			if (count == 0) rows.addRow(new Object[] { 0, frame - 1, 0.0 });
 			else rows.setValueAt(frame - 1, row, 1);
-			rows.insertRow(row + 1, new Object[] { frame, last, "" });
+			rows.insertRow(row + 1, new Object[] { frame, last, Double.isFinite(consumed) ? consumed : "" });
 			table.setRowSelectionInterval(row + 1, row + 1);
 			table.scrollRectToVisible(table.getCellRect(row + 1, 0, true));
 			updatingBoundaries = false;
+			placeBoundary.setSelected(false);
 			intervalsChanged();
 			return;
 		}
 		status.setText("Click inside an interval to split it.");
+	}
+
+	private double estimateIntervalConsumption(double start, double end) {
+		Source source = (Source) measurement.getSelectedItem();
+		if (source == null || measurementInput == null) return Double.NaN;
+		SpotMethodResult data = measurementInput.primary.get(source);
+		double[] times = data.getTimesSeconds();
+		double[] values = data.getQuantity(source.quantity).getRawValues();
+		int[] flags = FilteredSignalValidity.flags(data, source.quantity);
+		int first = Arrays.binarySearch(times, start);
+		if (first < 0) first = -first - 1;
+		List<Double> samples = new ArrayList<>(PLATEAU_WINDOW);
+		for (int i = first; i < Math.min(times.length, first + PLATEAU_WINDOW) && times[i] <= end; i++) {
+			if (flags[i] == 0 && Double.isFinite(values[i])) samples.add(values[i]);
+		}
+		if (samples.size() < MIN_PLATEAU_SAMPLES) return Double.NaN;
+		double level = SpotSecondaryCalculator.quantile(samples, .5);
+		double remaining = measurementChart.remainingAtLevel(signalPlot, level);
+		if (!Double.isFinite(remaining)) return Double.NaN;
+		return Math.round(Math.max(0, Math.min(1, 1 - remaining)) * 10000) / 10000.0;
 	}
 
 	private int frameAt(double seconds) {
@@ -379,19 +440,29 @@ final class ManualFractionPanel extends JPanel {
 	private void showMeasurement() {
 		Source source = (Source) measurement.getSelectedItem();
 		if (source == null || measurementInput == null) {
+			signalPlot = null;
 			measurementChart.setChart(null);
 			measurementChart.setReferences(null, Collections.emptyMap());
 		} else {
 			SpotMethodResult data = measurementInput.primary.get(source);
-			XYPlot signal = SpotSecondaryCharts.measurementPlot(source, data, source.toString());
+			signalPlot = SpotSecondaryCharts.measurementPlot(source, data, source.toString());
 			CombinedDomainXYPlot combined = new CombinedDomainXYPlot(new NumberAxis("Elapsed time (minutes)"));
-			combined.add(signal, 1);
+			combined.add(signalPlot, 1);
 			measurementChart.setChart(new JFreeChart(null, JFreeChart.DEFAULT_TITLE_FONT, combined, false));
 			double reference = SpotSecondaryCalculator.initialReference(source, data);
-			measurementChart.setReferences(spot, Collections.singletonMap(signal,
+			measurementChart.setReferences(spot, Collections.singletonMap(signalPlot,
 					new PlateauEvidenceChartPanel.Reference(source, reference)));
 		}
+		showFlyPresence.setEnabled(signalPlot != null);
+		updateFlyPresence();
 		updateMeasurementGuides();
+	}
+
+	private void updateFlyPresence() {
+		if (signalPlot == null) return;
+		boolean visible = showFlyPresence.isSelected();
+		signalPlot.getRenderer(1).setDefaultSeriesVisible(visible);
+		signalPlot.getRangeAxis(1).setVisible(visible);
 	}
 
 	private void setIntervalLevel(double remaining) {

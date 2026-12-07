@@ -17,6 +17,15 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 public final class SpotSecondaryStore {
     public static final String FILENAME = "SpotsSecondaryMeasurements.csv";
     private SpotSecondaryStore() { }
+
+    public static final class PrimaryEvidenceChangedException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        private PrimaryEvidenceChangedException(String artifact, Throwable cause) {
+            super("Primary evidence changed or is missing. Recalculate before saving.\n" + artifact, cause);
+        }
+    }
+
     public static void write(Path directory, Result result) throws IOException {
         Path target = directory.resolve(FILENAME).toAbsolutePath();
         if (Files.exists(target)) read(directory); // Refuse to overwrite unknown or malformed versions.
@@ -86,56 +95,60 @@ public final class SpotSecondaryStore {
     public static Result read(Path directory) throws IOException {
         Path file = directory.resolve(FILENAME); return Files.exists(file) ? readFile(file) : null;
     }
+
+    public static final class SavedReview {
+        public final int decisions;
+        public final int archivedDecisions;
+
+        private SavedReview(int decisions, int archivedDecisions) {
+            this.decisions = decisions;
+            this.archivedDecisions = archivedDecisions;
+        }
+    }
+
+    /** Read the saved decisions without loading timelines or deriving aggregates. Returns null when no snapshot exists. */
+    public static SavedReview readSavedReview(Path directory) throws IOException {
+        Path file = directory.resolve(FILENAME);
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
+                CSVParser parser = CSVFormat.DEFAULT.parse(reader)) {
+            ReviewSection review = readReviewSection(parser.iterator());
+            return new SavedReview(review.decisions.size(), review.history.size());
+        } catch (NoSuchFileException e) {
+            return null;
+        } catch (RuntimeException e) {
+            throw new IOException("Invalid secondary snapshot: " + file + ": " + e.getMessage(), e);
+        }
+    }
+
+    private static final class ReviewSection {
+        final boolean compact;
+        final Descriptor descriptor;
+        final Map<String, Decision> decisions;
+        final List<ArchivedDecision> history;
+        final Map<String, Map<Source, Calibration>> calibrations;
+        final CSVRecord next;
+
+        ReviewSection(boolean compact, Descriptor descriptor, Map<String, Decision> decisions,
+                List<ArchivedDecision> history, Map<String, Map<Source, Calibration>> calibrations, CSVRecord next) {
+            this.compact = compact;
+            this.descriptor = descriptor;
+            this.decisions = decisions;
+            this.history = history;
+            this.calibrations = calibrations;
+            this.next = next;
+        }
+    }
+
     private static Result readFile(Path file) throws IOException {
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8); CSVParser parser = CSVFormat.DEFAULT.parse(reader)) {
-            Iterator<CSVRecord> it = parser.iterator(); CSVRecord header = next(it, "SPOT_SECONDARY_MEASUREMENTS", 2);
-            boolean compact = header.get(1).equals("2");
-            if (!compact && !header.get(1).equals("1")) throw new IOException("Unsupported secondary snapshot version");
-            CSVRecord d = next(it, "DESCRIPTOR", 7); List<Source> sources = new ArrayList<>(); CSVRecord row = next(it);
-            while (row.get(0).equals("INPUT")) { require(row, "INPUT", 2); sources.add(Source.parse(row.get(1))); row = next(it); }
-            Map<String, String> artifacts = new TreeMap<>();
-            while (row.get(0).equals("ARTIFACT")) {
-                require(row, "ARTIFACT", 3); if (artifacts.put(row.get(1), row.get(2)) != null) throw new IOException("Duplicate input artifact"); row = next(it);
-            }
-            require(row, "END_DESCRIPTOR", 1);
-            if (sources.isEmpty() || sources.size() > 63 || new HashSet<>(sources).size() != sources.size()) throw new IOException("Invalid input descriptor");
-            Descriptor descriptor = new Descriptor(d.get(1), d.get(2), d.get(3), sources,
-                    new Settings(Double.parseDouble(d.get(4)), Double.parseDouble(d.get(5)), Integer.parseInt(d.get(6))), artifacts);
-            Map<String, Decision> decisions = new LinkedHashMap<>(); List<Fraction> fractions = new ArrayList<>();
-            Set<String> names = new HashSet<>(); row = next(it);
-            Map<String, Map<Source, Calibration>> calibrations = new LinkedHashMap<>();
-            while (compact && row.get(0).equals("CALIBRATION")) {
-                require(row, "CALIBRATION", 5);
-                Map<Source, Calibration> levels = calibrations.computeIfAbsent(row.get(1), key -> new LinkedHashMap<>());
-                if (levels.put(Source.parse(row.get(2)), new Calibration(Double.parseDouble(row.get(3)),
-                        Double.parseDouble(row.get(4)))) != null) throw new IOException("Duplicate spot calibration");
-                row = next(it);
-            }
-            while (row.get(0).equals("DECISION")) {
-                if (row.size() < 3) throw new IOException("Incomplete review decision");
-                DecisionKind kind = DecisionKind.valueOf(row.get(2));
-                require(row, "DECISION", kind == DecisionKind.MANUAL_PLATEAU ? 8 : kind == DecisionKind.MANUAL_INTERVALS ? 7 : 6);
-                double remaining = kind == DecisionKind.MANUAL_PLATEAU ? Double.parseDouble(row.get(6)) : Double.NaN;
-                double end = kind == DecisionKind.MANUAL_PLATEAU ? Double.parseDouble(row.get(7)) : Double.NaN;
-                Decision decision = kind == DecisionKind.MANUAL_INTERVALS ? decodeIntervals(row, 6)
-                        : new Decision(kind, Double.parseDouble(row.get(3)), row.get(4), row.get(5), remaining, end);
-                if (decisions.put(row.get(1), decision) != null)
-                    throw new IOException("Duplicate review decision");
-                row = next(it);
-            }
-            List<ArchivedDecision> history = new ArrayList<>();
-            while (row.get(0).equals("ARCHIVED_DECISION")) {
-                if (row.size() < 3) throw new IOException("Incomplete archived decision");
-                DecisionKind kind = DecisionKind.valueOf(row.get(2));
-                require(row, "ARCHIVED_DECISION", kind == DecisionKind.MANUAL_INTERVALS ? 11 : 10);
-                String action = row.get(9);
-                if (!action.equals("REMOVED") && !action.equals("REPLACED")) throw new IOException("Invalid decision history action");
-                Decision archived = kind == DecisionKind.MANUAL_INTERVALS ? decodeIntervals(row, 10)
-                        : new Decision(kind, Double.parseDouble(row.get(3)),
-                        row.get(4), row.get(5), Double.parseDouble(row.get(6)), Double.parseDouble(row.get(7)));
-                history.add(new ArchivedDecision(row.get(1), archived, Instant.parse(row.get(8)), action.equals("REMOVED")));
-                row = next(it);
-            }
+            Iterator<CSVRecord> it = parser.iterator();
+            ReviewSection review = readReviewSection(it);
+            boolean compact = review.compact;
+            Descriptor descriptor = review.descriptor;
+            int sourceCount = descriptor.sources.size();
+            CSVRecord row = review.next;
+            List<Fraction> fractions = new ArrayList<>();
+            Set<String> names = new HashSet<>();
             List<double[]> timelines = new ArrayList<>();
             while (compact && row.get(0).equals("TIMELINE")) {
                 if (row.size() < 2 || Integer.parseInt(row.get(1)) != timelines.size())
@@ -152,7 +165,7 @@ public final class SpotSecondaryStore {
                 require(row, "FRACTION", 9); if (!names.add(row.get(1))) throw new IOException("Duplicate spot fraction");
                 if (!descriptor.id.equals(row.get(5)) || !row.get(7).matches("true|false")) throw new IOException("Invalid fraction descriptor or exclusion");
                 if (compact) {
-                    fractions.add(readRuns(it, row, timelines, sources.size()));
+                    fractions.add(readRuns(it, row, timelines, sourceCount));
                     row = next(it);
                     continue;
                 }
@@ -162,7 +175,7 @@ public final class SpotSecondaryStore {
                 int[] flags = new int[times.length]; long[] masks = new long[times.length];
                 for (int i = 0; i < times.length; i++) {
                     flags[i] = Integer.parseInt(flagsRow.get(i + 1)); masks[i] = Long.parseLong(maskRow.get(i + 1));
-                    if (flags[i] < 0 || flags[i] > 63 || masks[i] < 0 || sources.size() < 63 && masks[i] >>> sources.size() != 0)
+                    if (flags[i] < 0 || flags[i] > 63 || masks[i] < 0 || sourceCount < 63 && masks[i] >>> sourceCount != 0)
                         throw new IOException("Invalid sample provenance");
                 }
                 next(it, "END_FRACTION", 1);
@@ -170,8 +183,8 @@ public final class SpotSecondaryStore {
                         Review.valueOf(row.get(6)), Boolean.parseBoolean(row.get(7)), row.get(8), times, consumed, low, high, flags, masks));
                 row = next(it);
             }
-            if (!names.containsAll(calibrations.keySet())) throw new IOException("Calibration refers to an unknown spot");
-            Result result = new Result(descriptor, fractions, decisions, history, calibrations); int group = 0;
+            if (!names.containsAll(review.calibrations.keySet())) throw new IOException("Calibration refers to an unknown spot");
+            Result result = new Result(descriptor, fractions, review.decisions, review.history, review.calibrations); int group = 0;
             if (compact) {
                 require(row, "END_FILE", 1);
                 if (it.hasNext()) throw new IOException("Unexpected records after secondary snapshot");
@@ -195,6 +208,59 @@ public final class SpotSecondaryStore {
             return result;
         } catch (RuntimeException e) { throw new IOException("Invalid secondary snapshot: " + file + ": " + e.getMessage(), e); }
     }
+
+    private static ReviewSection readReviewSection(Iterator<CSVRecord> it) throws IOException {
+        CSVRecord header = next(it, "SPOT_SECONDARY_MEASUREMENTS", 2);
+        boolean compact = header.get(1).equals("2");
+        if (!compact && !header.get(1).equals("1")) throw new IOException("Unsupported secondary snapshot version");
+        CSVRecord d = next(it, "DESCRIPTOR", 7); List<Source> sources = new ArrayList<>(); CSVRecord row = next(it);
+        while (row.get(0).equals("INPUT")) { require(row, "INPUT", 2); sources.add(Source.parse(row.get(1))); row = next(it); }
+        Map<String, String> artifacts = new TreeMap<>();
+        while (row.get(0).equals("ARTIFACT")) {
+            require(row, "ARTIFACT", 3); if (artifacts.put(row.get(1), row.get(2)) != null) throw new IOException("Duplicate input artifact"); row = next(it);
+        }
+        require(row, "END_DESCRIPTOR", 1);
+        if (sources.isEmpty() || sources.size() > 63 || new HashSet<>(sources).size() != sources.size()) throw new IOException("Invalid input descriptor");
+        Descriptor descriptor = new Descriptor(d.get(1), d.get(2), d.get(3), sources,
+                new Settings(Double.parseDouble(d.get(4)), Double.parseDouble(d.get(5)), Integer.parseInt(d.get(6))), artifacts);
+        Map<String, Decision> decisions = new LinkedHashMap<>();
+        row = next(it);
+        Map<String, Map<Source, Calibration>> calibrations = new LinkedHashMap<>();
+        while (compact && row.get(0).equals("CALIBRATION")) {
+            require(row, "CALIBRATION", 5);
+            Map<Source, Calibration> levels = calibrations.computeIfAbsent(row.get(1), key -> new LinkedHashMap<>());
+            if (levels.put(Source.parse(row.get(2)), new Calibration(Double.parseDouble(row.get(3)),
+                    Double.parseDouble(row.get(4)))) != null) throw new IOException("Duplicate spot calibration");
+            row = next(it);
+        }
+        while (row.get(0).equals("DECISION")) {
+            if (row.size() < 3) throw new IOException("Incomplete review decision");
+            DecisionKind kind = DecisionKind.valueOf(row.get(2));
+            require(row, "DECISION", kind == DecisionKind.MANUAL_PLATEAU ? 8 : kind == DecisionKind.MANUAL_INTERVALS ? 7 : 6);
+            double remaining = kind == DecisionKind.MANUAL_PLATEAU ? Double.parseDouble(row.get(6)) : Double.NaN;
+            double end = kind == DecisionKind.MANUAL_PLATEAU ? Double.parseDouble(row.get(7)) : Double.NaN;
+            Decision decision = kind == DecisionKind.MANUAL_INTERVALS ? decodeIntervals(row, 6)
+                    : new Decision(kind, Double.parseDouble(row.get(3)), row.get(4), row.get(5), remaining, end);
+            if (decisions.put(row.get(1), decision) != null)
+                throw new IOException("Duplicate review decision");
+            row = next(it);
+        }
+        List<ArchivedDecision> history = new ArrayList<>();
+        while (row.get(0).equals("ARCHIVED_DECISION")) {
+            if (row.size() < 3) throw new IOException("Incomplete archived decision");
+            DecisionKind kind = DecisionKind.valueOf(row.get(2));
+            require(row, "ARCHIVED_DECISION", kind == DecisionKind.MANUAL_INTERVALS ? 11 : 10);
+            String action = row.get(9);
+            if (!action.equals("REMOVED") && !action.equals("REPLACED")) throw new IOException("Invalid decision history action");
+            Decision archived = kind == DecisionKind.MANUAL_INTERVALS ? decodeIntervals(row, 10)
+                    : new Decision(kind, Double.parseDouble(row.get(3)),
+                    row.get(4), row.get(5), Double.parseDouble(row.get(6)), Double.parseDouble(row.get(7)));
+            history.add(new ArchivedDecision(row.get(1), archived, Instant.parse(row.get(8)), action.equals("REMOVED")));
+            row = next(it);
+        }
+        return new ReviewSection(compact, descriptor, decisions, history, calibrations, row);
+    }
+
     private static int timelineIndex(List<double[]> timelines, double[] times) {
         for (int i = 0; i < timelines.size(); i++) if (Arrays.equals(timelines.get(i), times)) return i;
         return -1;
@@ -262,7 +328,10 @@ public final class SpotSecondaryStore {
                     byte[] buffer = new byte[65536]; int n; while ((n = in.read(buffer)) != -1) digest.update(buffer, 0, n);
                 }
                 StringBuilder hash = new StringBuilder(); for (byte b : digest.digest()) hash.append(String.format(Locale.ROOT, "%02x", b & 255));
-                if (!hash.toString().equals(artifact.getValue())) throw new IOException("Primary evidence changed; recalculate before saving: " + artifact.getKey());
+                if (!hash.toString().equals(artifact.getValue()))
+                    throw new PrimaryEvidenceChangedException(artifact.getKey(), null);
+            } catch (NoSuchFileException e) {
+                throw new PrimaryEvidenceChangedException(artifact.getKey(), e);
             } catch (java.security.NoSuchAlgorithmException e) { throw new IOException(e); }
         }
     }

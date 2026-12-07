@@ -161,7 +161,7 @@ public class CalculateSpotFractionsPanelTest {
         }
     }
 
-    @Test public void manualSpotSelectorBrowsesWithoutCallbacksDuringDisplayRefreshAndChartsHaveNoTitles() throws Exception {
+    @Test public void manualSpotAndFlyPresenceControlsUpdateTheUntitledCharts() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
             List<String> selected = new ArrayList<>();
@@ -189,6 +189,27 @@ public class CalculateSpotFractionsPanelTest {
             assertEquals(Collections.singletonList("B"), selected);
             assertChartsHaveNoTitles(panel);
             assertNull(SpotSecondaryCharts.manualFraction(fraction).getTitle());
+
+            JCheckBox fly = descendants(panel.spotSelector.getParent(), JCheckBox.class).get(0);
+            assertTrue(fly.isSelected());
+            PlateauEvidenceChartPanel chart = descendants(panel, PlateauEvidenceChartPanel.class).get(0);
+            CombinedDomainXYPlot combined = (CombinedDomainXYPlot) chart.getChart().getXYPlot();
+            XYPlot signal = (XYPlot) combined.getSubplots().get(0);
+            combined.getDomainAxis().setRange(0.1, 0.3);
+            fly.doClick();
+            assertFalse(signal.getRenderer(1).isSeriesVisible(0));
+            assertFalse(signal.getRangeAxis(1).isVisible());
+            assertTrue(signal.getRenderer().isSeriesVisible(0));
+            assertSame(combined, chart.getChart().getXYPlot());
+            assertEquals(0.1, combined.getDomainAxis().getLowerBound(), 0);
+            panel.showSpot(new Input(spot, Collections.singletonMap(source, measurement)), fraction, null, fraction.times);
+            combined = (CombinedDomainXYPlot) chart.getChart().getXYPlot();
+            signal = (XYPlot) combined.getSubplots().get(0);
+            assertFalse(signal.getRenderer(1).isSeriesVisible(0));
+            fly.doClick();
+            assertTrue(signal.getRenderer(1).isSeriesVisible(0));
+            assertTrue(signal.getRangeAxis(1).isVisible());
+
             panel.setSpotNavigationEnabled(false);
             assertFalse(panel.spotSelector.isEnabled());
             panel.clear();
@@ -224,12 +245,19 @@ public class CalculateSpotFractionsPanelTest {
                     .findFirst().get();
             FrameCursorChartPanel preview = charts.stream().filter(chart -> chart != signal).findFirst().get();
             place.doClick();
+            preview.mousePressed(chartEventAt(preview, java.awt.event.MouseEvent.MOUSE_PRESSED, 10));
+            preview.mouseReleased(chartEventAt(preview, java.awt.event.MouseEvent.MOUSE_RELEASED, 10));
+            assertTrue(place.isSelected());
+            assertEquals(0, table.getRowCount());
             for (int frame = 2; frame <= 7; frame++) {
+                assertTrue(place.isSelected());
                 FrameCursorChartPanel chart = frame % 2 == 0 ? signal : preview;
                 chart.mousePressed(chartEventAt(chart, java.awt.event.MouseEvent.MOUSE_PRESSED, clock[frame]));
                 chart.mouseReleased(chartEventAt(chart, java.awt.event.MouseEvent.MOUSE_RELEASED, clock[frame]));
+                assertFalse(place.isSelected());
+                assertEquals(frame - 1, table.getSelectedRow());
+                if (frame < 7) place.doClick();
             }
-            place.doClick();
             assertEquals(7, table.getRowCount());
             assertEquals(0, table.getValueAt(0, 0));
             assertEquals(0.0, table.getValueAt(0, 2));
@@ -265,6 +293,81 @@ public class CalculateSpotFractionsPanelTest {
                 table.setValueAt(9, 6, 1);
                 assertEquals(7, plot.getDomainMarkers(org.jfree.chart.ui.Layer.FOREGROUND).size());
             }
+
+            JButton remove = descendants(panel, JButton.class).stream()
+                    .filter(button -> button.getText().equals("Remove selected interval")).findFirst().get();
+            table.setRowSelectionInterval(6, 6);
+            remove.doClick();
+            assertEquals(6, table.getRowCount());
+            assertEquals(5, table.getSelectedRow());
+            assertEquals(9, table.getValueAt(5, 1));
+            assertEquals(.5, table.getValueAt(5, 2));
+            assertEquals(600, panel.decision("inputs").intervals.get(5).end, 0);
+            for (FrameCursorChartPanel chart : charts) {
+                XYPlot plot = chart.getChart().getXYPlot();
+                if (plot instanceof CombinedDomainXYPlot)
+                    plot = (XYPlot) ((CombinedDomainXYPlot) plot).getSubplots().get(0);
+                assertEquals(6, plot.getDomainMarkers(org.jfree.chart.ui.Layer.FOREGROUND).size());
+            }
+
+            table.setRowSelectionInterval(0, 0);
+            remove.doClick();
+            assertEquals(0, table.getValueAt(0, 0));
+            assertEquals(.1, table.getValueAt(0, 2));
+            table.setRowSelectionInterval(1, 1);
+            remove.doClick();
+            assertEquals(3, table.getValueAt(0, 1));
+            assertEquals(4, table.getValueAt(1, 0));
+        });
+    }
+
+    @Test public void placingBoundarySuggestsMedianLevelFromUsableSamplesInsideTheNewInterval() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            double[] times = new double[25];
+            double[] values = new double[times.length];
+            int[] flags = new int[times.length];
+            for (int i = 0; i < times.length; i++) times[i] = i * 25;
+            Arrays.fill(values, 100);
+            Arrays.fill(flags, 5, 10, plugins.fmp.multitools.experiment.spot.measurement.SpotSampleFlags.OCCLUDED);
+            Arrays.fill(values, 10, 15, 50);
+            Arrays.fill(values, 15, values.length, 30);
+            plugins.fmp.multitools.experiment.spot.Spot spot = new plugins.fmp.multitools.experiment.spot.Spot();
+            spot.getProperties().setName("A");
+            Source source = plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader.FILTER;
+            plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult measurement =
+                    new plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult(source.method, times,
+                            new double[times.length], "pixels", Collections.emptyMap(),
+                            Collections.singletonList(new plugins.fmp.multitools.experiment.spot.measurement.SpotMeasuredQuantity(
+                                    source.quantity, "intensity", values, flags)));
+            int n = times.length;
+            Fraction fraction = new Fraction("A", 0, "", "", "active", Review.RESOLVED, false, "",
+                    times, new double[n], new double[n], new double[n], new int[n], new long[n]);
+            ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
+            panel.bindCalibrations(Collections.singletonMap("A",
+                    Collections.singletonMap(source, new Calibration(10, 110))), () -> { });
+            panel.showSpot(new Input(spot, Collections.singletonMap(source, measurement)), fraction, null, times);
+            panel.setActionsEnabled(true);
+            JTable table = descendants(panel, JTable.class).get(0);
+            JToggleButton place = descendants(panel, JToggleButton.class).stream()
+                    .filter(button -> button.getText().equals("Add boundaries")).findFirst().get();
+            PlateauEvidenceChartPanel chart = descendants(panel, PlateauEvidenceChartPanel.class).get(0);
+
+            place.doClick();
+            chart.mousePressed(chartEventAt(chart, java.awt.event.MouseEvent.MOUSE_PRESSED, times[5]));
+            chart.mouseReleased(chartEventAt(chart, java.awt.event.MouseEvent.MOUSE_RELEASED, times[5]));
+            assertEquals(0.0, table.getValueAt(0, 2));
+            assertEquals(.6, table.getValueAt(1, 2));
+            CombinedDomainXYPlot combined = (CombinedDomainXYPlot) chart.getChart().getXYPlot();
+            assertMarkerLevel((XYPlot) combined.getSubplots().get(0), "Level", 50);
+
+            for (int frame : new int[] {22, 19}) {
+                place.doClick();
+                chart.mousePressed(chartEventAt(chart, java.awt.event.MouseEvent.MOUSE_PRESSED, times[frame]));
+                chart.mouseReleased(chartEventAt(chart, java.awt.event.MouseEvent.MOUSE_RELEASED, times[frame]));
+                assertEquals("", table.getValueAt(table.getSelectedRow(), 2));
+            }
+            assertEquals(21, table.getValueAt(2, 1));
+            assertEquals(.6, table.getValueAt(1, 2));
         });
     }
 

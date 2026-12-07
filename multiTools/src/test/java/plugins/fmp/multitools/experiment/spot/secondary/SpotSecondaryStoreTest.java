@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 import static plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculatorTest.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.*;
 import org.apache.commons.csv.*;
@@ -30,6 +31,34 @@ public class SpotSecondaryStoreTest {
         assertArrayEquals(original, Files.readAllBytes(primary)); assertArrayEquals(original, Files.readAllBytes(descriptions));
         assertFalse(Files.exists(directory.resolve("SpotFractionSettings.xml")));
     }
+
+    @Test public void savedReviewDistinguishesMissingAutomaticAndEditedCalculations() throws Exception {
+        Path directory = folder.getRoot().toPath();
+        assertNull(SpotSecondaryStore.readSavedReview(directory));
+        Result calculated = calculate(input("A", filter(fill(20, 100), new int[20], new double[20]), null));
+        Map<String, Map<Source, Calibration>> automaticLevels = Collections.singletonMap("A",
+                Collections.singletonMap(FILTER, new Calibration(0, 100)));
+        SpotSecondaryStore.write(directory, new Result(calculated.descriptor, calculated.fractions,
+                Collections.emptyMap(), Collections.emptyList(), automaticLevels));
+        SpotSecondaryStore.SavedReview automatic = SpotSecondaryStore.readSavedReview(directory);
+        assertEquals(0, automatic.decisions);
+        assertEquals(0, automatic.archivedDecisions);
+
+        Decision decision = new Decision(DecisionKind.INTACT, 0, "Inspected\nNo consumption",
+                calculated.descriptor.inputFingerprint);
+        List<ArchivedDecision> history = Collections.singletonList(new ArchivedDecision("A", decision, Instant.EPOCH, true));
+        SpotSecondaryStore.write(directory, new Result(calculated.descriptor, calculated.fractions,
+                Collections.singletonMap("A", decision), history, automaticLevels));
+        SpotSecondaryStore.SavedReview reviewed = SpotSecondaryStore.readSavedReview(directory);
+        assertEquals(1, reviewed.decisions);
+        assertEquals(1, reviewed.archivedDecisions);
+
+        SpotSecondaryStore.write(directory, new Result(calculated.descriptor, calculated.fractions,
+                Collections.emptyMap(), history, automaticLevels));
+        SpotSecondaryStore.SavedReview archivedOnly = SpotSecondaryStore.readSavedReview(directory);
+        assertEquals(0, archivedOnly.decisions);
+        assertEquals(1, archivedOnly.archivedDecisions);
+    }
     @Test public void unknownVersionsAreRejectedAndNotOverwritten() throws Exception {
         Path directory = folder.getRoot().toPath(); Result result = calculate(input("A", filter(fill(20, 100), new int[20], new double[20]), blue(fill(20, 100), clock(20, 20), fill(20, 1))));
         SpotSecondaryStore.write(directory, result); Path file = directory.resolve(SpotSecondaryStore.FILENAME);
@@ -40,12 +69,47 @@ public class SpotSecondaryStoreTest {
         assertArrayEquals(future, Files.readAllBytes(file));
     }
 
+    @Test public void changedOrMissingPrimaryEvidenceReportsRecalculationAndKeepsThePreviousSave() throws Exception {
+        Path directory = folder.getRoot().toPath();
+        Path primary = directory.resolve("SpotsDescription.csv");
+        byte[] original = "original evidence".getBytes(StandardCharsets.UTF_8);
+        Files.write(primary, original);
+        StringBuilder hash = new StringBuilder();
+        for (byte value : MessageDigest.getInstance("SHA-256").digest(original))
+            hash.append(String.format(Locale.ROOT, "%02x", value & 255));
+        Result calculated = calculate(input("A", filter(fill(20, 100), new int[20], new double[20]), null));
+        Descriptor old = calculated.descriptor;
+        Descriptor descriptor = new Descriptor(old.id, old.policy, old.inputFingerprint, old.sources, old.settings,
+                Collections.singletonMap(primary.toString(), hash.toString()));
+        Result snapshot = new Result(descriptor, calculated.fractions, calculated.decisions);
+        SpotSecondaryStore.write(directory, snapshot);
+        Path saved = directory.resolve(SpotSecondaryStore.FILENAME);
+        byte[] previousSave = Files.readAllBytes(saved);
+
+        Files.write(primary, "changed evidence".getBytes(StandardCharsets.UTF_8));
+        assertSaveRequiresRecalculation(directory, snapshot, primary);
+        assertArrayEquals(previousSave, Files.readAllBytes(saved));
+        Files.delete(primary);
+        assertSaveRequiresRecalculation(directory, snapshot, primary);
+        assertArrayEquals(previousSave, Files.readAllBytes(saved));
+    }
+
+    private static void assertSaveRequiresRecalculation(Path directory, Result snapshot, Path primary) throws Exception {
+        try {
+            SpotSecondaryStore.write(directory, snapshot);
+            fail("Stale evidence must block saving");
+        } catch (SpotSecondaryStore.PrimaryEvidenceChangedException expected) {
+            assertTrue(expected.getMessage().contains(primary.toString()));
+        }
+    }
+
     @Test public void legacySnapshotsStillValidateAggregatesAndUpgradeOnSave() throws Exception {
         Path directory = folder.getRoot().toPath();
         Result result = calculate(input("A", filter(fill(20, 100), new int[20], new double[20]), null));
         Path file = directory.resolve(SpotSecondaryStore.FILENAME);
         String legacy = legacySnapshot(result);
         Files.write(file, legacy.getBytes(StandardCharsets.UTF_8));
+        assertEquals(0, SpotSecondaryStore.readSavedReview(directory).decisions);
         Result restored = SpotSecondaryStore.read(directory);
         assertFractionEquals(result.fractions.get(0), restored.fractions.get(0));
         assertTrue(restored.calibrations.isEmpty());
