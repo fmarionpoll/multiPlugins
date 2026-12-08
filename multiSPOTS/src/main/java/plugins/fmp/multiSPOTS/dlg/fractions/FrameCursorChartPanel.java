@@ -25,7 +25,7 @@ import org.jfree.data.Range;
 /** Camera-time cursor shared by the evidence and manual-fraction plots. */
 class FrameCursorChartPanel extends ChartPanel {
 	private static final long serialVersionUID = 1L;
-	private static final Color BOUNDARY_COLOR = new Color(0, 115, 113);
+	static final Color BOUNDARY_COLOR = new Color(0, 115, 113);
 	private static final BasicStroke BOUNDARY_STROKE = new BasicStroke(2f);
 	private final List<ValueMarker> frameMarkers = new ArrayList<>();
 	private final List<XYPlot> markerPlots = new ArrayList<>();

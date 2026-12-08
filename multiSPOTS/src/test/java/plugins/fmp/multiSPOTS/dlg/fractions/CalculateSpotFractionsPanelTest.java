@@ -260,8 +260,21 @@ public class CalculateSpotFractionsPanelTest {
             panel.showSpot(new Input(spot, Collections.singletonMap(source, measurement)), fraction, null, fraction.times);
             assertEquals("A", panel.spotSelector.getSelectedItem());
             assertEquals(Collections.singletonList("B"), selected);
+            CalculateSpotConsumptionPanel.StripView strip =
+                    descendants(panel, CalculateSpotConsumptionPanel.StripView.class).get(0);
+            BufferedImage kymograph = new BufferedImage(2, 1, BufferedImage.TYPE_INT_RGB);
+            panel.setKymograph(kymograph, fraction.times);
+            assertTrue(strip.isVisible());
+            assertSame(kymograph, strip.image);
+            panel.showChart(fraction, "");
+            panel.setActionsEnabled(true);
+            assertFalse(strip.isVisible());
             assertChartsHaveNoTitles(panel);
             assertNull(SpotSecondaryCharts.manualFraction(fraction).getTitle());
+            descendants(panel, JButton.class).stream().filter(button -> button.getText().equals("Show kymograph"))
+                    .findFirst().get().doClick();
+            assertTrue(strip.isVisible());
+            assertSame(kymograph, strip.image);
 
             JCheckBox fly = descendants(panel.spotSelector.getParent(), JCheckBox.class).get(0);
             assertTrue(fly.isSelected());
@@ -310,6 +323,7 @@ public class CalculateSpotFractionsPanelTest {
             ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
             panel.showSpot(input, fraction, null, clock);
             panel.setActionsEnabled(true);
+            panel.showChart(fraction, "");
             JTable table = descendants(panel, JTable.class).get(0);
             JToggleButton place = descendants(panel, JToggleButton.class).stream()
                     .filter(button -> button.getText().equals("Add boundaries")).findFirst().get();
@@ -735,6 +749,12 @@ public class CalculateSpotFractionsPanelTest {
             double[] picked = {-1}; strip.timePicked = seconds -> picked[0] = seconds;
             strip.dispatchEvent(new java.awt.event.MouseEvent(strip, java.awt.event.MouseEvent.MOUSE_CLICKED,
                     0, 0, blueX, 20, 1, false, java.awt.event.MouseEvent.BUTTON1));
+            assertEquals(180, picked[0], 0);
+            double[] boundary = {-1};
+            strip.bindBoundaryPlacement(() -> true, () -> false, minutes -> boundary[0] = minutes);
+            strip.dispatchEvent(new java.awt.event.MouseEvent(strip, java.awt.event.MouseEvent.MOUSE_CLICKED,
+                    0, java.awt.event.InputEvent.CTRL_DOWN_MASK, greenX, 20, 1, false, java.awt.event.MouseEvent.BUTTON1));
+            assertEquals(1, boundary[0], 0);
             assertEquals(180, picked[0], 0);
             strip.show(null, null);
             assertEquals(-1, strip.columnAt(greenX));

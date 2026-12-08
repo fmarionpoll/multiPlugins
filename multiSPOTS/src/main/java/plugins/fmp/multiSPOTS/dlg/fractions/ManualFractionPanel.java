@@ -1,7 +1,9 @@
 package plugins.fmp.multiSPOTS.dlg.fractions;
 
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.FlowLayout;
+import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -27,6 +29,7 @@ import javax.swing.table.DefaultTableModel;
 
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.axis.NumberAxis;
+import org.jfree.chart.event.ChartProgressEvent;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
 import org.jfree.chart.plot.XYPlot;
 
@@ -54,6 +57,9 @@ final class ManualFractionPanel extends JPanel {
 	private Consumer<String> spotSelected = name -> { };
 	private boolean changingSpots;
 	private final PlateauEvidenceChartPanel measurementChart = new PlateauEvidenceChartPanel(this::setIntervalLevel, true);
+	private final CalculateSpotConsumptionPanel.StripView kymograph = new CalculateSpotConsumptionPanel.StripView(measurementChart);
+	private final CardLayout lowerLayout = new CardLayout();
+	private final JPanel lowerView = new JPanel(lowerLayout);
 	private final JTextField comment = new JTextField(22);
 	private final JLabel status = new JLabel();
 	private final JButton add = new JButton("Add interval");
@@ -77,17 +83,19 @@ final class ManualFractionPanel extends JPanel {
 	private boolean updatingBoundaries;
 	private boolean changingMeasurements;
 	private boolean editable;
+	private boolean showingPreview;
 
 	ManualFractionPanel(Runnable previewAction, Runnable applyAction) {
 		super(new BorderLayout());
 		table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
 		add.addActionListener(e -> addInterval());
-		placeBoundary.setToolTipText("Click either chart to split an interval. You can also Ctrl+click without using this button.");
+		placeBoundary.setToolTipText("Click the signal or kymograph to split an interval. Ctrl+click also works directly.");
 		placeBoundary.addActionListener(e -> {
-			if (placeBoundary.isSelected()) status.setText("Click a transition on either chart, then check the new interval's level.");
+			if (placeBoundary.isSelected()) status.setText("Click a transition, then check the new interval's level.");
 		});
 		measurementChart.bindBoundaryPlacement(placeBoundary::isSelected, this::splitAt);
 		previewChart.bindBoundaryPlacement(placeBoundary::isSelected, this::splitAt);
+		kymograph.bindBoundaryPlacement(() -> editable, placeBoundary::isSelected, this::splitAt);
 		remove.addActionListener(e -> removeIntervals());
 		JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT));
 		buttons.add(add);
@@ -117,7 +125,10 @@ final class ManualFractionPanel extends JPanel {
 		JPanel top = new JPanel(new BorderLayout());
 		top.add(buttons, BorderLayout.NORTH);
 		top.add(navigation, BorderLayout.SOUTH);
-		preview.addActionListener(e -> previewAction.run());
+		preview.addActionListener(e -> {
+			if (showingPreview) showKymograph();
+			else previewAction.run();
+		});
 		apply.addActionListener(e -> applyAction.run());
 		rows.addTableModelListener(e -> {
 			revision++;
@@ -137,7 +148,10 @@ final class ManualFractionPanel extends JPanel {
 		JPanel measurementPanel = new JPanel(new BorderLayout());
 		measurementPanel.add(measurementControls, BorderLayout.NORTH);
 		measurementPanel.add(measurementChart, BorderLayout.CENTER);
-		JSplitPane charts = new JSplitPane(JSplitPane.VERTICAL_SPLIT, measurementPanel, previewChart);
+		lowerView.add(kymograph, "kymograph");
+		lowerView.add(previewChart, "preview");
+		lowerView.setPreferredSize(kymograph.getPreferredSize());
+		JSplitPane charts = new JSplitPane(JSplitPane.VERTICAL_SPLIT, measurementPanel, lowerView);
 		charts.setResizeWeight(.56);
 		JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, charts, new JScrollPane(table));
 		split.setResizeWeight(.78);
@@ -182,7 +196,8 @@ final class ManualFractionPanel extends JPanel {
 		if (measurementInput != input) setMeasurementInput(input);
 		else updateMeasurementGuides();
 		updateIntervalBoundaries();
-		showChart(fraction, rows.getRowCount() == 0
+		showKymograph();
+		showStatus(rows.getRowCount() == 0
 				? "Current result. Use calculated intervals to edit its plateaus, or add boundaries."
 				: "Current result. Frames start at 0. Unedited samples use the automatic result when you apply intervals.");
 	}
@@ -212,11 +227,13 @@ final class ManualFractionPanel extends JPanel {
 	void bindFrameNavigation(DoubleConsumer picked) {
 		measurementChart.bindFrameNavigation(picked);
 		previewChart.bindFrameNavigation(picked);
+		kymograph.timePicked = seconds -> picked.accept(seconds / 60);
 	}
 
 	void showFrameMinutes(double minutes) {
 		measurementChart.showFrameMinutes(minutes);
 		previewChart.showFrameMinutes(minutes);
+		kymograph.showFrameMinutes(minutes);
 	}
 
 	void revealFrame() {
@@ -252,7 +269,8 @@ final class ManualFractionPanel extends JPanel {
 		shownDecision = null;
 		rows.setRowCount(0);
 		comment.setText("");
-		previewChart.setChart(null);
+		showKymograph();
+		setKymograph(null, null);
 		setMeasurementInput(null);
 		status.setText("");
 	}
@@ -472,6 +490,7 @@ final class ManualFractionPanel extends JPanel {
 		});
 		measurementChart.showBoundaries(positions, editable);
 		previewChart.showBoundaries(positions, editable);
+		kymograph.showBoundaries(positions.keySet());
 		add.setEnabled(editable && clock.length > 0);
 		placeBoundary.setEnabled(editable && clock.length > 1);
 		useCalculated.setEnabled(editable && currentFraction != null && rows.getRowCount() == 0 && clock.length > 0);
@@ -559,7 +578,11 @@ final class ManualFractionPanel extends JPanel {
 			signalPlot = SpotSecondaryCharts.measurementPlot(source, data, source.toString());
 			CombinedDomainXYPlot combined = new CombinedDomainXYPlot(new NumberAxis("Elapsed time (minutes)"));
 			combined.add(signalPlot, 1);
-			measurementChart.setChart(new JFreeChart(null, JFreeChart.DEFAULT_TITLE_FONT, combined, false));
+			JFreeChart chart = new JFreeChart(null, JFreeChart.DEFAULT_TITLE_FONT, combined, false);
+			chart.addProgressListener(event -> {
+				if (event.getType() == ChartProgressEvent.DRAWING_FINISHED) kymograph.repaint();
+			});
+			measurementChart.setChart(chart);
 			double reference = SpotSecondaryCalculator.initialReference(source, data);
 			measurementChart.setReferences(spot, Collections.singletonMap(signalPlot,
 					new PlateauEvidenceChartPanel.Reference(source, reference)));
@@ -567,6 +590,7 @@ final class ManualFractionPanel extends JPanel {
 		showFlyPresence.setEnabled(signalPlot != null);
 		updateFlyPresence();
 		updateMeasurementGuides();
+		kymograph.repaint();
 	}
 
 	private void updateFlyPresence() {
@@ -626,7 +650,21 @@ final class ManualFractionPanel extends JPanel {
 
 	void showChart(Fraction fraction, String message) {
 		previewChart.setChart(SpotSecondaryCharts.manualFraction(fraction));
+		showingPreview = true;
+		preview.setText("Show kymograph");
+		lowerLayout.show(lowerView, "preview");
 		showStatus(message);
+	}
+
+	void setKymograph(BufferedImage image, double[] times) {
+		kymograph.show(image, times);
+	}
+
+	private void showKymograph() {
+		showingPreview = false;
+		preview.setText("Preview intervals");
+		lowerLayout.show(lowerView, "kymograph");
+		previewChart.setChart(null);
 	}
 
 	void showStatus(String message) {

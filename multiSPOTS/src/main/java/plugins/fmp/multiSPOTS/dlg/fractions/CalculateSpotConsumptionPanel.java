@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.DoubleConsumer;
 
@@ -1353,19 +1354,20 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		double[] clock = cameraClock();
 		Decision decision = decisions.get(fraction.spot);
 		manualFraction.showSpot(input, fraction, decision, clock);
+		BufferedImage kymograph = loaded.strips.get(fraction.spot);
+		double[] kymographTimes = loaded.stripTimes.get(fraction.spot);
+		manualFraction.setKymograph(kymograph, kymographTimes);
 		if (awaitsConfirmation(decision)) {
 			manualFraction.showStatus(decision.kind == DecisionKind.MANUAL_INTERVALS
 					|| decision.kind == DecisionKind.MANUAL_PLATEAU
-					? "Prior intervals await confirmation. The red curve shows the recalculated result. Click Preview intervals to compare."
-					: "The red curve is the recalculated result. Check the evidence before confirming the prior decision.");
+					? "Prior intervals await confirmation. Check the kymograph, or click Preview intervals to see their effect."
+					: "Check the evidence before confirming the prior decision.");
 		}
 		PartialConsumptionProposal proposal = reviewFilter.getSelectedIndex() == PARTIAL_PROPOSALS_FILTER && recipeCurrent()
 				? partialProposals.get(fraction.spot) : null;
 		boolean showingProposal = proposal != null && manualFraction.showPartialProposal(proposal);
 		if (showingProposal) {
-			Decision draft = new Decision(zeroThenPlateau(fraction.times, clock[proposal.firstConsumedFrame], proposal.consumed),
-					proposal.description(), result.descriptor.inputFingerprint);
-			manualFraction.showChart(prepared.reviewSpot(fraction.spot, draft),
+			manualFraction.showStatus(
 					proposal.description() + ". Check the boundary and level, then click Apply intervals.");
 		}
 		Range zoom = evidenceChart.getChart() == null ? null
@@ -1384,7 +1386,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		if (zoom != null) {
 			chart.getXYPlot().getDomainAxis().setRange(zoom);
 		}
-		strip.show(loaded.strips.get(fraction.spot), loaded.stripTimes.get(fraction.spot));
+		strip.show(kymograph, kymographTimes);
 		boolean timed = isPlateauDecision(decisionKind.getSelectedItem())
 				|| decisionKind.getSelectedItem() == DecisionKind.CONSUMED_FROM;
 		if (showingProposal) {
@@ -1726,6 +1728,11 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		BufferedImage image;
 		double[] times;
 		DoubleConsumer timePicked;
+		private BooleanSupplier boundaryEditable = () -> false;
+		private BooleanSupplier addingBoundary = () -> false;
+		private DoubleConsumer boundaryAdded;
+		private Set<Double> boundaries = Collections.emptySet();
+		private double frameMinutes = Double.NaN;
 		private int pressX;
 		private Range pressedRange;
 		private boolean dragged;
@@ -1787,7 +1794,10 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				@Override
 				public void mouseClicked(MouseEvent e) {
 					int column = columnAt(e.getX());
-					if (!dragged && SwingUtilities.isLeftMouseButton(e) && column >= 0 && timePicked != null) {
+					if (dragged || !SwingUtilities.isLeftMouseButton(e) || column < 0) return;
+					if (boundaryEditable.getAsBoolean() && (e.isControlDown() || addingBoundary.getAsBoolean())) {
+						boundaryAdded.accept(times[column] / 60);
+					} else if (timePicked != null) {
 						timePicked.accept(times[column]);
 					}
 				}
@@ -1795,6 +1805,23 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			addMouseListener(mouse);
 			addMouseMotionListener(mouse);
 			setToolTipText("Shared elapsed-time axis. Mouse wheel: zoom; drag: pan; click: synchronize camera to this column");
+		}
+
+		void bindBoundaryPlacement(BooleanSupplier editable, BooleanSupplier adding, DoubleConsumer added) {
+			boundaryEditable = editable;
+			addingBoundary = adding;
+			boundaryAdded = added;
+			setToolTipText("Click to seek the camera. Ctrl+click to add a boundary. Scroll to zoom, or drag to pan.");
+		}
+
+		void showBoundaries(Set<Double> positions) {
+			boundaries = positions;
+			repaint();
+		}
+
+		void showFrameMinutes(double minutes) {
+			frameMinutes = minutes;
+			repaint();
 		}
 
 		void show(BufferedImage image, double[] times) {
@@ -1902,9 +1929,20 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 					aligned.drawImage(image, left, 0, right, getHeight(), column, 0, column + 1, image.getHeight(),
 							null);
 				}
+				if (Double.isFinite(frameMinutes)) {
+					aligned.setColor(Color.BLACK);
+					paintGuide(aligned, plot, area, frameMinutes);
+				}
+				aligned.setColor(FrameCursorChartPanel.BOUNDARY_COLOR);
+				for (double minutes : boundaries) paintGuide(aligned, plot, area, minutes);
 			} finally {
 				aligned.dispose();
 			}
+		}
+
+		private void paintGuide(Graphics2D graphics, XYPlot plot, Rectangle2D area, double minutes) {
+			int x = (int) Math.round(plot.getDomainAxis().valueToJava2D(minutes, area, plot.getDomainAxisEdge()));
+			graphics.drawLine(x, 0, x, getHeight());
 		}
 	}
 }
