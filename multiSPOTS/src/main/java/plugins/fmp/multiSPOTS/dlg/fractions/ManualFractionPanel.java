@@ -82,7 +82,7 @@ final class ManualFractionPanel extends JPanel {
 		super(new BorderLayout());
 		table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
 		add.addActionListener(e -> addInterval());
-		placeBoundary.setToolTipText("Click a chart to split an interval. Drag a teal line to change a boundary.");
+		placeBoundary.setToolTipText("Click either chart to split an interval. You can also Ctrl+click without using this button.");
 		placeBoundary.addActionListener(e -> {
 			if (placeBoundary.isSelected()) status.setText("Click a transition on either chart, then check the new interval's level.");
 		});
@@ -510,7 +510,14 @@ final class ManualFractionPanel extends JPanel {
 
 	private double intervalEnd(int last, Map<Integer, IntervalBoundary> boundaries) {
 		IntervalBoundary next = boundaries.get(last + 1);
-		return next != null && next.after >= 0 ? Math.nextDown(clock[last + 1]) : clock[last];
+		if (next != null && next.after >= 0) return Math.nextDown(clock[last + 1]);
+		double end = clock[last];
+		if (last == clock.length - 1 && sampleTimes.length > 0) {
+			// Different conversions from milliseconds can place the same final frame one double apart.
+			double finalSample = sampleTimes[sampleTimes.length - 1];
+			if (finalSample == Math.nextUp(end)) return finalSample;
+		}
+		return end;
 	}
 
 	private boolean hasSamples(double first, double last) {

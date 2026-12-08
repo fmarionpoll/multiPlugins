@@ -211,6 +211,29 @@ public class CalculateSpotFractionsPanelTest {
         }
     }
 
+    @Test public void finalManualIntervalIncludesTheSameFrameFromTheKymographClock() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            double finalFrame = 8189.0;
+            double[] clock = {0, 20, Math.nextDown(finalFrame)};
+            plugins.fmp.multitools.experiment.spot.Spot spot = new plugins.fmp.multitools.experiment.spot.Spot();
+            spot.getProperties().setName("A");
+            Input input = new Input(spot, Collections.emptyMap());
+            for (double finalSample : new double[] {finalFrame, finalFrame + 1}) {
+                double[] times = {0, 20, clock[2], finalSample};
+                Fraction fraction = new Fraction("A", 0, "", "", "active", Review.REQUIRED, false, "",
+                        times, new double[4], new double[4], new double[4], new int[4], new long[4]);
+                ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
+                panel.showSpot(input, fraction, null, clock);
+                panel.setActionsEnabled(true);
+                JButton add = descendants(panel, JButton.class).stream()
+                        .filter(button -> button.getText().equals("Add interval")).findFirst().get();
+                add.doClick();
+                double expectedEnd = finalSample == finalFrame ? finalFrame : clock[2];
+                assertEquals(expectedEnd, panel.decision("inputs").intervals.get(0).end, 0);
+            }
+        });
+    }
+
     @Test public void manualSpotAndFlyPresenceControlsUpdateTheUntitledCharts() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
@@ -300,13 +323,15 @@ public class CalculateSpotFractionsPanelTest {
             assertTrue(place.isSelected());
             assertEquals(0, table.getRowCount());
             for (int frame = 2; frame <= 7; frame++) {
-                assertTrue(place.isSelected());
+                boolean shortcut = frame == 3 || frame == 4;
+                if (!shortcut && !place.isSelected()) place.doClick();
+                assertEquals(!shortcut, place.isSelected());
+                int modifiers = shortcut ? java.awt.event.InputEvent.CTRL_DOWN_MASK : 0;
                 FrameCursorChartPanel chart = frame % 2 == 0 ? signal : preview;
-                chart.mousePressed(chartEventAt(chart, java.awt.event.MouseEvent.MOUSE_PRESSED, clock[frame]));
-                chart.mouseReleased(chartEventAt(chart, java.awt.event.MouseEvent.MOUSE_RELEASED, clock[frame]));
+                chart.mousePressed(chartEventAt(chart, java.awt.event.MouseEvent.MOUSE_PRESSED, clock[frame], modifiers));
+                chart.mouseReleased(chartEventAt(chart, java.awt.event.MouseEvent.MOUSE_RELEASED, clock[frame], modifiers));
                 assertFalse(place.isSelected());
                 assertEquals(frame - 1, table.getSelectedRow());
-                if (frame < 7) place.doClick();
             }
             assertEquals(7, table.getRowCount());
             assertEquals(0, table.getValueAt(0, 0));
@@ -539,6 +564,10 @@ public class CalculateSpotFractionsPanelTest {
     }
 
     private static java.awt.event.MouseEvent chartEventAt(FrameCursorChartPanel chart, int type, double seconds) {
+        return chartEventAt(chart, type, seconds, 0);
+    }
+
+    private static java.awt.event.MouseEvent chartEventAt(FrameCursorChartPanel chart, int type, double seconds, int modifiers) {
         chart.setSize(1000, 260);
         XYPlot plot = chart.getChart().getXYPlot();
         plot.getDomainAxis().setRange(0, 10.5);
@@ -546,8 +575,10 @@ public class CalculateSpotFractionsPanelTest {
         org.jfree.chart.plot.PlotRenderingInfo info = chart.getChartRenderingInfo().getPlotInfo();
         Rectangle2D area = (info.getSubplotCount() > 0 ? info.getSubplotInfo(0) : info).getDataArea();
         double x = plot.getDomainAxis().valueToJava2D(seconds / 60, area, plot.getDomainAxisEdge());
-        return cursorEvent(chart, type, (int) Math.round(chart.getInsets().left + x * chart.getScaleX()),
-                (int) Math.round(chart.getInsets().top + area.getCenterY() * chart.getScaleY()));
+        return new java.awt.event.MouseEvent(chart, type, 0, java.awt.event.InputEvent.BUTTON1_DOWN_MASK | modifiers,
+                (int) Math.round(chart.getInsets().left + x * chart.getScaleX()),
+                (int) Math.round(chart.getInsets().top + area.getCenterY() * chart.getScaleY()),
+                1, false, java.awt.event.MouseEvent.BUTTON1);
     }
 
     private static void assertChartsHaveNoTitles(Container container) {

@@ -69,7 +69,7 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
     private final JLabel cageCaption = new JLabel("Cage");
     private final JLabel spotCaption = new JLabel("Spot");
     final JCheckBox flies = new JCheckBox("Show fly presence", false);
-    private final JLabel status = new JLabel(PRIMARY_DESCRIPTION);
+    private final JLabel status = new JLabel(wrappedStatusHtml(PRIMARY_DESCRIPTION));
     private static final int CHART_BASE_WIDTH = 500;
     private static final int CHART_BASE_HEIGHT = 320;
     private static final int CHART_GAP = 4;
@@ -176,12 +176,47 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
     private void showMeasureStatus(String detail) {
         Object selected = measure.getSelectedItem();
         if (selected instanceof SecondarySignal) {
-            status.setText(((SecondarySignal) selected).description);
+            status.setText(wrappedStatusHtml(((SecondarySignal) selected).description));
             status.setToolTipText(detail);
         } else {
-            status.setText(detail == null ? PRIMARY_DESCRIPTION : detail);
+            status.setText(wrappedStatusHtml(detail == null ? PRIMARY_DESCRIPTION : detail));
             status.setToolTipText(null);
         }
+    }
+
+    /** Keep the note to two lines so it does not widen the shared measure dialog. */
+    private static final int STATUS_WRAP_CHARS = 72;
+
+    static String wrappedStatusHtml(String text) {
+        if (text == null || text.isEmpty())
+            return " ";
+        StringBuilder html = new StringBuilder("<html>");
+        boolean anyLine = false;
+        for (String rawLine : text.split("\n", -1)) {
+            StringBuilder line = new StringBuilder();
+            for (String word : rawLine.split(" ", -1)) {
+                if (word.isEmpty())
+                    continue;
+                if (line.length() > 0 && line.length() + 1 + word.length() > STATUS_WRAP_CHARS) {
+                    appendStatusLine(html, line, anyLine);
+                    anyLine = true;
+                    line.setLength(0);
+                }
+                if (line.length() > 0)
+                    line.append(' ');
+                line.append(word);
+            }
+            appendStatusLine(html, line, anyLine);
+            anyLine = true;
+        }
+        html.append("</html>");
+        return html.toString();
+    }
+
+    private static void appendStatusLine(StringBuilder html, StringBuilder line, boolean breakBefore) {
+        if (breakBefore)
+            html.append("<br>");
+        html.append(line.toString().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"));
     }
 
     private Experiment selectedExperiment() { return owner == null ? null : owner.expListComboLazy.getSelectedItem(); }

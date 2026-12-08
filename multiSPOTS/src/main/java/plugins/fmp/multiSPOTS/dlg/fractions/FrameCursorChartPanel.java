@@ -160,7 +160,7 @@ class FrameCursorChartPanel extends ChartPanel {
 		if (boundaryDrag != null) {
 			boundaryDragArea = area;
 			setCursor(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR));
-		} else if (addingBoundary.getAsBoolean()) {
+		} else if (event.isControlDown() || addingBoundary.getAsBoolean()) {
 			boundaryAdded.accept(minutesAt(event, area));
 		} else {
 			return false;
@@ -228,7 +228,7 @@ class FrameCursorChartPanel extends ChartPanel {
 				setCursor(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR));
 				return;
 			}
-			if (addingBoundary.getAsBoolean()) {
+			if (event.isControlDown() || addingBoundary.getAsBoolean()) {
 				setCursor(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR));
 				return;
 			}

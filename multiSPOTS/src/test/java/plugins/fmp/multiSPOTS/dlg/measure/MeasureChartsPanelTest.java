@@ -446,13 +446,17 @@ public class MeasureChartsPanelTest {
                 MeasureChartsPanel panel = new MeasureChartsPanel(null, family);
                 for (MeasureChartsPanel.SecondarySignal signal : MeasureChartsPanel.SecondarySignal.values()) {
                     panel.measure.setSelectedItem(signal);
+                    String shown = MeasureChartsPanel.wrappedStatusHtml(signal.description);
+                    assertTrue(shown.contains("<br>"));
+                    for (String line : shown.replace("<html>", "").replace("</html>", "").split("<br>"))
+                        assertTrue(line.length() <= 72);
                     List<String> visibleLabels = new ArrayList<>();
                     labels(panel, visibleLabels);
-                    assertTrue(visibleLabels.contains(signal.description));
+                    assertTrue(showsDescription(visibleLabels, signal.description));
                     panel.displayChartPanels(null);
                     visibleLabels.clear();
                     labels(panel, visibleLabels);
-                    assertTrue(visibleLabels.contains(signal.description));
+                    assertTrue(showsDescription(visibleLabels, signal.description));
                 }
                 panel.closeAllCharts();
             }
@@ -496,6 +500,18 @@ public class MeasureChartsPanelTest {
                 return true;
         return false;
     }
+    private static boolean showsDescription(List<String> labels, String description) {
+        for (String label : labels) {
+            if (label == null)
+                continue;
+            String plain = label.replace("<html>", "").replace("</html>", "").replace("<br>", " ")
+                    .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">");
+            if (description.equals(plain))
+                return true;
+        }
+        return false;
+    }
+
     private static void labels(Container container, List<String> labels) {
         for (Component component : container.getComponents()) {
             if (component instanceof AbstractButton) labels.add(((AbstractButton) component).getText());
