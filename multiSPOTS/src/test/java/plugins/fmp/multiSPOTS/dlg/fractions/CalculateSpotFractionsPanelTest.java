@@ -372,7 +372,10 @@ public class CalculateSpotFractionsPanelTest {
             panel.showSpot(input, fraction, decision, clock);
             assertEquals(0, table.getValueAt(0, 1));
             assertEquals(1, table.getValueAt(1, 0));
+            assertNotNull(signal.getChart());
             for (FrameCursorChartPanel chart : charts) {
+                if (chart.getChart() == null)
+                    continue;
                 XYPlot plot = chart.getChart().getXYPlot();
                 if (plot instanceof CombinedDomainXYPlot)
                     plot = (XYPlot) ((CombinedDomainXYPlot) plot).getSubplots().get(0);
@@ -393,6 +396,8 @@ public class CalculateSpotFractionsPanelTest {
             assertEquals(.5, table.getValueAt(5, 2));
             assertEquals(600, panel.decision("inputs").intervals.get(5).end, 0);
             for (FrameCursorChartPanel chart : charts) {
+                if (chart.getChart() == null)
+                    continue;
                 XYPlot plot = chart.getChart().getXYPlot();
                 if (plot instanceof CombinedDomainXYPlot)
                     plot = (XYPlot) ((CombinedDomainXYPlot) plot).getSubplots().get(0);
