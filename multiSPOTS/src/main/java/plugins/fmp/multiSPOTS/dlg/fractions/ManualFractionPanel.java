@@ -54,6 +54,7 @@ final class ManualFractionPanel extends JPanel {
 	private final JComboBox<Source> measurement = new JComboBox<>();
 	final JComboBox<String> spotSelector = new JComboBox<>();
 	private final JCheckBox showFlyPresence = new JCheckBox("Show fly presence", true);
+	private final JCheckBox autoSeekCamera = new JCheckBox("Auto-seek camera", true);
 	private Consumer<String> spotSelected = name -> { };
 	private boolean changingSpots;
 	private final PlateauEvidenceChartPanel measurementChart = new PlateauEvidenceChartPanel(this::setIntervalLevel, true);
@@ -111,6 +112,8 @@ final class ManualFractionPanel extends JPanel {
 		navigation.add(showFlyPresence);
 		navigation.add(useCalculated);
 		navigation.add(merge);
+		autoSeekCamera.setToolTipText("Jump to the relevant camera frame when reviewing a spot. Turn off to review from the chart and kymograph.");
+		navigation.add(autoSeekCamera);
 		useCalculated.addActionListener(e -> useCalculatedIntervals());
 		merge.addActionListener(e -> mergeSelectedIntervals());
 		merge.setToolTipText("Merge adjoining rows using the first interval's fraction consumed.");
@@ -251,6 +254,10 @@ final class ManualFractionPanel extends JPanel {
 		for (String name : names) spotSelector.addItem(name);
 		spotSelector.setSelectedItem(spot);
 		changingSpots = false;
+	}
+
+	boolean autoSeekCamera() {
+		return autoSeekCamera.isSelected();
 	}
 
 	void setSpotNavigationEnabled(boolean enabled) {

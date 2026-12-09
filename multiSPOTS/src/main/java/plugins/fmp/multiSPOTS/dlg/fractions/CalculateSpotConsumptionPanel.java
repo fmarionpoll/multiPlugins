@@ -1336,14 +1336,14 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		boolean timed = isPlateauDecision(decisionKind.getSelectedItem())
 				|| decisionKind.getSelectedItem() == DecisionKind.CONSUMED_FROM;
 		if (showingProposal) {
-			moveToSeconds(clock[proposal.firstConsumedFrame]);
+			moveToSeconds(clock[proposal.firstConsumedFrame], manualFraction.autoSeekCamera());
 		} else if (spotChanged) {
 			if (!timed) {
-				moveToSeconds(firstRelevantTime(fraction));
+				moveToSeconds(firstRelevantTime(fraction), manualFraction.autoSeekCamera());
 			} else {
 				int start = ((Number) frame.getValue()).intValue();
 				if (start < clock.length) {
-					moveToSeconds(clock[start]);
+					moveToSeconds(clock[start], manualFraction.autoSeekCamera());
 				}
 			}
 		}
@@ -1464,6 +1464,10 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	}
 
 	private void moveToSeconds(double seconds) {
+		moveToSeconds(seconds, true);
+	}
+
+	private void moveToSeconds(double seconds, boolean syncCamera) {
 		if (experiment == null || selectedName() == null) {
 			return;
 		}
@@ -1473,6 +1477,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		}
 		int best = nearestCameraFrame(clock, seconds);
 		frame.setValue(best);
+		if (!syncCamera) return;
 		Spot actual = experiment.getSpots().findSpotByName(selectedName());
 		if (actual != null) {
 			actual.setSpotCamDataT(best);
