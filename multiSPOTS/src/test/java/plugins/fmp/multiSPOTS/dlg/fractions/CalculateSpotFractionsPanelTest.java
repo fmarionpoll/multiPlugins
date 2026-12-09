@@ -304,6 +304,71 @@ public class CalculateSpotFractionsPanelTest {
         });
     }
 
+    @Test public void spotBrowseButtonsStepTheSpotListAndStopAtTheEnds() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
+            List<String> selected = new ArrayList<>();
+            panel.bindSpotSelection(selected::add);
+            panel.setSpots(Arrays.asList("A", "B", "C"));
+            JButton previous = button(panel, "<");
+            JButton next = button(panel, ">");
+            assertFalse(previous.isEnabled());
+            assertFalse(next.isEnabled());
+
+            panel.setSpotNavigationEnabled(true);
+            panel.spotSelector.setSelectedItem("B");
+            assertEquals(Collections.singletonList("B"), selected);
+            assertTrue(previous.isEnabled());
+            assertTrue(next.isEnabled());
+
+            next.doClick();
+            assertEquals("C", panel.spotSelector.getSelectedItem());
+            assertEquals(Arrays.asList("B", "C"), selected);
+            assertFalse(next.isEnabled());
+            next.doClick();
+            assertEquals(Arrays.asList("B", "C"), selected);
+
+            previous.doClick();
+            previous.doClick();
+            assertEquals("A", panel.spotSelector.getSelectedItem());
+            assertEquals(Arrays.asList("B", "C", "B", "A"), selected);
+            assertFalse(previous.isEnabled());
+
+            panel.setSpotNavigationEnabled(false);
+            assertFalse(previous.isEnabled());
+            assertFalse(next.isEnabled());
+        });
+    }
+
+    @Test public void spotBrowseButtonsStayInsideTheReviewList() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
+            List<String> selected = new ArrayList<>();
+            panel.bindSpotSelection(selected::add);
+            panel.setSpots(Arrays.asList("A", "B", "C", "D"));
+            panel.setBrowsableSpots(Arrays.asList("A", "C"));
+            panel.setSpotNavigationEnabled(true);
+            panel.spotSelector.setSelectedItem("A");
+            selected.clear();
+            JButton previous = button(panel, "<");
+            JButton next = button(panel, ">");
+            assertFalse(previous.isEnabled());
+            assertTrue(next.isEnabled());
+            next.doClick();
+            assertEquals("C", panel.spotSelector.getSelectedItem());
+            assertEquals(Collections.singletonList("C"), selected);
+            assertFalse(next.isEnabled());
+            previous.doClick();
+            assertEquals("A", panel.spotSelector.getSelectedItem());
+            assertEquals(Arrays.asList("C", "A"), selected);
+        });
+    }
+
+    private static JButton button(Container root, String text) {
+        return descendants(root, JButton.class).stream().filter(candidate -> text.equals(candidate.getText()))
+                .findFirst().get();
+    }
+
     @Test public void manualBoundariesSplitSevenIntervalsAndDragTheirSharedFrameLimits() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             double[] clock = {0, 40, 100, 160, 230, 290, 360, 430, 515, 600};

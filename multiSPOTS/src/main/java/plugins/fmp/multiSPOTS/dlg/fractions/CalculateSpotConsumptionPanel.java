@@ -250,6 +250,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 
 		reviewTable.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
 		reviewTable.setAutoCreateRowSorter(true);
+		reviewTable.getRowSorter().addRowSorterListener(e -> publishBrowsableSpots());
 		explanation.setEditable(false);
 		explanation.setLineWrap(true);
 		explanation.setWrapStyleWord(true);
@@ -756,6 +757,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		String selected = selectedName();
 		tableModel.setRowCount(0);
 		if (result == null) {
+			publishBrowsableSpots();
 			refreshActions();
 			return;
 		}
@@ -788,6 +790,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			String note = proposal == null ? fraction.explanation : proposal.description() + ". " + fraction.explanation;
 			tableModel.addRow(new Object[] { fraction.spot, fraction.cage, fraction.review, consumedValue, note });
 		}
+		publishBrowsableSpots();
 		summary.setText(result.fractions.size() + " spots | " + required + " required | " + optional + " optional | "
 				+ (awaitingConfirmation == 0 ? "" : awaitingConfirmation + " prior decisions to confirm | ")
 				+ (partialProposals.isEmpty() ? "" : partialProposals.size() + " partial proposals | ")
@@ -807,6 +810,15 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			}
 		}
 		refreshActions();
+	}
+
+	private void publishBrowsableSpots() {
+		List<String> names = new ArrayList<>();
+		for (int view = 0; view < reviewTable.getRowCount(); view++) {
+			int model = reviewTable.convertRowIndexToModel(view);
+			names.add((String) tableModel.getValueAt(model, 0));
+		}
+		manualFraction.setBrowsableSpots(names);
 	}
 
 	private boolean matchesReviewFilter(Fraction fraction) {

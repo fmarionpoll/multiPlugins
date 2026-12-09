@@ -2,6 +2,7 @@ package plugins.fmp.multiSPOTS.dlg.fractions;
 
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
@@ -53,6 +54,10 @@ final class ManualFractionPanel extends JPanel {
 	private final FrameCursorChartPanel previewChart = new FrameCursorChartPanel();
 	private final JComboBox<Source> measurement = new JComboBox<>();
 	final JComboBox<String> spotSelector = new JComboBox<>();
+	private final JButton previousSpot = new JButton("<");
+	private final JButton nextSpot = new JButton(">");
+	private boolean browseLimited;
+	private List<String> browsableSpots = List.of();
 	private final JCheckBox showFlyPresence = new JCheckBox("Show fly presence", true);
 	private final JCheckBox autoSeekCamera = new JCheckBox("Auto-seek camera", true);
 	private Consumer<String> spotSelected = name -> { };
@@ -108,7 +113,16 @@ final class ManualFractionPanel extends JPanel {
 		buttons.add(apply);
 		JPanel navigation = new JPanel(new FlowLayout(FlowLayout.LEFT));
 		navigation.add(new JLabel("Spot"));
+		Dimension spotStepSize = new Dimension(30, 20);
+		previousSpot.setPreferredSize(spotStepSize);
+		nextSpot.setPreferredSize(spotStepSize);
+		previousSpot.setToolTipText("Previous spot in the review table");
+		nextSpot.setToolTipText("Next spot in the review table");
+		previousSpot.addActionListener(e -> stepSpot(-1));
+		nextSpot.addActionListener(e -> stepSpot(1));
+		navigation.add(previousSpot);
 		navigation.add(spotSelector);
+		navigation.add(nextSpot);
 		navigation.add(showFlyPresence);
 		navigation.add(useCalculated);
 		navigation.add(merge);
@@ -122,9 +136,11 @@ final class ManualFractionPanel extends JPanel {
 		spotSelector.setPrototypeDisplayValue("spot_000_000_000");
 		spotSelector.setEnabled(false);
 		spotSelector.addActionListener(e -> {
+			updateSpotButtons();
 			if (!changingSpots && spotSelector.getSelectedItem() != null)
 				spotSelected.accept((String) spotSelector.getSelectedItem());
 		});
+		updateSpotButtons();
 		JPanel top = new JPanel(new BorderLayout());
 		top.add(buttons, BorderLayout.NORTH);
 		top.add(navigation, BorderLayout.SOUTH);
@@ -173,6 +189,7 @@ final class ManualFractionPanel extends JPanel {
 		changingSpots = true;
 		spotSelector.setSelectedItem(fraction.spot);
 		changingSpots = false;
+		updateSpotButtons();
 		if (!Objects.equals(spot, fraction.spot) || shownDecision != decision || replaceDraft) {
 			placeBoundary.setSelected(false);
 			spot = fraction.spot;
@@ -254,6 +271,7 @@ final class ManualFractionPanel extends JPanel {
 		for (String name : names) spotSelector.addItem(name);
 		spotSelector.setSelectedItem(spot);
 		changingSpots = false;
+		updateSpotButtons();
 	}
 
 	boolean autoSeekCamera() {
@@ -262,6 +280,38 @@ final class ManualFractionPanel extends JPanel {
 
 	void setSpotNavigationEnabled(boolean enabled) {
 		spotSelector.setEnabled(enabled && spotSelector.getItemCount() > 0);
+		updateSpotButtons();
+	}
+
+	void setBrowsableSpots(List<String> names) {
+		browseLimited = true;
+		browsableSpots = names == null ? List.of() : new ArrayList<>(names);
+		updateSpotButtons();
+	}
+
+	private void stepSpot(int delta) {
+		List<String> names = browseOrder();
+		int index = names.indexOf(spotSelector.getSelectedItem());
+		int next = index + delta;
+		if (index >= 0 && next >= 0 && next < names.size())
+			spotSelector.setSelectedItem(names.get(next));
+	}
+
+	private void updateSpotButtons() {
+		List<String> names = browseOrder();
+		int index = names.indexOf(spotSelector.getSelectedItem());
+		boolean enabled = spotSelector.isEnabled();
+		previousSpot.setEnabled(enabled && index > 0);
+		nextSpot.setEnabled(enabled && index >= 0 && index < names.size() - 1);
+	}
+
+	private List<String> browseOrder() {
+		if (browseLimited)
+			return browsableSpots;
+		List<String> names = new ArrayList<>();
+		for (int i = 0; i < spotSelector.getItemCount(); i++)
+			names.add(spotSelector.getItemAt(i));
+		return names;
 	}
 
 	void clear() {
@@ -271,6 +321,8 @@ final class ManualFractionPanel extends JPanel {
 		clock = new double[0];
 		sampleTimes = new double[0];
 		placeBoundary.setSelected(false);
+		browseLimited = false;
+		browsableSpots = List.of();
 		setSpots(Collections.emptyList());
 		setSpotNavigationEnabled(false);
 		shownDecision = null;
