@@ -16,9 +16,13 @@ import org.w3c.dom.Node;
 import icy.util.XMLUtil;
 import plugins.fmp.multitools.experiment.Experiment;
 import plugins.fmp.multitools.experiment.ExperimentProperties;
+import plugins.fmp.multitools.experiment.LazyExperiment;
 import plugins.fmp.multitools.experiment.cage.Cage;
+import plugins.fmp.multitools.experiment.cages.CagesPersistence;
+import plugins.fmp.multitools.experiment.cages.CagesPersistenceLegacy;
 import plugins.fmp.multitools.experiment.capillary.Capillary;
 import plugins.fmp.multitools.experiment.spot.Spot;
+import plugins.fmp.multitools.experiment.spots.SpotsPersistence;
 import plugins.fmp.multitools.tools.toExcel.enums.EnumXLSColumnHeader;
 
 public class DescriptorsIO {
@@ -141,7 +145,59 @@ public class DescriptorsIO {
 	public static boolean buildFromExperiment(Experiment exp) {
 		if (exp == null)
 			return false;
+		return writeExperimentDescriptors(exp, true);
+	}
 
+	/** Read descriptors for indexing without populating the experiment held by the UI. */
+	public static Experiment readCageSpotDescriptions(Experiment source) {
+		Experiment descriptions = new Experiment();
+		String results = source.getResultsDirectory();
+		if (results == null)
+			return descriptions;
+		descriptions.setResultsDirectory(results);
+		String bin = source.getBinDirectory();
+		if (bin == null && source instanceof LazyExperiment)
+			bin = ((LazyExperiment) source).getMetadata().getBinDirectory();
+		descriptions.setBinDirectory(bin);
+		boolean legacy = source.isLegacyExperimentFormat();
+		if (!(legacy && CagesPersistenceLegacy.loadFromMS96CagesXml(descriptions.getCages(), results))
+				&& !CagesPersistence.Persistence.loadDescription(descriptions.getCages(), results, false) && bin != null) {
+			String xml = CagesPersistenceLegacy.resolveMcDrosotrackXmlPath(descriptions.getKymosBinFullDirectory());
+			if (xml != null)
+				CagesPersistenceLegacy.xmlReadCagesFromMCdrosotrackXml(descriptions.getCages(), xml);
+		}
+		boolean spotsLoaded = legacy && CagesPersistenceLegacy.loadSpotsFromMS96CagesXml(descriptions.getSpots(), results);
+		if (!spotsLoaded && !SpotsPersistence.Persistence.loadDescription(descriptions.getSpots(), results) && !legacy)
+			CagesPersistenceLegacy.loadSpotsFromMS96CagesXml(descriptions.getSpots(), results);
+		descriptions.dispatchSpotsToCages();
+		return descriptions;
+	}
+
+	public static boolean buildFromDescriptions(Experiment source) {
+		Experiment descriptions = readCageSpotDescriptions(source);
+		ExperimentProperties props = source instanceof LazyExperiment ? ((LazyExperiment) source).getCachedProperties()
+				: source.getProperties();
+		if (props != null)
+			descriptions.getProperties().copyFieldsFrom(props);
+		return writeExperimentDescriptors(descriptions, false);
+	}
+
+	public static List<String> readCageSpotFieldValues(Experiment source, EnumXLSColumnHeader field) {
+		Experiment descriptions = readCageSpotDescriptions(source);
+		List<String> values = new ArrayList<>();
+		for (Cage cage : descriptions.getCages().cagesList) {
+			if (field == EnumXLSColumnHeader.CAGE_SEX || field == EnumXLSColumnHeader.CAGE_STRAIN
+					|| field == EnumXLSColumnHeader.CAGE_AGE) {
+				values.add(cage.getField(field));
+			} else {
+				for (Spot spot : cage.getSpotList(descriptions.getSpots()))
+					values.add(spot.getField(field));
+			}
+		}
+		return values;
+	}
+
+	private static boolean writeExperimentDescriptors(Experiment exp, boolean reloadCages) {
 		EnumMap<EnumXLSColumnHeader, Set<String>> dicts = new EnumMap<EnumXLSColumnHeader, Set<String>>(
 				EnumXLSColumnHeader.class);
 		for (EnumXLSColumnHeader f : EnumXLSColumnHeader.values())
@@ -162,7 +218,8 @@ public class DescriptorsIO {
 
 		// cages/spots
 		try {
-			exp.load_cages_description_and_measures();
+			if (reloadCages)
+				exp.load_cages_description_and_measures();
 			if (exp.getCages() != null && exp.getCages().cagesList != null) {
 				for (Cage cage : exp.getCages().cagesList) {
 					addIfNotEmpty(dicts.get(EnumXLSColumnHeader.CAGE_SEX), cage.getField(EnumXLSColumnHeader.CAGE_SEX));

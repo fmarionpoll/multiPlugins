@@ -227,6 +227,10 @@ public class CagesPersistence {
 		 * class for fallback handling.
 		 */
 		public static boolean loadDescription(Cages cages, String resultsDirectory) {
+			return loadDescription(cages, resultsDirectory, true);
+		}
+
+		public static boolean loadDescription(Cages cages, String resultsDirectory, boolean migrateLegacy) {
 			if (resultsDirectory == null) {
 				return false;
 			}
@@ -235,7 +239,7 @@ public class CagesPersistence {
 			File csvFile = new File(pathToCsv);
 			if (!csvFile.isFile()) {
 				boolean loaded = CagesPersistenceLegacy.loadDescriptionWithFallback(cages, resultsDirectory);
-				if (loaded) {
+				if (loaded && migrateLegacy) {
 					// Auto-migrate to v2 format once legacy load succeeded
 					saveDescription(cages, resultsDirectory);
 				}
@@ -252,7 +256,7 @@ public class CagesPersistence {
 					Logger.info("CagesPersistence: No header found in " + ID_V2_CAGESDESCRIPTION_CSV
 							+ ", using legacy parser");
 					boolean loaded = CagesPersistenceLegacy.loadDescriptionWithFallback(cages, resultsDirectory);
-					if (loaded) {
+					if (loaded && migrateLegacy) {
 						saveDescription(cages, resultsDirectory);
 					}
 					return loaded;
@@ -264,7 +268,7 @@ public class CagesPersistence {
 					Logger.info("CagesPersistence: First line is not version header in " + ID_V2_CAGESDESCRIPTION_CSV
 							+ ", using legacy parser");
 					boolean loaded = CagesPersistenceLegacy.loadDescriptionWithFallback(cages, resultsDirectory);
-					if (loaded) {
+					if (loaded && migrateLegacy) {
 						saveDescription(cages, resultsDirectory);
 					}
 					return loaded;

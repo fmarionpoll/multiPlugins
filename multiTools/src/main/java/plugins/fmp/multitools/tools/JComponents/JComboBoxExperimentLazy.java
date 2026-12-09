@@ -15,6 +15,7 @@ import plugins.fmp.multitools.experiment.Experiment;
 import plugins.fmp.multitools.experiment.LazyExperiment;
 import plugins.fmp.multitools.experiment.LazyExperiment.ExperimentMetadata;
 import plugins.fmp.multitools.tools.Comparators;
+import plugins.fmp.multitools.tools.DescriptorsIO;
 import plugins.fmp.multitools.tools.Logger;
 import plugins.fmp.multitools.tools.results.ResultsOptions;
 import plugins.fmp.multitools.tools.toExcel.enums.EnumColumnType;
@@ -494,12 +495,12 @@ public class JComboBoxExperimentLazy extends JComboBox<Experiment> {
 
 	public List<String> getFieldValuesFromAllExperimentsLightweight(EnumXLSColumnHeader field) {
 		List<String> textList = new ArrayList<>();
-		boolean requiresFullLoad = field.toType() == EnumColumnType.CAP || field.toType() == EnumColumnType.SPOT
+		boolean cageOrSpot = field.toType() == EnumColumnType.SPOT
 				|| field == EnumXLSColumnHeader.CAGE_SEX || field == EnumXLSColumnHeader.CAGE_STRAIN
-				|| field == EnumXLSColumnHeader.CAGE_AGE || field == EnumXLSColumnHeader.CAP_STIM
-				|| field == EnumXLSColumnHeader.CAP_CONC || field == EnumXLSColumnHeader.CAP_VOLUME;
+				|| field == EnumXLSColumnHeader.CAGE_AGE;
+		boolean requiresFullLoad = field.toType() == EnumColumnType.CAP;
 
-		if (!requiresFullLoad) {
+		if (!requiresFullLoad && !cageOrSpot) {
 			for (int i = 0; i < getItemCount(); i++) {
 				Experiment exp = getItemAtNoLoad(i);
 				if (exp instanceof LazyExperiment)
@@ -513,8 +514,9 @@ public class JComboBoxExperimentLazy extends JComboBox<Experiment> {
 				continue;
 
 			try {
-				if (requiresFullLoad) {
-					// For capillary/spot/cage fields, we need to fully load the experiment
+				if (cageOrSpot) {
+					addIfUniqueStrings(textList, DescriptorsIO.readCageSpotFieldValues(exp, field));
+				} else if (requiresFullLoad) {
 					if (exp instanceof LazyExperiment) {
 						((LazyExperiment) exp).loadIfNeeded();
 					}

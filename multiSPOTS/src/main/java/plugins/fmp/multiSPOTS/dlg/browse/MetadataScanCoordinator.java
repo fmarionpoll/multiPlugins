@@ -113,7 +113,6 @@ final class MetadataScanCoordinator {
 			}
 
 			host.parent0.expListComboLazy.addLazyExperimentsBulk(lazyExperiments);
-			host.parent0.dlgExperiment.infosPanel.initCombos();
 
 			host.parent0.descriptorIndex.preloadFromCombo(host.parent0.expListComboLazy, new Runnable() {
 				@Override
@@ -123,15 +122,18 @@ final class MetadataScanCoordinator {
 				}
 			});
 
+			List<Experiment> experiments = host.parent0.expListComboLazy.getExperimentsAsListNoLoad();
 			new SwingWorker<Void, Void>() {
 				@Override
 				protected Void doInBackground() throws Exception {
-					for (int i = 0; i < host.parent0.expListComboLazy.getItemCount(); i++) {
-						Experiment exp = host.parent0.expListComboLazy.getItemAtNoLoad(i);
-						String path = DescriptorsIO.getDescriptorsFullName(exp.getResultsDirectory());
+					for (Experiment exp : experiments) {
+						String results = exp.getResultsDirectory();
+						if (results == null)
+							continue;
+						String path = DescriptorsIO.getDescriptorsFullName(results);
 						File f = new File(path);
 						if (!f.exists()) {
-							DescriptorsIO.buildFromExperiment(exp);
+							DescriptorsIO.buildFromDescriptions(exp);
 						}
 					}
 					return null;

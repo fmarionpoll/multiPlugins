@@ -153,19 +153,18 @@ public class DescriptorIndex {
 							exp.loadExperimentDescriptors();
 							props = exp.getProperties();
 						}
-						if (props == null || resDir == null)
-							continue;
-						propsLocal.put(resDir, props);
-						updateDistinctLocal(distinctLocal, props);
+						if (props != null && resDir != null) {
+							propsLocal.put(resDir, props);
+							updateDistinctLocal(distinctLocal, props);
+						}
 					}
 
-					if (scanLiveCageSpotDescriptors) {
+					if (scanLiveCageSpotDescriptors && resDir != null) {
 						try {
-							exp.load_cages_description_and_measures();
-							exp.load_spots_description_and_measures();
-							if (exp.getCages() != null && exp.getCages().cagesList != null) {
-								Spots allSpots = exp.getSpots();
-								for (Cage cage : exp.getCages().cagesList) {
+							Experiment descriptions = DescriptorsIO.readCageSpotDescriptions(exp);
+							if (descriptions.getCages() != null && descriptions.getCages().cagesList != null) {
+								Spots allSpots = descriptions.getSpots();
+								for (Cage cage : descriptions.getCages().cagesList) {
 									addIfNotEmpty(distinctLocal.get(EnumXLSColumnHeader.CAGE_SEX),
 											cage.getField(EnumXLSColumnHeader.CAGE_SEX));
 									addIfNotEmpty(distinctLocal.get(EnumXLSColumnHeader.CAGE_STRAIN),

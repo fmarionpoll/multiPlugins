@@ -18,6 +18,7 @@ import icy.gui.frame.progress.ProgressFrame;
 import plugins.fmp.multiSPOTS.MultiSPOTS;
 import plugins.fmp.multitools.experiment.Experiment;
 import plugins.fmp.multitools.experiment.LazyExperiment;
+import plugins.fmp.multitools.tools.DescriptorsIO;
 import plugins.fmp.multitools.experiment.cage.Cage;
 import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.tools.DialogTools;
@@ -428,23 +429,6 @@ public class FilterPanel extends JPanel {
 		return v0.toLowerCase();
 	}
 
-	/**
-	 * Loads full experiment spot state from disk for filter predicates. This runs the same
-	 * {@code load_spots_description_and_measures()} path as a normal open (including
-	 * {@link plugins.fmp.multitools.experiment.SpotCageHeuristicLayout} and cage geometry heuristics)
-	 * but <strong>without</strong> loading the camera sequence first (unlike
-	 * {@code ExperimentOpenPipeline}). Bulk filtering on large series can therefore perturb ROI
-	 * geometry in memory; avoid saving spots until spots are re-opened from disk or use a
-	 * lightweight read path if added in future.
-	 */
-	private void ensureLoadedForSpotFields(Experiment exp) {
-		if (exp instanceof LazyExperiment)
-			((LazyExperiment) exp).loadIfNeeded();
-		exp.loadExperimentDescriptors();
-		exp.load_cages_description_and_measures();
-		exp.load_spots_description_and_measures();
-	}
-
 	private void filterSpotFieldMulti(List<Experiment> filteredList, EnumXLSColumnHeader header,
 			List<String> allowedValues) {
 		if (allowedValues == null || allowedValues.isEmpty())
@@ -454,8 +438,7 @@ public class FilterPanel extends JPanel {
 		while (iterator.hasNext()) {
 			Experiment exp = iterator.next();
 			try {
-				ensureLoadedForSpotFields(exp);
-				List<String> values = exp.getFieldValues(header);
+				List<String> values = DescriptorsIO.readCageSpotFieldValues(exp, header);
 				if (!experimentSpotValuesIntersectAllowed(values, allowed))
 					iterator.remove();
 			} catch (Exception e) {
@@ -484,8 +467,8 @@ public class FilterPanel extends JPanel {
 		while (iterator.hasNext()) {
 			Experiment exp = iterator.next();
 			try {
-				ensureLoadedForSpotFields(exp);
-				if (!experimentHasSpotMatchingStimAndConc(exp, stimSet, concSet))
+				Experiment descriptions = DescriptorsIO.readCageSpotDescriptions(exp);
+				if (!experimentHasSpotMatchingStimAndConc(descriptions, stimSet, concSet))
 					iterator.remove();
 			} catch (Exception e) {
 				iterator.remove();
