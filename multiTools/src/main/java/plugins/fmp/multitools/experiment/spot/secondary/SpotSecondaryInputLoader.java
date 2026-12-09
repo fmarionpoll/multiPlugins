@@ -1,10 +1,16 @@
 package plugins.fmp.multitools.experiment.spot.secondary;
 
+import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
+
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.ImageReadParam;
+import javax.imageio.stream.ImageInputStream;
 import icy.image.IcyBufferedImage;
 import plugins.fmp.multitools.experiment.Experiment;
 import plugins.fmp.multitools.experiment.cage.Cage;
@@ -21,16 +27,56 @@ public final class SpotSecondaryInputLoader {
     public static final Source KYMO = new Source(SpotMeasurementMethod.VERTICAL_LINE, KymoDepositEvidence.QUANTITY);
     public static final class Loaded {
         public final List<Input> inputs;
-        public final Map<String, BufferedImage> strips;
-        public final Map<String, double[]> stripTimes;
+        public final Map<String, Strip> strips;
         public final List<String> warnings;
         public final Set<Source> requestedSources;
-        Loaded(List<Input> inputs, Map<String, BufferedImage> strips, Map<String, double[]> stripTimes,
-                List<String> warnings, List<Source> requested) {
-            this.inputs = inputs; this.strips = strips; this.stripTimes = stripTimes; this.warnings = warnings;
+        Loaded(List<Input> inputs, Map<String, Strip> strips, List<String> warnings, List<Source> requested) {
+            this.inputs = inputs; this.strips = Collections.unmodifiableMap(strips); this.warnings = warnings;
             requestedSources = Collections.unmodifiableSet(new LinkedHashSet<>(requested));
         }
     }
+
+    /** A band of the original TIFF, decoded only while reviewing its spot. */
+    public static final class Strip {
+        private final Path path;
+        private final Rectangle region;
+        private final String fingerprint;
+        private final double[] times;
+
+        private Strip(Path path, Rectangle region, String fingerprint, double[] times) {
+            this.path = path;
+            this.region = region;
+            this.fingerprint = fingerprint;
+            this.times = times;
+        }
+
+        public double[] times() {
+            return times.clone();
+        }
+
+        public BufferedImage read() throws IOException {
+            BufferedImage image;
+            try (ImageInputStream stream = ImageIO.createImageInputStream(path.toFile())) {
+                if (stream == null) throw new IOException("Cannot open " + path.getFileName());
+                Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
+                if (!readers.hasNext()) throw new IOException("Cannot read " + path.getFileName());
+                ImageReader reader = readers.next();
+                try {
+                    reader.setInput(stream, true, true);
+                    ImageReadParam params = reader.getDefaultReadParam();
+                    params.setSourceRegion(region);
+                    image = reader.read(0, params);
+                } finally {
+                    reader.dispose();
+                }
+            }
+            if (!fingerprint.equals(sha256(path))) {
+                throw new IOException("Kymograph changed since calculation: " + path.getFileName());
+            }
+            return image;
+        }
+    }
+
     public static Loaded load(Experiment exp, Path results, Path bin, List<Source> requested) throws IOException {
         Path descriptions = results.resolve("SpotsDescription.csv"); String descriptionsHash = sha256(descriptions);
         Spots spots = new Spots(); spots.getPersistence().loadDescriptions(spots, results.toString());
@@ -60,7 +106,8 @@ public final class SpotSecondaryInputLoader {
                 if (r != null && r.getQuantities().containsKey(source.quantity)) available.put(source, withMetadata(r, metadata.get(source.method)));
             }
         }
-        Map<String, BufferedImage> strips = new LinkedHashMap<>(); Map<String, double[]> clocks = new LinkedHashMap<>(); List<String> warnings = new ArrayList<>();
+        Map<String, Strip> strips = new LinkedHashMap<>();
+        List<String> warnings = new ArrayList<>();
         if (requested.contains(KYMO)) {
             if (bin == null || !Files.isDirectory(bin)) warnings.add("No kymograph bin is available");
             else try (java.util.stream.Stream<Path> paths = Files.list(bin)) {
@@ -86,16 +133,19 @@ public final class SpotSecondaryInputLoader {
                             throw new IOException("Kymograph layout or clock changed while loading: " + file);
                     KymoDepositEvidence.CagePixels pixels = new KymoDepositEvidence.CagePixels(image);
                     for (CageKymographSpotBands band : bands) if (band.spot != null && !band.geometryMissing) {
-                        KymoDepositEvidence.Evidence evidence = KymoDepositEvidence.capture(pixels, band, seconds, hash);
-                        primary.get(band.spot.getName()).put(KYMO, withMetadata(evidence.primary, provenance));
-                        strips.put(band.spot.getName(), evidence.strip); clocks.put(band.spot.getName(), seconds);
+                        SpotMethodResult evidence = KymoDepositEvidence.measure(pixels, band, seconds, hash);
+                        String name = band.spot.getName();
+                        primary.get(name).put(KYMO, withMetadata(evidence, provenance));
+                        int top = Math.max(0, band.y0);
+                        int bottom = Math.min(image.getHeight(), band.y1Exclusive);
+                        strips.put(name, new Strip(path, new Rectangle(0, top, image.getWidth(), bottom - top), hash, seconds));
                     }
                 }
             }
         }
         List<Input> inputs = new ArrayList<>();
         for (Spot spot : spots.getSpotList()) inputs.add(new Input(spot, primary.get(spot.getName())));
-        return new Loaded(inputs, strips, clocks, warnings, requested);
+        return new Loaded(inputs, strips, warnings, requested);
     }
     private static SpotMethodResult withMetadata(SpotMethodResult r, Map<String, String> metadata) {
         Map<String, String> parameters = new LinkedHashMap<>(r.getParameters()); if (metadata != null) parameters.putAll(metadata);

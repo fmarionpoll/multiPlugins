@@ -44,7 +44,6 @@ import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
-import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
@@ -54,12 +53,7 @@ import javax.swing.SwingWorker;
 import javax.swing.WindowConstants;
 import javax.swing.table.DefaultTableModel;
 
-import org.jfree.chart.ChartMouseEvent;
-import org.jfree.chart.ChartMouseListener;
 import org.jfree.chart.ChartPanel;
-import org.jfree.chart.JFreeChart;
-import org.jfree.chart.entity.XYItemEntity;
-import org.jfree.chart.event.ChartProgressEvent;
 import org.jfree.chart.plot.PlotRenderingInfo;
 import org.jfree.chart.plot.XYPlot;
 import org.jfree.data.Range;
@@ -83,6 +77,7 @@ import plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator.Prepared;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryInputLoader.Strip;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Decision;
 import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Calibration;
@@ -159,6 +154,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	private Path resultsDirectory;
 	private Path binDirectory;
 	private SpotSecondaryInputLoader.Loaded loaded;
+	private double[] recordedCameraClock = new double[0];
 	private List<Input> calculationData;
 	private Prepared prepared;
 	private Result result;
@@ -177,16 +173,15 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	private int acceptedExperiment = -1;
 	private IcyFrame workspace;
 	private IcyFrame evidenceFrame;
+	private String reviewedSpot;
+	private Strip requestedStrip;
+	private SwingWorker<BufferedImage, Void> stripLoader;
 	private Sequence cursorSequence;
 	private Viewer cursorViewer;
-	private JTabbedPane evidenceTabs;
 	private IcyFrame aggregateFrame;
-	private final PlateauEvidenceChartPanel evidenceChart = new PlateauEvidenceChartPanel(
-			remaining -> consumed.setValue(Math.round((1 - remaining) * 10000) / 10000.0));
 	private final ManualFractionPanel manualFraction = new ManualFractionPanel(
 			() -> editManualIntervals(false), () -> editManualIntervals(true));
 	private final ChartPanel aggregateChart = new ChartPanel(null);
-	private final StripView strip = new StripView(evidenceChart);
 	private List<Source> usedSources = new ArrayList<>();
 	private Settings usedSettings = Settings.defaults();
 
@@ -195,9 +190,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	}
 
 	private void init() {
-		evidenceChart.bindFrameNavigation(this::seekCameraMinutes);
 		manualFraction.bindFrameNavigation(this::seekCameraMinutes);
-		evidenceChart.bindCalibrations(calibrations, this::calibrationChanged);
 		manualFraction.bindCalibrations(calibrations, this::calibrationChanged);
 		manualFraction.bindSpotSelection(this::selectManualSpot);
 		setLayout(new BorderLayout(6, 6));
@@ -215,7 +208,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		calculationSourcePanel.add(new JScrollPane(calculationInputs));
 
 		JPanel evidenceSourcePanel = new JPanel(new BorderLayout());
-		evidenceSourcePanel.setBorder(BorderFactory.createTitledBorder("Show as evidence (does not change calculation)"));
+		evidenceSourcePanel.setBorder(BorderFactory.createTitledBorder("Show in manual fraction (does not change calculation)"));
 		evidenceSourcePanel.add(new JScrollPane(evidenceInputs));
 
 		JPanel sourceListsPanel = new JPanel(new GridLayout(1, 2, 8, 0));
@@ -275,7 +268,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			}
 		});
 		consumed.setEditor(new JSpinner.NumberEditor(consumed, "0.00##"));
-		consumed.setToolTipText("Cumulative fraction consumed: 0 = intact, 1 = fully consumed. Drag the plateau or Hmax guide in the evidence chart.");
+		consumed.setToolTipText("Cumulative fraction consumed: 0 = intact, 1 = fully consumed.");
 
 		JPanel decisionPanel = new JPanel(flowLayout);
 		decisionPanel.add(decisionKind);
@@ -338,7 +331,6 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			refreshDecisionFields();
 			refreshActions();
 		});
-		consumed.addChangeListener(e -> updatePlateauGuides());
 
 		calculationInputs.addListSelectionListener(e -> {
 			if (!e.getValueIsAdjusting()) {
@@ -362,21 +354,6 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				}
 			}
 		});
-
-		evidenceChart.addChartMouseListener(new ChartMouseListener() {
-			@Override
-			public void chartMouseMoved(ChartMouseEvent event) {
-			}
-
-			@Override
-			public void chartMouseClicked(ChartMouseEvent event) {
-				if (event.getEntity() instanceof XYItemEntity) {
-					XYItemEntity item = (XYItemEntity) event.getEntity();
-					moveToSeconds(item.getDataset().getXValue(item.getSeriesIndex(), item.getItem()) * 60);
-				}
-			}
-		});
-		strip.timePicked = this::moveToSeconds;
 	}
 
 	private void refreshDecisionFields() {
@@ -391,17 +368,10 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		plateauEndLabel.setVisible(bounded);
 		plateauEnd.setVisible(bounded);
 		plateauFields.setVisible(plateau);
-		updatePlateauGuides();
 	}
 
 	private static boolean isPlateauDecision(Object kind) {
 		return kind == DecisionKind.MANUAL_PLATEAU || kind == DecisionKind.MANUAL_INTERVALS;
-	}
-
-	private void updatePlateauGuides() {
-		evidenceChart.updateGuides(!busy && reviewTable.getSelectedRowCount() == 1
-				&& isPlateauDecision(decisionKind.getSelectedItem()),
-				1 - ((Number) consumed.getValue()).doubleValue());
 	}
 
 	private void showPolicy() {
@@ -539,9 +509,9 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		// Manual editing must include spots outside the default required-review filter.
 		reviewFilter.setSelectedIndex(2);
 		if (result == null) {
-			calculateNow(() -> showEvidence(true));
+			calculateNow(this::showEvidence);
 		} else {
-			showEvidence(true);
+			showEvidence();
 		}
 	}
 
@@ -557,14 +527,15 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 
 	private void clearState(String message) {
 		listenForCameraFrames(null);
+		reviewedSpot = null;
+		requestKymograph(null);
 		calibrations.clear();
 		manualFraction.clear();
-		evidenceChart.setReferences(null, java.util.Collections.emptyMap());
-		evidenceChart.setChart(null);
-		strip.show(null, null);
 		aggregateChart.setChart(null);
+		aggregateChart.getChartRenderingInfo().clear();
 		result = null;
 		loaded = null;
+		recordedCameraClock = new double[0];
 		calculationData = null;
 		prepared = null;
 		experiment = null;
@@ -581,7 +552,6 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		if (evidenceFrame != null) {
 			evidenceFrame.close();
 			evidenceFrame = null;
-			evidenceTabs = null;
 		}
 		if (aggregateFrame != null) {
 			aggregateFrame.close();
@@ -665,7 +635,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 					calibrations.putAll(workingCalibrations);
 					resultsDirectory = results;
 					binDirectory = bin;
-					loaded = input;
+					setLoadedInputs(input);
+					reviewedSpot = null;
 					calculationData = input.inputs;
 					prepared = calculation;
 					result = calculated;
@@ -771,7 +742,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				} else {
 					if (reviewFilter.getSelectedIndex() == PARTIAL_PROPOSALS_FILTER) refreshRows();
 					else reviewFilter.setSelectedIndex(PARTIAL_PROPOSALS_FILTER);
-					showEvidence(true);
+					showEvidence();
 				}
 			};
 		});
@@ -1034,15 +1005,15 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				}
 				note = "Manual plateau: " + consumedFraction + " consumed, camera frames " + frameIndex + " to " + endFrame
 						+ (reason.getText().trim().isEmpty() ? "" : ". " + reason.getText().trim());
-				String calibration = evidenceChart.calibration(fraction.spot, level);
 				Decision previous = decisions.get(fraction.spot);
-				if (calibration.isEmpty() && previous != null && previous.kind == DecisionKind.MANUAL_PLATEAU
+				if (previous != null && previous.kind == DecisionKind.MANUAL_PLATEAU
 						&& Math.abs(previous.remainingFraction - level) < 1e-12) {
 					String marker = "\nGuide calibration: ";
 					int start = previous.reason.lastIndexOf(marker);
-					if (start >= 0) calibration = previous.reason.substring(start + marker.length());
+					if (start >= 0) {
+						note += previous.reason.substring(start);
+					}
 				}
-				if (!calibration.isEmpty()) note += "\nGuide calibration: " + calibration;
 			}
 			recalculateDecisions(fraction.spot, new Decision(kind, time, note, result.descriptor.inputFingerprint, level, end));
 		} catch (Exception e) {
@@ -1290,10 +1261,6 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	}
 
 	private void showEvidence() {
-		showEvidence(reviewFilter.getSelectedIndex() == PARTIAL_PROPOSALS_FILTER);
-	}
-
-	private void showEvidence(boolean manualEdit) {
 		if (result == null || selectedInput() == null || busy) {
 			return;
 		}
@@ -1305,40 +1272,36 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				SpotSecondaryInputLoader.Loaded more = SpotSecondaryInputLoader.load(experiment, resultsDirectory,
 						binDirectory, new ArrayList<>(requested));
 				return () -> {
-					loaded = more;
-					openEvidenceFrame(manualEdit);
+					setLoadedInputs(more);
+					openEvidenceFrame();
 				};
 			});
 		} else {
-			openEvidenceFrame(manualEdit);
+			openEvidenceFrame();
 		}
 	}
 
-	private void openEvidenceFrame(boolean manualEdit) {
+	private void openEvidenceFrame() {
 		if (evidenceFrame == null || !evidenceFrame.isVisible()) {
-			evidenceFrame = new IcyFrame("Spot evidence - curves, kymograph and fraction", true, true, true, true);
+			evidenceFrame = new IcyFrame("Spot evidence - manual fraction", true, true, true, true);
 			evidenceFrame.setLayout(new BorderLayout());
 			IcyFrame openedFrame = evidenceFrame;
 			evidenceFrame.addFrameListener(new IcyFrameAdapter() {
 				@Override public void icyFrameClosed(IcyFrameEvent e) {
-					if (evidenceFrame == openedFrame) listenForCameraFrames(null);
+					if (evidenceFrame == openedFrame) {
+						evidenceFrame = null;
+						reviewedSpot = null;
+						requestKymograph(null);
+						listenForCameraFrames(null);
+					}
 				}
 			});
-			JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, evidenceChart, strip);
-			split.setResizeWeight(.8);
-			JPanel evidenceTab = new JPanel(new BorderLayout());
-			evidenceTab.add(evidenceChart.referenceControls(), BorderLayout.NORTH);
-			evidenceTab.add(split, BorderLayout.CENTER);
-			evidenceTabs = new JTabbedPane();
-			evidenceTabs.addTab("Evidence", evidenceTab);
-			evidenceTabs.addTab("Manual fraction", manualFraction);
-			evidenceFrame.add(evidenceTabs);
+			evidenceFrame.add(manualFraction, BorderLayout.CENTER);
 			evidenceFrame.setSize(1050, 780);
 			evidenceFrame.addToDesktopPane();
 			evidenceFrame.center();
 		}
 		refreshEvidence();
-		evidenceTabs.setSelectedIndex(manualEdit ? 1 : 0);
 		evidenceFrame.setVisible(true);
 		listenForCameraFrames(experiment == null || experiment.getSeqCamData() == null
 				? null : experiment.getSeqCamData().getSequence());
@@ -1354,9 +1317,9 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		double[] clock = cameraClock();
 		Decision decision = decisions.get(fraction.spot);
 		manualFraction.showSpot(input, fraction, decision, clock);
-		BufferedImage kymograph = loaded.strips.get(fraction.spot);
-		double[] kymographTimes = loaded.stripTimes.get(fraction.spot);
-		manualFraction.setKymograph(kymograph, kymographTimes);
+		requestKymograph(loaded.strips.get(fraction.spot));
+		boolean spotChanged = !Objects.equals(reviewedSpot, fraction.spot);
+		reviewedSpot = fraction.spot;
 		if (awaitsConfirmation(decision)) {
 			manualFraction.showStatus(decision.kind == DecisionKind.MANUAL_INTERVALS
 					|| decision.kind == DecisionKind.MANUAL_PLATEAU
@@ -1370,40 +1333,57 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			manualFraction.showStatus(
 					proposal.description() + ". Check the boundary and level, then click Apply intervals.");
 		}
-		Range zoom = evidenceChart.getChart() == null ? null
-				: evidenceChart.getChart().getXYPlot().getDomainAxis().getRange();
-		Map<XYPlot, PlateauEvidenceChartPanel.Reference> references = new LinkedHashMap<>();
-		JFreeChart chart = SpotSecondaryCharts.evidence(input, evidenceInputs.getSelectedValuesList(), result.descriptor,
-				fraction, references);
-		chart.addProgressListener(event -> {
-			if (event.getType() == ChartProgressEvent.DRAWING_FINISHED) {
-				strip.repaint();
-			}
-		});
-		evidenceChart.setChart(chart);
-		evidenceChart.setReferences(fraction.spot, references);
-		updatePlateauGuides();
-		if (zoom != null) {
-			chart.getXYPlot().getDomainAxis().setRange(zoom);
-		}
-		strip.show(kymograph, kymographTimes);
 		boolean timed = isPlateauDecision(decisionKind.getSelectedItem())
 				|| decisionKind.getSelectedItem() == DecisionKind.CONSUMED_FROM;
 		if (showingProposal) {
 			moveToSeconds(clock[proposal.firstConsumedFrame]);
-		} else if (!timed) {
-			moveToSeconds(firstRelevantTime(fraction));
-		} else {
-			int start = ((Number) frame.getValue()).intValue();
-			if (start < clock.length) {
-				moveToSeconds(clock[start]);
+		} else if (spotChanged) {
+			if (!timed) {
+				moveToSeconds(firstRelevantTime(fraction));
+			} else {
+				int start = ((Number) frame.getValue()).intValue();
+				if (start < clock.length) {
+					moveToSeconds(clock[start]);
+				}
 			}
 		}
 		// Reviewing another spot can refresh or replace the camera viewer.
 		listenForCameraFrames(experiment == null || experiment.getSeqCamData() == null
 				? null : experiment.getSeqCamData().getSequence());
-		evidenceChart.revealFrame();
 		manualFraction.revealFrame();
+	}
+
+	private void requestKymograph(Strip strip) {
+		if (requestedStrip == strip) return;
+		requestedStrip = strip;
+		manualFraction.setKymograph(null, null);
+		loadRequestedKymograph();
+	}
+
+	private void loadRequestedKymograph() {
+		if (stripLoader != null || requestedStrip == null) return;
+		Strip strip = requestedStrip;
+		stripLoader = new SwingWorker<BufferedImage, Void>() {
+			@Override protected BufferedImage doInBackground() throws Exception {
+				return strip.read();
+			}
+
+			@Override protected void done() {
+				stripLoader = null;
+				if (requestedStrip != strip) {
+					loadRequestedKymograph();
+					return;
+				}
+				try {
+					manualFraction.setKymograph(get(), strip.times());
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				} catch (java.util.concurrent.ExecutionException e) {
+					manualFraction.showStatus("Cannot load kymograph. " + e.getCause().getMessage());
+				}
+			}
+		};
+		stripLoader.execute();
 	}
 
 	private static double firstRelevantTime(Fraction fraction) {
@@ -1437,16 +1417,25 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				"Consumed quantity - complete sum, supported subtotal and bounds"));
 	}
 
-	private double[] cameraClock() {
-		if (loaded != null) {
-			for (Input input : loaded.inputs) {
-				for (Map.Entry<Source, SpotMethodResult> entry : input.primary.entrySet()) {
-					if (entry.getKey().method == SpotMeasurementMethod.FILTER) {
-						return entry.getValue().getTimesSeconds();
-					}
+	private void setLoadedInputs(SpotSecondaryInputLoader.Loaded inputs) {
+		loaded = inputs;
+		for (Input input : inputs.inputs) {
+			for (Map.Entry<Source, SpotMethodResult> entry : input.primary.entrySet()) {
+				if (entry.getKey().method == SpotMeasurementMethod.FILTER) {
+					recordedCameraClock = entry.getValue().getTimesSeconds();
+					return;
 				}
 			}
 		}
+		long[] times = experiment.getCamImages_ms();
+		recordedCameraClock = new double[times == null ? 0 : times.length];
+		for (int i = 0; i < recordedCameraClock.length; i++) {
+			recordedCameraClock[i] = times[i] / 1000.0;
+		}
+	}
+
+	private double[] cameraClock() {
+		if (loaded != null) return recordedCameraClock;
 		long[] times = experiment == null ? null : experiment.getCamImages_ms();
 		if (times == null) {
 			return new double[0];
@@ -1536,7 +1525,6 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				: experiment != null && evidenceFrame != null && evidenceFrame.isVisible()
 						? ((Number) frame.getValue()).intValue() : -1;
 		double minutes = image >= 0 && image < clock.length ? clock[image] / 60.0 : Double.NaN;
-		evidenceChart.showFrameMinutes(minutes);
 		manualFraction.showFrameMinutes(minutes);
 	}
 
@@ -1610,7 +1598,6 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	}
 
 	private void refreshActions() {
-		updatePlateauGuides();
 		calculate.setEnabled(!busy);
 		decisionHistory.setEnabled(!busy && result != null);
 		preview.setEnabled(!busy && result != null && usedSources.equals(calculationInputs.getSelectedValuesList()));

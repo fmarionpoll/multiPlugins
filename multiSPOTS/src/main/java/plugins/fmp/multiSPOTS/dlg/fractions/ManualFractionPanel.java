@@ -272,6 +272,8 @@ final class ManualFractionPanel extends JPanel {
 		showKymograph();
 		setKymograph(null, null);
 		setMeasurementInput(null);
+		measurementChart.getChartRenderingInfo().clear();
+		previewChart.getChartRenderingInfo().clear();
 		status.setText("");
 	}
 

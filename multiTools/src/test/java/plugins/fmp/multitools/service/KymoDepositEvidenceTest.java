@@ -20,7 +20,8 @@ public class KymoDepositEvidenceTest {
     }
     private SpotMethodResult capture(IcyBufferedImage image) {
         image.dataChanged(); double[] times = new double[20]; for (int i = 0; i < times.length; i++) times[i] = i * 60;
-        return KymoDepositEvidence.capture(image, new CageKymographSpotBands(new Spot(), 0, 10, false), times, "test-image").primary;
+        return KymoDepositEvidence.measure(new KymoDepositEvidence.CagePixels(image),
+                new CageKymographSpotBands(new Spot(), 0, 10, false), times, "test-image");
     }
     @Test public void lowerInsectBandDoesNotInvalidateVisibleBlueFootprint() {
         IcyBufferedImage image = image();
