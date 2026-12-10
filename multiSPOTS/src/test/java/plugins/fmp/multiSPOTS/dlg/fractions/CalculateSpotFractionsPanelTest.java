@@ -16,6 +16,7 @@ import org.jfree.chart.JFreeChart;
 import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
 import org.jfree.chart.plot.XYPlot;
+import org.jfree.chart.ui.RectangleEdge;
 import org.junit.Test;
 import plugins.fmp.multitools.experiment.Experiment;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasuredQuantity;
@@ -26,6 +27,10 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 
 /** Replacement workflow contract; native chart/camera interaction is verified in Eclipse. */
 public class CalculateSpotFractionsPanelTest {
+    @org.junit.BeforeClass public static void initializeIcyPreferences() {
+        icy.preferences.IcyPreferences.init();
+    }
+
     @Test public void chartsInterpolateReviewGapsOnlyBetweenKnownSamples() {
         Descriptor descriptor = new Descriptor("active", "policy", "inputs",
                 Collections.singletonList(SpotSecondaryInputLoader.FILTER), Settings.defaults());
@@ -300,14 +305,21 @@ public class CalculateSpotFractionsPanelTest {
             Map<String, Map<Source, Calibration>> calibrations = new LinkedHashMap<>();
             calibrations.put("A", Collections.singletonMap(source, new Calibration(20, 100)));
             panel.bindCalibrations(calibrations, () -> { });
-            panel.showSpot(new Input(spot, Collections.singletonMap(source, measurement)), fraction, decision, times);
+            Input input = new Input(spot, Collections.singletonMap(source, measurement));
+            panel.showSpot(input, fraction, decision, times);
             panel.setActionsEnabled(true);
             JCheckBox levels = descendants(panel.spotSelector.getParent(), JCheckBox.class).stream()
                     .filter(box -> box.getText().equals("Levels")).findFirst().get();
             PlateauEvidenceChartPanel chart = descendants(panel, PlateauEvidenceChartPanel.class).get(0);
             XYPlot signal = (XYPlot) ((CombinedDomainXYPlot) chart.getChart().getXYPlot()).getSubplots().get(0);
             assertNull(signal.getDataset(2));
+            assertFalse(signal.getRangeAxis(2).isVisible());
             levels.doClick();
+            assertTrue(signal.getRangeAxis(2).isVisible());
+            Rectangle2D area = new Rectangle2D.Double(0, 0, 300, 100);
+            signal.getRangeAxis().setRange(10, 110);
+            assertEquals(signal.getRangeAxis().valueToJava2D(80, area, RectangleEdge.LEFT),
+                    signal.getRangeAxis(2).valueToJava2D(0.25, area, RectangleEdge.RIGHT), 1e-9);
             assertEquals(7, signal.getDataset(2).getItemCount(0));
             assertEquals(100, signal.getDataset(2).getYValue(0, 0), 0);
             assertNull(signal.getDataset(2).getY(0, 2));
@@ -319,8 +331,34 @@ public class CalculateSpotFractionsPanelTest {
             descendants(panel, JButton.class).stream().filter(button -> button.getText().equals("Reset references"))
                     .findFirst().get().doClick();
             assertEquals(50, signal.getDataset(2).getYValue(0, 3), 0);
+            assertEquals(signal.getRangeAxis().valueToJava2D(50, area, RectangleEdge.LEFT),
+                    signal.getRangeAxis(2).valueToJava2D(0.5, area, RectangleEdge.RIGHT), 1e-9);
+
+            Decision intact = new Decision(DecisionKind.INTACT, 0, "No consumption throughout", "inputs");
+            panel.showSpot(input, fraction, intact, times);
+            JTable table = descendants(panel, JTable.class).get(0);
+            assertEquals(1, table.getRowCount());
+            assertEquals(0, table.getValueAt(0, 0));
+            assertEquals(5, table.getValueAt(0, 1));
+            assertEquals(0.0, table.getValueAt(0, 2));
+            assertEquals(100, signal.getDataset(2).getYValue(0, 0), 0);
+            assertEquals(5, signal.getDataset(2).getXValue(0, 1), 0);
+
+            Decision consumedFromStart = new Decision(DecisionKind.CONSUMED_FROM, times[0], "Fully consumed", "inputs");
+            panel.showSpot(input, fraction, consumedFromStart, times);
+            assertEquals(1, table.getRowCount());
+            assertEquals(0, table.getValueAt(0, 0));
+            assertEquals(5, table.getValueAt(0, 1));
+            assertEquals(1.0, table.getValueAt(0, 2));
+            assertEquals(0, signal.getDataset(2).getYValue(0, 0), 0);
+            assertEquals(5, signal.getDataset(2).getXValue(0, 1), 0);
+
+            Decision consumedLater = new Decision(DecisionKind.CONSUMED_FROM, times[1], "Fully consumed later", "inputs");
+            panel.showSpot(input, fraction, consumedLater, times);
+            assertEquals(0, table.getRowCount());
             levels.doClick();
             assertNull(signal.getDataset(2));
+            assertFalse(signal.getRangeAxis(2).isVisible());
         });
     }
 

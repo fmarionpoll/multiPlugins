@@ -6,6 +6,8 @@ import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Graphics2D;
+import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -32,12 +34,18 @@ import javax.swing.JToggleButton;
 import javax.swing.table.DefaultTableModel;
 
 import org.jfree.chart.JFreeChart;
+import org.jfree.chart.axis.AxisLocation;
 import org.jfree.chart.axis.NumberAxis;
+import org.jfree.chart.axis.NumberTick;
+import org.jfree.chart.axis.ValueAxis;
 import org.jfree.chart.event.ChartProgressEvent;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
 import org.jfree.chart.plot.DatasetRenderingOrder;
 import org.jfree.chart.plot.XYPlot;
 import org.jfree.chart.renderer.xy.XYLineAndShapeRenderer;
+import org.jfree.chart.ui.RectangleEdge;
+import org.jfree.chart.ui.TextAnchor;
+import org.jfree.data.Range;
 import org.jfree.data.xy.XYSeries;
 import org.jfree.data.xy.XYSeriesCollection;
 
@@ -56,6 +64,7 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 final class ManualFractionPanel extends JPanel {
 	private static final long serialVersionUID = 1L;
 	private static final int INTERVAL_LEVELS_DATASET = 2;
+	private static final int FRACTION_AXIS = 2;
 	private final DefaultTableModel rows = new DefaultTableModel(
 			new String[] { "First camera frame", "Last camera frame (inclusive)", "Fraction consumed" }, 0);
 	private final JTable table = new JTable(rows);
@@ -223,6 +232,11 @@ final class ManualFractionPanel extends JPanel {
 			} else if (decision != null && decision.kind == DecisionKind.MANUAL_PLATEAU) {
 				rows.addRow(new Object[] { frameAt(decision.timeSeconds), frameAt(decision.endTimeSeconds),
 						1 - decision.remainingFraction });
+			} else if (decision != null && clock.length > 0 && (decision.kind == DecisionKind.INTACT
+					|| (decision.kind == DecisionKind.CONSUMED_FROM && decision.timeSeconds <= clock[0]))) {
+				double consumed = decision.kind == DecisionKind.INTACT ? 0.0 : 1.0;
+				rows.addRow(new Object[] { 0, clock.length - 1, consumed });
+				comment.setText(decision.reason);
 			}
 			showingSpot = false;
 			if (rows.getRowCount() > 0) table.setRowSelectionInterval(0, 0);
@@ -656,6 +670,8 @@ final class ManualFractionPanel extends JPanel {
 			levels.setSeriesStroke(0, new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
 			signalPlot.setRenderer(INTERVAL_LEVELS_DATASET, levels);
 			signalPlot.setDatasetRenderingOrder(DatasetRenderingOrder.FORWARD);
+			signalPlot.setRangeAxis(FRACTION_AXIS, new CalibratedFractionAxis(signalPlot.getRangeAxis()));
+			signalPlot.setRangeAxisLocation(FRACTION_AXIS, AxisLocation.BOTTOM_OR_RIGHT);
 			CombinedDomainXYPlot combined = new CombinedDomainXYPlot(new NumberAxis("Elapsed time (minutes)"));
 			combined.add(signalPlot, 1);
 			JFreeChart chart = new JFreeChart(null, JFreeChart.DEFAULT_TITLE_FONT, combined, false);
@@ -683,6 +699,11 @@ final class ManualFractionPanel extends JPanel {
 
 	private void updateIntervalLevels() {
 		if (signalPlot == null) return;
+		CalibratedFractionAxis fractionAxis = (CalibratedFractionAxis) signalPlot.getRangeAxis(FRACTION_AXIS);
+		double hmin = measurementChart.levelAtRemaining(signalPlot, 0);
+		double hmax = measurementChart.levelAtRemaining(signalPlot, 1);
+		fractionAxis.setCalibration(hmin, hmax);
+		fractionAxis.setVisible(showLevels.isSelected() && fractionAxis.hasCalibration());
 		if (!showLevels.isSelected()) {
 			if (signalPlot.getDataset(INTERVAL_LEVELS_DATASET) != null)
 				signalPlot.setDataset(INTERVAL_LEVELS_DATASET, null);
@@ -709,6 +730,57 @@ final class ManualFractionPanel extends JPanel {
 			previousEnd = interval.end;
 		}
 		signalPlot.setDataset(INTERVAL_LEVELS_DATASET, new XYSeriesCollection(levels));
+	}
+
+	/** Displays fraction ticks at the corresponding calibrated signal heights. */
+	private static final class CalibratedFractionAxis extends NumberAxis {
+		private static final long serialVersionUID = 1L;
+		private final ValueAxis signalAxis;
+		private double hmin;
+		private double hmax;
+
+		CalibratedFractionAxis(ValueAxis signalAxis) {
+			super("Fraction consumed");
+			this.signalAxis = signalAxis;
+			setAutoRange(false);
+			setTickLabelPaint(Color.RED.darker());
+			setLabelPaint(Color.RED.darker());
+			setVisible(false);
+		}
+
+		void setCalibration(double hmin, double hmax) {
+			this.hmin = hmin;
+			this.hmax = hmax;
+		}
+
+		boolean hasCalibration() {
+			return Double.isFinite(hmin) && Double.isFinite(hmax) && hmax > hmin;
+		}
+
+		@Override public Range getRange() {
+			if (!hasCalibration()) return new Range(0, 1);
+			double span = hmax - hmin;
+			return new Range((hmax - signalAxis.getUpperBound()) / span,
+					(hmax - signalAxis.getLowerBound()) / span);
+		}
+
+		@Override public double getLowerBound() { return getRange().getLowerBound(); }
+		@Override public double getUpperBound() { return getRange().getUpperBound(); }
+		@Override public boolean isInverted() { return !signalAxis.isInverted(); }
+
+		@Override
+		protected List<NumberTick> refreshTicksVertical(Graphics2D graphics, Rectangle2D area, RectangleEdge edge) {
+			List<NumberTick> ticks = new ArrayList<>();
+			Range visible = getRange();
+			TextAnchor anchor = edge == RectangleEdge.LEFT ? TextAnchor.CENTER_RIGHT : TextAnchor.CENTER_LEFT;
+			graphics.setFont(getTickLabelFont());
+			for (int i = 0; i <= 5; i++) {
+				double fraction = i / 5.0;
+				if (visible.contains(fraction))
+					ticks.add(new NumberTick(fraction, Double.toString(fraction), anchor, TextAnchor.CENTER, 0));
+			}
+			return ticks;
+		}
 	}
 
 	private void setIntervalLevel(double remaining) {
