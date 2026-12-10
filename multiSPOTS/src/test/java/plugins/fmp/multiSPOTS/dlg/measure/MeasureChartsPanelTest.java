@@ -340,6 +340,26 @@ public class MeasureChartsPanelTest {
             panel.closeAllCharts();
         });
     }
+    @Test public void saveViewSelectsTheWholeExperimentAndTheAggregatedSignal() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            MeasureChartsPanel panel = new MeasureChartsPanel(null, Family.FILTER);
+            panel.chartHeader("Signal");
+            panel.scope.setSelectedIndex(2);
+            panel.measure.setSelectedItem(MeasureChartsPanel.SecondarySignal.FRACTIONS);
+            panel.selectExperimentAggregates();
+            assertEquals(0, panel.scope.getSelectedIndex());
+            assertEquals(MeasureChartsPanel.SecondarySignal.AGGREGATED, panel.measure.getSelectedItem());
+            assertEquals(0, panel.chartScope.getSelectedIndex());
+            assertEquals(MeasureChartsPanel.SecondarySignal.AGGREGATED, panel.chartMeasure.getSelectedItem());
+            assertFalse(panel.cage.isVisible());
+            assertFalse(panel.spotChoice.isVisible());
+            assertFalse(panel.chartCage.isVisible());
+            assertFalse(panel.chartSpot.isVisible());
+            assertFalse(panel.flies.isEnabled());
+            assertFalse(panel.chartFlies.isEnabled());
+            panel.closeAllCharts();
+        });
+    }
     private static Spot named(Experiment exp, Sequence sequence, String name, int cageId, String stimulus, String concentration) {
         Spot spot = spot(exp, sequence, name);
         spot.getProperties().setCageID(cageId);

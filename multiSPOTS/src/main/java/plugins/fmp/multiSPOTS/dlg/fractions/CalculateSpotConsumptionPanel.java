@@ -1247,6 +1247,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 					showSavedReview(snapshot.decisions.size(), snapshot.decisionHistory.size());
 					refreshRows();
 					summary.setText(summary.getText() + " | " + SpotSecondaryStore.FILENAME);
+					showSavedExperimentAggregates();
 				}
 			};
 		}, failure -> {
@@ -1405,6 +1406,12 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			}
 		}
 		return fraction.times.length == 0 ? 0 : fraction.times[0];
+	}
+
+	private void showSavedExperimentAggregates() {
+		if (parent == null || parent.dlgMeasure == null || parent.dlgMeasure.chartsPanel == null || experiment == null)
+			return;
+		parent.dlgMeasure.chartsPanel.showExperimentAggregates(experiment);
 	}
 
 	private void showAggregates() {

@@ -421,6 +421,29 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
 		return owner == null ? null : owner.expListComboLazy.getSelectedItem();
 	}
 
+	/**
+	 * Open the chart window on every cage, showing the aggregated consumed quantity.
+	 */
+	public void showExperimentAggregates(Experiment exp) {
+		if (exp == null)
+			return;
+		selectExperimentAggregates();
+		displayChartPanels(exp);
+		if (frame != null)
+			frame.toFront();
+	}
+
+	void selectExperimentAggregates() {
+		updating = true;
+		try {
+			scope.setSelectedIndex(0);
+			measure.setSelectedItem(SecondarySignal.AGGREGATED);
+		} finally {
+			updating = false;
+		}
+		mirrorNavigationToChart();
+	}
+
 	public void displayChartPanels(Experiment exp) {
 		if (exp == null) {
 			showMeasureStatus("No experiment selected.");
