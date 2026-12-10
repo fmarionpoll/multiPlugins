@@ -2,26 +2,11 @@ package plugins.fmp.multitools.tools.toExcel.csv;
 
 import static org.junit.Assert.*;
 import java.util.Arrays;
-import java.util.ArrayList;
 import org.junit.Test;
 import plugins.fmp.multitools.tools.results.EnumResults;
 import plugins.fmp.multitools.tools.results.ResultsOptions;
 
 public class CsvSpotMeasureSelectionTest {
-	@Test
-	public void aggregateSelectionSplitsFileFamiliesAndCopiesIndependently() {
-		ResultsOptions options = new ResultsOptions();
-		options.spotAggregateMeasures = new ArrayList<>(Arrays.asList(EnumResults.AGG_X_LINE_CONSO, EnumResults.AGG_RIM_LINE_CONSO, EnumResults.AGG_KYMO_HEIGHT_LOSS));
-		ResultsOptions copy = new ResultsOptions();
-		copy.copy(options);
-		options.spotAggregateMeasures.clear();
-		assertEquals(Arrays.asList(EnumResults.AGG_X_LINE_CONSO,
-				EnumResults.AGG_RIM_LINE_CONSO), Arrays.asList(CsvNormalizedSpotExport.selectedAggregateTypes(copy, false)));
-		assertEquals(Arrays.asList(EnumResults.AGG_KYMO_HEIGHT_LOSS),
-				Arrays.asList(CsvNormalizedSpotExport.selectedAggregateTypes(copy, true)));
-		assertEquals(0, CsvNormalizedSpotExport.selectedAggregateTypes(options, false).length);
-		assertEquals(0, CsvNormalizedSpotExport.selectedAggregateTypes(options, true).length);
-	}
 	@Test
 	public void selectedLineMeasuresReachCsvColumnsAndSurviveOptionsCopy() {
 		ResultsOptions options = new ResultsOptions();

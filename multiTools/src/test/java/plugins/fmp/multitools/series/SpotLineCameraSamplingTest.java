@@ -96,7 +96,7 @@ public class SpotLineCameraSamplingTest {
         exp.getSpots().getSpotList().add(spot);
         ResultsOptions options = new ResultsOptions();
         for (EnumResults type : new EnumResults[] { EnumResults.X_LINE_FRACTION, EnumResults.RIM_LINE_FRACTION, EnumResults.X_LINE_RATIO, EnumResults.RIM_LINE_RATIO,
-                EnumResults.AGG_X_LINE_CONSO, EnumResults.AGG_RIM_LINE_CONSO }) {
+                EnumResults.AGG_LINE_X_DEPLETION, EnumResults.AGG_LINE_RIM_DEPLETION }) {
             options.resultType = type;
             org.jfree.data.xy.XYSeriesCollection data =
                     new plugins.fmp.multitools.tools.chart.builders.CageSpotSeriesBuilder().build(exp, cage, options);

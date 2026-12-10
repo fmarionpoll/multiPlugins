@@ -146,9 +146,9 @@ public enum EnumResults {
 	 * concentration) of normalized FILTER_GREY_SMOOTHED consumption (not persisted
 	 * as its own spot field).
 	 */
-	AGG_FILTER_DEPLETION("AGG_SUMCLEAN", "spots consumed (0..N)",
+	AGG_FILTER_DEPLETION("AGG_FILTER_DEPLETION", "spots consumed (0..N)",
 			"Sum of per-spot normalized depletion by compound and concentration within each cage.",
-			StoredDataAccessors.notImplemented_TTOGULP_LR(), "AGG_SUMCLEAN"),
+			StoredDataAccessors.notImplemented_TTOGULP_LR(), "AGG_FILTER_DEPLETION"),
 
 	/**
 	 * Color-distance spot detection. On-disk keys remain {@code *_V6}.
@@ -161,12 +161,12 @@ public enum EnumResults {
 			StoredDataAccessors.accessStored_GREY_SUM_V6_PREFLY(), "GREY_SUM_V6_PREFLY", PersistenceDomain.SPOT),
 	COLOR_GREY_SMOOTHED("GREY_SUM_CLEAN_COLOR", "grey / ROI px", "Color-distance grey: cleaned from GREY_SUM_COLOR",
 			StoredDataAccessors.accessStored_GREY_SUM_CLEAN_V6(), "GREY_SUM_CLEAN_V6", PersistenceDomain.SPOT),
-	AGG_COLOR_DEPLETION("AGG_SUMCLEAN_COLOR", "spots consumed (0..N)",
+	AGG_COLOR_DEPLETION("AGG_COLOR_DEPLETION", "spots consumed (0..N)",
 			"Sum of per-spot normalized depletion from the smoothed color-distance grey signal by compound and concentration within each cage.",
-			StoredDataAccessors.notImplemented_TTOGULP_LR(), "AGG_SUMCLEAN_COLOR"),
-	AGG_COLOR_PIXEL_SUM("AGG_AREA_COUNT_COLOR", "pixels",
+			StoredDataAccessors.notImplemented_TTOGULP_LR(), "AGG_COLOR_DEPLETION"),
+	AGG_COLOR_PIXEL_SUM("AGG_COLOR_PIXEL_SUM", "pixels",
 			"Sum of selected pixel counts by compound and concentration within each cage.",
-			StoredDataAccessors.notImplemented_TTOGULP_LR(), "AGG_AREA_COUNT_COLOR"),
+			StoredDataAccessors.notImplemented_TTOGULP_LR(), "AGG_COLOR_PIXEL_SUM"),
 
 	/**
 	 * Computed cage-level curve: per-bin median of {@code FILTER_GREY} across
@@ -182,9 +182,9 @@ public enum EnumResults {
 	 * {@code Σ (1 − KYMO_GREEN_HEIGHT_RATIO)}, grouped by (stimulus, concentration)
 	 * per cage.
 	 */
-	AGG_KYMO_HEIGHT_LOSS("AGG_GREENHEIGHT_CONSO", "Σ (1−h/h_max)",
+	AGG_KYMO_HEIGHT_LOSS("AGG_KYMO_HEIGHT_LOSS", "Σ (1−h/h_max)",
 			"Sum of per-spot height loss relative to each spot's peak, grouped by compound and concentration within each cage.",
-			StoredDataAccessors.notImplemented_TTOGULP_LR(), "AGG_GREENHEIGHT_CONSO"),
+			StoredDataAccessors.notImplemented_TTOGULP_LR(), "AGG_KYMO_HEIGHT_LOSS"),
 
 	/**
 	 * Kymograph-only: fraction of vertical strip rows with metric above threshold
@@ -248,7 +248,7 @@ public enum EnumResults {
 	 * {@code Σ (1 − KYMO_CROSS_RATIO)}, grouped by (stimulus, concentration) per
 	 * cage.
 	 */
-	AGG_X_LINE_CONSO("AGG_X_LINE_CONSO", "Σ (1−I/I0)",
+	AGG_LINE_X_DEPLETION("AGG_LINE_X_DEPLETION", "Σ (1−I/I0)",
 			"Sum of per-spot X-line signal loss relative to each spot's initial baseline, grouped by compound and concentration within each cage.",
 			StoredDataAccessors.notImplemented_TTOGULP_LR(), "AGG_LINE_CONSO"),
 	/**
@@ -256,9 +256,9 @@ public enum EnumResults {
 	 * {@code Σ (1 − KYMO_RIM_RATIO)}, grouped by (stimulus, concentration) per
 	 * cage.
 	 */
-	AGG_RIM_LINE_CONSO("AGG_RIM", "Σ (1−I/I0)",
+	AGG_LINE_RIM_DEPLETION("AGG_LINE_RIM_DEPLETION", "Σ (1−I/I0)",
 			"Sum of per-spot rim coverage loss relative to each spot's initial baseline, grouped by compound and concentration within each cage.",
-			StoredDataAccessors.notImplemented_TTOGULP_LR(), "AGG_RIM");
+			StoredDataAccessors.notImplemented_TTOGULP_LR(), "AGG_LINE_RIM_DEPLETION");
 
 	public enum PersistenceDomain {
 		SPOT, CAPILLARY, FLYPOSITION
@@ -338,9 +338,9 @@ public enum EnumResults {
 			return "Total selected pixels · Color distance";
 		case AGG_KYMO_HEIGHT_LOSS:
 			return "Total relative green-mask height loss";
-		case AGG_X_LINE_CONSO:
+		case AGG_LINE_X_DEPLETION:
 			return "Total relative X-line signal loss";
-		case AGG_RIM_LINE_CONSO:
+		case AGG_LINE_RIM_DEPLETION:
 			return "Total relative rim coverage loss";
 		case CAGE_GREY_MEDIAN:
 			return "Cage median grey signal";
@@ -367,8 +367,8 @@ public enum EnumResults {
 		case AGG_COLOR_PIXEL_SUM:
 		case CAGE_GREY_MEDIAN:
 		case AGG_KYMO_HEIGHT_LOSS:
-		case AGG_X_LINE_CONSO:
-		case AGG_RIM_LINE_CONSO:
+		case AGG_LINE_X_DEPLETION:
+		case AGG_LINE_RIM_DEPLETION:
 		case KYMO_CAGE_MEAN_FRACT:
 		case KYMO_CAGE_MEAN_ABS_DELTA:
 		case KYMO_CAGE_MEAN_GREEN_HEIGHT_RATIO:
@@ -440,8 +440,8 @@ public enum EnumResults {
 		case X_LINE_RATIO:
 		case RIM_LINE_FRACTION:
 		case RIM_LINE_RATIO:
-		case AGG_X_LINE_CONSO:
-		case AGG_RIM_LINE_CONSO:
+		case AGG_LINE_X_DEPLETION:
+		case AGG_LINE_RIM_DEPLETION:
 			return true;
 		default:
 			return false;
@@ -505,8 +505,8 @@ public enum EnumResults {
 		case RIM_LINE_FRACTION:
 		case RIM_LINE_RATIO:
 		case AGG_KYMO_HEIGHT_LOSS:
-		case AGG_X_LINE_CONSO:
-		case AGG_RIM_LINE_CONSO:
+		case AGG_LINE_X_DEPLETION:
+		case AGG_LINE_RIM_DEPLETION:
 			return true;
 		default:
 			return false;
@@ -593,9 +593,7 @@ public enum EnumResults {
 		case "KYMO_LINE_RATIO":
 			return X_LINE_RATIO;
 		case "AGG_LINE_CONSO":
-			return AGG_X_LINE_CONSO;
-		case "AGG_RIM_LINE_CONSO":
-			return AGG_RIM_LINE_CONSO;
+			return AGG_LINE_X_DEPLETION;
 		case "KYMO_CHROMA_FRACT":
 			return KYMO_ROW_FRACTION;
 		case "KYMO_CHROMA_ABS_DELTA":

@@ -14,7 +14,7 @@ public final class SpotChartMeasures {
 		LINES("Lines", new EnumResults[] { EnumResults.KYMO_GREEN_HEIGHT_RATIO, EnumResults.KYMO_GREEN_HEIGHT,
 				EnumResults.KYMO_ROW_FRACTION, EnumResults.KYMO_ROW_FRACTION_CHANGE, EnumResults.X_LINE_RATIO, EnumResults.X_LINE_FRACTION,
 				EnumResults.RIM_LINE_RATIO, EnumResults.RIM_LINE_FRACTION }, new EnumResults[] { EnumResults.AGG_KYMO_HEIGHT_LOSS,
-				EnumResults.AGG_X_LINE_CONSO, EnumResults.AGG_RIM_LINE_CONSO,
+				EnumResults.AGG_LINE_X_DEPLETION, EnumResults.AGG_LINE_RIM_DEPLETION,
 				EnumResults.KYMO_CAGE_MEAN_GREEN_HEIGHT_RATIO, EnumResults.KYMO_CAGE_MEAN_FRACT,
 				EnumResults.KYMO_CAGE_MEAN_ABS_DELTA });
 
@@ -43,8 +43,8 @@ public final class SpotChartMeasures {
 		case CAGE_GREY_MEDIAN: return EnumResults.FILTER_GREY;
 		case AGG_KYMO_HEIGHT_LOSS:
 		case KYMO_CAGE_MEAN_GREEN_HEIGHT_RATIO: return EnumResults.KYMO_GREEN_HEIGHT_RATIO;
-		case AGG_X_LINE_CONSO: return EnumResults.X_LINE_RATIO;
-		case AGG_RIM_LINE_CONSO: return EnumResults.RIM_LINE_RATIO;
+		case AGG_LINE_X_DEPLETION: return EnumResults.X_LINE_RATIO;
+		case AGG_LINE_RIM_DEPLETION: return EnumResults.RIM_LINE_RATIO;
 		case KYMO_CAGE_MEAN_FRACT: return EnumResults.KYMO_ROW_FRACTION;
 		case KYMO_CAGE_MEAN_ABS_DELTA: return EnumResults.KYMO_ROW_FRACTION_CHANGE;
 		default: return result;

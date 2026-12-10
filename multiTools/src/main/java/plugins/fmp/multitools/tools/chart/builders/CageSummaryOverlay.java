@@ -72,8 +72,8 @@ public final class CageSummaryOverlay implements CageSeriesBuilder {
     public static String unit(EnumResults measure) {
         switch (measure) {
         case AGG_KYMO_HEIGHT_LOSS:
-        case AGG_X_LINE_CONSO:
-        case AGG_RIM_LINE_CONSO:
+        case AGG_LINE_X_DEPLETION:
+        case AGG_LINE_RIM_DEPLETION:
         case AGG_FILTER_DEPLETION:
         case AGG_COLOR_DEPLETION: return "Consumed spot equivalents";
         default: return measure.toUnit();

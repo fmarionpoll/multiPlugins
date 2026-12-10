@@ -24,7 +24,7 @@ public class CageSummaryOverlayTest {
         ResultsOptions options = new ResultsOptions();
         options.resultType = EnumResults.AGG_KYMO_HEIGHT_LOSS;
         options.cageSummaryMeasures = Arrays.asList(EnumResults.AGG_KYMO_HEIGHT_LOSS,
-                EnumResults.AGG_X_LINE_CONSO, EnumResults.AGG_RIM_LINE_CONSO);
+                EnumResults.AGG_LINE_X_DEPLETION, EnumResults.AGG_LINE_RIM_DEPLETION);
         return options;
     }
 
@@ -57,7 +57,7 @@ public class CageSummaryOverlayTest {
         assertEquals(.1, first.getYValue(2, 1), 1e-12);
         assertEquals(2, first.getItemCount(2));
         assertEquals(3, first.getItemCount(0));
-        assertEquals(EnumResults.AGG_X_LINE_CONSO, CageSummaryOverlay.measure(first.getSeries(1)));
+        assertEquals(EnumResults.AGG_LINE_X_DEPLETION, CageSummaryOverlay.measure(first.getSeries(1)));
         assertTrue(CageSummaryOverlay.label(first.getSeries(1)).contains("sucrose"));
         assertEquals(3, options.cageSummaryMeasures.size());
         assertEquals(EnumResults.AGG_KYMO_HEIGHT_LOSS, options.resultType);

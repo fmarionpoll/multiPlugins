@@ -4,23 +4,20 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.TreeSet;
 
+import org.apache.commons.csv.CSVPrinter;
 import org.apache.poi.ss.util.CellReference;
 
 import icy.gui.frame.progress.ProgressFrame;
 import plugins.fmp.multitools.experiment.Experiment;
 import plugins.fmp.multitools.experiment.LazyExperiment;
 import plugins.fmp.multitools.experiment.cage.Cage;
-import plugins.fmp.multitools.experiment.cage.CageSpotAggregateSeries;
-import plugins.fmp.multitools.experiment.cage.CageSpotStimulusAggregation.StimulusConcKey;
 import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.experiment.spot.SpotDetectionProvenance;
 import plugins.fmp.multitools.experiment.spot.SpotMeasure;
@@ -35,6 +32,7 @@ import plugins.fmp.multitools.tools.results.ResultsOptions;
 import plugins.fmp.multitools.service.CageKymographTimeline;
 import plugins.fmp.multitools.service.CageKymographTimeline.Clock;
 import plugins.fmp.multitools.tools.toExcel.NormalizedExportSupport;
+import plugins.fmp.multitools.tools.toExcel.SpotSecondaryExport;
 import plugins.fmp.multitools.tools.toExcel.XLSExportSpots;
 import plugins.fmp.multitools.tools.toExcel.enums.ExportLayoutMode;
 import plugins.fmp.multitools.tools.toExcel.exceptions.ExcelExportException;
@@ -56,10 +54,6 @@ import plugins.fmp.multitools.tools.toExcel.utils.SpotExcelTimeline;
  */
 public final class CsvNormalizedSpotExport {
 
-	public enum Mode {
-		SPOTS, SPOTS_WITH_GROUPS, AGGREGATE, AGGREGATE_KYMO, AGGREGATE_ALL
-	}
-
 	private CsvNormalizedSpotExport() {
 	}
 
@@ -67,7 +61,7 @@ public final class CsvNormalizedSpotExport {
 		return resultType == null ? "" : resultType.toString().toLowerCase(Locale.ROOT);
 	}
 
-	/** Kymograph strip series and kymograph aggregates. Fly presence stays on the camera clock. */
+	/** Kymograph strip series. Fly presence stays on the camera clock. */
 	public static boolean isKymoSeries(EnumResults resultType) {
 		if (plugins.fmp.multitools.experiment.spot.SpotLineSampling.isLineMeasure(resultType)) return false;
 		if (resultType == null || resultType == EnumResults.FLY_PIXEL_COUNT) {
@@ -94,15 +88,8 @@ public final class CsvNormalizedSpotExport {
 		return "i" + p.getSpotArrayIndex();
 	}
 
-	public static String buildGroupId(String stimulus, String concentration) {
-		return groupIdPart(stimulus) + "__" + groupIdPart(concentration);
-	}
-
-	private static String groupIdPart(String value) {
-		return value == null ? "" : value.replace("%", "%25").replace("_", "%5F");
-	}
-
-	public static void exportToFolder(Path csvFolder, ResultsOptions options, Mode mode) throws ExcelExportException {
+	public static void exportToFolder(Path csvFolder, ResultsOptions options, boolean includeAggregates)
+			throws ExcelExportException {
 		if (csvFolder == null) {
 			throw new ExcelExportException("CSV folder path is null", "csv_export", "folder");
 		}
@@ -110,30 +97,13 @@ public final class CsvNormalizedSpotExport {
 			throw new ExcelExportException("Export options incomplete", "csv_export", "options");
 		}
 		options.exportLayoutMode = ExportLayoutMode.NORMALIZED;
-		Mode useMode = mode != null ? mode : Mode.SPOTS;
-
-		boolean primary = useMode == Mode.SPOTS || useMode == Mode.SPOTS_WITH_GROUPS;
-		boolean withGroups = useMode == Mode.SPOTS_WITH_GROUPS;
-		boolean allGroups = withGroups || useMode == Mode.AGGREGATE_ALL;
 		List<String> cameraCols = new ArrayList<>();
 		List<String> kymoCols = new ArrayList<>();
-		if (primary) {
-			splitColumns(primaryTypes(options), cameraCols, kymoCols);
-		}
-		boolean groupKymo = useMode == Mode.AGGREGATE_KYMO;
-		EnumResults[] cameraGroups = allGroups ? allCameraAggregateTypes()
-				: primary ? new EnumResults[0] : aggregateTypes(options, useMode);
-		EnumResults[] kymoGroups = allGroups ? aggregateTypes(options, Mode.AGGREGATE_KYMO) : new EnumResults[0];
-		if (!primary && options.spotAggregateMeasures != null) {
-			cameraGroups = selectedAggregateTypes(options, false);
-			kymoGroups = selectedAggregateTypes(options, true);
-			groupKymo = false;
-			allGroups = true;
-		}
+		splitColumns(primaryTypes(options), cameraCols, kymoCols);
 
 		long binStepMs = options.buildExcelStepMs > 0 ? options.buildExcelStepMs : 60000L;
 		boolean writeBin = options.forceCsvBinGrid;
-		Logger.info("CsvNormalizedSpotExport: start -> " + csvFolder + " mode=" + useMode);
+		Logger.info("CsvNormalizedSpotExport: start -> " + csvFolder);
 
 		JComboBoxExperimentLazy expList = options.expList;
 		try {
@@ -153,10 +123,8 @@ public final class CsvNormalizedSpotExport {
 		try (CsvNormalizedExportSupport descriptors = new CsvNormalizedExportSupport(csvFolder, Collections.emptyList(),
 				binStepMs, false);
 				CsvNormalizedSpotExportSupport spots = new CsvNormalizedSpotExportSupport(csvFolder, cameraCols, kymoCols,
-						aggregateColumns(cameraGroups), groupKymo, binStepMs, writeBin);
-				CsvNormalizedSpotExportSupport kymoGroupWriter = allGroups ? new CsvNormalizedSpotExportSupport(
-						csvFolder, Collections.emptyList(), Collections.emptyList(), aggregateColumns(kymoGroups),
-						true, binStepMs, writeBin) : null) {
+						Collections.emptyList(), false, binStepMs, writeBin);
+				CSVPrinter aggregateCsv = includeAggregates ? SpotSecondaryExport.openAggregateCsv(csvFolder) : null) {
 			progress.setLength(Math.max(1, progressLen));
 			int iSeries = 0;
 			for (int index = options.experimentIndexFirst; index <= options.experimentIndexLast; index++) {
@@ -173,14 +141,11 @@ public final class CsvNormalizedSpotExport {
 				}
 				progress.setMessage("CSV export experiment " + (index + 1) + " of " + nbexpts);
 				String charSeries = CellReference.convertNumToColString(iSeries);
-				if (primary) {
-					exportSpots(exp, options, charSeries, descriptors, spots, cameraCols, kymoCols, writeBin);
-				}
-				if (cameraGroups.length > 0) {
-					exportAggregates(exp, options, charSeries, descriptors, spots, spots, cameraGroups, writeBin);
-				}
-				if (kymoGroupWriter != null) {
-					exportAggregates(exp, options, charSeries, descriptors, kymoGroupWriter, spots, kymoGroups, writeBin);
+				exportSpots(exp, options, charSeries, descriptors, spots, cameraCols, kymoCols, writeBin);
+				if (aggregateCsv != null) {
+					String expKey = NormalizedExportSupport.buildExpKey(exp, charSeries);
+					descriptors.ensureDescriptors(exp, charSeries, null, null);
+					SpotSecondaryExport.writeSavedAggregates(exp, options, expKey, aggregateCsv);
 				}
 				if (exp.getSpots() != null) {
 					String expKey = NormalizedExportSupport.buildExpKey(exp, charSeries);
@@ -212,19 +177,6 @@ public final class CsvNormalizedSpotExport {
 				cameraCols.add(columnName(rt));
 			}
 		}
-	}
-
-	private static EnumResults[] aggregateTypes(ResultsOptions options, Mode mode) {
-		if (mode == Mode.AGGREGATE_KYMO) {
-			return new EnumResults[] { EnumResults.AGG_KYMO_HEIGHT_LOSS };
-		}
-		EnumResults rt = options.resultType != null ? options.resultType : EnumResults.AGG_FILTER_DEPLETION;
-		return new EnumResults[] { rt };
-	}
-
-	private static EnumResults[] allCameraAggregateTypes() {
-		return new EnumResults[] { EnumResults.AGG_FILTER_DEPLETION, EnumResults.AGG_COLOR_DEPLETION, EnumResults.AGG_COLOR_PIXEL_SUM,
-				EnumResults.AGG_X_LINE_CONSO, EnumResults.AGG_RIM_LINE_CONSO };
 	}
 
 	private static void exportSpots(Experiment exp, ResultsOptions options, String charSeries,
@@ -365,219 +317,13 @@ public final class CsvNormalizedSpotExport {
 		return spot.getProperties() != null ? spot.getProperties().getColor() : null;
 	}
 
-	static void exportAggregates(Experiment exp, ResultsOptions options, String charSeries,
-			CsvNormalizedExportSupport descriptors, CsvNormalizedSpotExportSupport csv, CsvNormalizedSpotExportSupport groupIds,
-			EnumResults[] types, boolean writeBin)
-			throws IOException {
-		if (exp.getCages() == null || exp.getSpots() == null) {
-			return;
-		}
-		exp.ensureFrameTimeScale();
-		Spots allSpots = exp.getSpots();
-		String expKey = NormalizedExportSupport.buildExpKey(exp, charSeries);
-		long[] cameraTimes = cameraFrameTimes(exp, options);
-		KymoFrameIndexes kymoFrames = new KymoFrameIndexes(cameraTimes, exp.getKymoFirst_ms(),
-				exp.getKymoLast_ms(), exp.getKymoSubsampleFactor());
-		EnumResults saved = options.resultType;
-		boolean savedGrouping = options.spotAggregateByStimulusConc;
-		Map<Integer, Map<String, GroupRows>> groups = new LinkedHashMap<>();
-		try {
-			for (EnumResults rt : types) {
-				options.resultType = rt;
-				options.spotAggregateByStimulusConc = true;
-				exp.getCages().prepareSpotAggregates(exp, options);
-				String col = columnName(rt);
-				for (Cage cage : exp.getCages().getCageList()) {
-					if (cage == null) {
-						continue;
-					}
-					if (options.onlyalive && cage.getProperties().getCageNFlies() < 1) {
-						continue;
-					}
-					if (cage.getSpotList(allSpots).isEmpty()) {
-						continue;
-					}
-					Map<String, GroupRows> cageGroups = groups.computeIfAbsent(cage.getProperties().getCageID(),
-							key -> configuredGroups(cage, allSpots));
-					List<CageSpotAggregateSeries> series = cage.getSpotAggregates().getEntries();
-					if (series == null) {
-						continue;
-					}
-					descriptors.ensureDescriptors(exp, charSeries, cage, null);
-					int cageId = cage.getProperties().getCageID();
-					SpotExcelTimeline.SpotExcelGrid grid = writeBin ? gridFor(exp, options, rt) : null;
-					double scale = allSpots.getScalingFactorToPhysicalUnits(rt);
-					for (CageSpotAggregateSeries s : series) {
-						if (s == null || s.getMeasure() == null || s.getKey() == null) {
-							continue;
-						}
-						String groupId = buildGroupId(s.getKey().stimulus, s.getKey().concentration);
-						GroupRows acc = cageGroups.get(groupId);
-						if (acc == null) {
-							continue;
-						}
-						Clock clock = sampleClock(exp, rt, s.getMeasure().getCount(), cameraTimes);
-						boolean rejected = clock != null && clock.elapsedMs == null;
-						long[] times = clock == null
-								? rawTimes(exp, options, rt, s.getMeasure().getCount(), cameraTimes)
-								: clock.elapsedMs;
-						mergeNativeGroup(acc.raw, col, s, times, clock == null ? null : clock.basis.exportId, options,
-								scale, usesKymoGrid(exp, rt) ? kymoFrames : null);
-						if (writeBin && grid != null && !rejected && grid.getNBins() > 0
-								&& grid.getFrameElapsedMsRelative().length > 0) {
-							mergeBinned(acc.binned, acc.binBasis, col,
-									s.getMeasure().getValuesResampledToExcelGrid(grid), grid, scale,
-									clock == null ? null : clock.basis.exportId);
-						}
-					}
-				}
-			}
-		} finally {
-			options.resultType = saved;
-			options.spotAggregateByStimulusConc = savedGrouping;
-		}
-
-		for (Map<String, GroupRows> cageGroups : groups.values()) {
-			for (GroupRows acc : cageGroups.values()) {
-				groupIds.ensureIdspotGroup(expKey, acc.cageId, acc.groupId, acc.stimulus, acc.concentration, acc.nSpots,
-						acc.volumeCount > 0 ? acc.totalVolume / acc.volumeCount : Double.NaN);
-				for (Map.Entry<Long, NativeRow> row : acc.raw.entrySet()) {
-					csv.writeGroupRow(false, expKey, acc.cageId, acc.groupId, minutesOf(row.getValue().timeMs),
-							row.getValue().frameIndex, row.getValue().timeBasis, row.getValue().values);
-				}
-				if (writeBin) {
-					for (Map.Entry<Long, Map<String, Double>> row : acc.binned.entrySet()) {
-						csv.writeGroupRow(true, expKey, acc.cageId, acc.groupId, minutesOf(row.getKey()),
-								frameIndexAt(acc.raw, row.getKey()), acc.binBasis.get(row.getKey()), row.getValue());
-					}
-				}
-			}
-			if (cageGroups.size() == 2) {
-				List<GroupRows> pair = new ArrayList<>(cageGroups.values());
-				pair.sort(Comparator.comparing((GroupRows group) -> group.stimulus).thenComparing(group -> group.concentration));
-				exportPreference(csv, expKey, pair.get(0), pair.get(1), types);
-			}
-		}
-	}
-
-	private static Map<String, GroupRows> configuredGroups(Cage cage, Spots allSpots) {
-		Map<String, GroupRows> groups = new TreeMap<>();
-		for (Spot spot : cage.getSpotList(allSpots)) {
-			if (spot == null || spot.getProperties() == null) {
-				continue;
-			}
-			SpotProperties props = spot.getProperties();
-			StimulusConcKey key = new StimulusConcKey(props.getStimulus(), props.getConcentration());
-			String groupId = buildGroupId(key.stimulus, key.concentration);
-			GroupRows group = groups.computeIfAbsent(groupId, id -> new GroupRows(cage.getProperties().getCageID(),
-					id, key.stimulus, key.concentration));
-			group.nSpots++;
-			if (Double.isFinite(props.getSpotVolume())) {
-				group.totalVolume += props.getSpotVolume();
-				group.volumeCount++;
-			}
-		}
-		return groups;
-	}
-
-	private static void exportPreference(CsvNormalizedSpotExportSupport csv, String expKey, GroupRows a, GroupRows b,
-			EnumResults[] types) throws IOException {
-		TreeSet<Long> times = new TreeSet<>(a.raw.keySet());
-		times.addAll(b.raw.keySet());
-		for (long time : times) {
-			NativeRow rowA = a.raw.get(time);
-			NativeRow rowB = b.raw.get(time);
-			Integer frame = rowA != null ? rowA.frameIndex : rowB.frameIndex;
-			for (EnumResults type : types) {
-				if (type == EnumResults.AGG_COLOR_PIXEL_SUM) {
-					continue;
-				}
-				String col = columnName(type);
-				double sumA = rowA == null ? Double.NaN : rowA.values.getOrDefault(col, Double.NaN);
-				double sumB = rowB == null ? Double.NaN : rowB.values.getOrDefault(col, Double.NaN);
-				int countA = rowA == null ? 0 : rowA.values.getOrDefault(col + "_n_valid", 0.0).intValue();
-				int countB = rowB == null ? 0 : rowB.values.getOrDefault(col + "_n_valid", 0.0).intValue();
-				if ((rowA != null && rowA.values.containsKey(col + "_n_valid"))
-						|| (rowB != null && rowB.values.containsKey(col + "_n_valid"))) {
-					Long timeMs = rowA != null && rowA.timeMs != null ? rowA.timeMs
-							: rowB != null ? rowB.timeMs : null;
-					String basis = rowA != null && rowA.timeBasis != null ? rowA.timeBasis
-							: rowB != null ? rowB.timeBasis : null;
-					csv.writePreference(expKey, a.cageId, a.groupId, b.groupId, minutesOf(timeMs), frame, basis, col,
-							sumA, sumB, countA, countB);
-				}
-			}
-		}
-	}
-
 	static EnumResults[] primaryTypes(ResultsOptions options) {
 		return XLSExportSpots.spotMeasureTypes(options);
-	}
-
-	static EnumResults[] selectedAggregateTypes(ResultsOptions options, boolean kymo) {
-		return options.spotAggregateMeasures.stream().filter(type -> isKymoSeries(type) == kymo)
-				.toArray(EnumResults[]::new);
-	}
-
-	private static List<String> aggregateColumns(EnumResults[] types) {
-		List<String> columns = new ArrayList<>();
-		for (EnumResults type : types) {
-			String name = columnName(type);
-			columns.add(name);
-			columns.add(name + "_n_valid");
-		}
-		return columns;
-	}
-
-	private static void mergeNativeGroup(Map<Long, NativeRow> byTime, String col, CageSpotAggregateSeries series,
-			long[] times, String timeBasis, ResultsOptions options, double scale, KymoFrameIndexes kymoFrames) {
-		SpotMeasure measure = series.getMeasure();
-		if (measure == null) {
-			return;
-		}
-		int count = measure.getCount();
-		boolean rejected = times == null;
-		if (!rejected && times.length == 0) {
-			return;
-		}
-		int n = rejected ? count : Math.min(count, times.length);
-		String basis = timeBasis;
-		for (int i = 0; i < n; i++) {
-			Long timeMs = rejected ? null : times[i];
-			if (timeMs != null && !inWindow(timeMs, options)) {
-				continue;
-			}
-			Integer frameIndex = kymoFrames == null ? Integer.valueOf(i) : kymoFrames.at(i, count);
-			long key = timeMs != null ? timeMs : Long.MIN_VALUE + i;
-			NativeRow row = byTime.computeIfAbsent(key, k -> new NativeRow());
-			double v = measure.getValueAt(i);
-			if (Double.isFinite(v)) {
-				row.put(frameIndex, timeMs, basis, col, v * scale);
-			}
-			row.put(frameIndex, timeMs, basis, col + "_n_valid", series.getValidCount(i));
-		}
 	}
 
 	private static Integer frameIndexAt(Map<Long, NativeRow> byTime, long timeMs) {
 		NativeRow row = byTime.get(timeMs);
 		return row == null ? null : row.frameIndex;
-	}
-
-	private static void mergeBinned(Map<Long, Map<String, Double>> byTime, Map<Long, String> basisByTime, String col,
-			List<Double> values, SpotExcelTimeline.SpotExcelGrid grid, double scale, String timeBasis) {
-		if (values == null || grid == null) {
-			return;
-		}
-		int n = Math.min(values.size(), grid.getNBins());
-		for (int k = 0; k < n; k++) {
-			Double v = values.get(k);
-			if (v == null || !Double.isFinite(v)) {
-				continue;
-			}
-			long tMs = grid.getHeaderElapsedMs(k);
-			byTime.computeIfAbsent(tMs, key -> new LinkedHashMap<>()).put(col, v * scale);
-			basisByTime.putIfAbsent(tMs, timeBasis);
-		}
 	}
 
 	private static double[] excelSpotValues(Experiment exp, ResultsOptions options, Cage cage, Spot spot,
@@ -735,23 +481,4 @@ public final class CsvNormalizedSpotExport {
 		}
 	}
 
-	private static final class GroupRows {
-		final int cageId;
-		final String groupId;
-		final String stimulus;
-		final String concentration;
-		int nSpots;
-		double totalVolume;
-		int volumeCount;
-		final Map<Long, NativeRow> raw = new TreeMap<>();
-		final Map<Long, Map<String, Double>> binned = new TreeMap<>();
-		final Map<Long, String> binBasis = new TreeMap<>();
-
-		GroupRows(int cageId, String groupId, String stimulus, String concentration) {
-			this.cageId = cageId;
-			this.groupId = groupId;
-			this.stimulus = stimulus;
-			this.concentration = concentration;
-		}
-	}
 }

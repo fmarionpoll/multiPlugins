@@ -250,9 +250,6 @@ timestamps. Synthetic strips verify that original fly-contaminated measurements
 survive separately from the masked or filled values, including trial persistence.
 Biological validation and visual checks of the new UI remain later steps.
 
-The wider existing suites also expose unrelated failures in untouched code:
-`CsvNormalizedSpotExportTest.aggregateRenamesPreserveExportIdentifiers` expects
-`AGG_RIM` where the current enum supplies `AGG_RIM_LINE_CONSO`.
 The former collection-chart selection-order failure is resolved by deterministic
 spot selection in the acquisition-only chart UI. Some capillary/export tests time out while Java
 initializes Windows registry preferences in the restricted execution environment.

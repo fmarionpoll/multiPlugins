@@ -120,7 +120,7 @@ public final class KymoSpotChartSupport {
 		if (resultType.isPersistedKymographSpotMeasure()) {
 			return resultType;
 		}
-		if (resultType == EnumResults.AGG_X_LINE_CONSO || resultType == EnumResults.AGG_RIM_LINE_CONSO
+		if (resultType == EnumResults.AGG_LINE_X_DEPLETION || resultType == EnumResults.AGG_LINE_RIM_DEPLETION
 				|| resultType == EnumResults.AGG_KYMO_HEIGHT_LOSS) {
 			return CageKymoGreenHeightAggregation.sourceOf(resultType);
 		}
@@ -220,8 +220,8 @@ public final class KymoSpotChartSupport {
 			return dataset;
 		}
 		EnumResults rt = options.resultType;
-		if (rt == EnumResults.AGG_KYMO_HEIGHT_LOSS || rt == EnumResults.AGG_X_LINE_CONSO
-				|| rt == EnumResults.AGG_RIM_LINE_CONSO) {
+		if (rt == EnumResults.AGG_KYMO_HEIGHT_LOSS || rt == EnumResults.AGG_LINE_X_DEPLETION
+				|| rt == EnumResults.AGG_LINE_RIM_DEPLETION) {
 			addConsoAggregates(exp, cage, spots, options, dataset, rt);
 			ChartCageBuild.updateGlobalExtremaFromDataset(dataset);
 			return dataset;

@@ -36,44 +36,6 @@ public class CsvNormalizedSpotExportTest {
 	public static final InMemoryImageRule imageMemory = new InMemoryImageRule();
 
 	@Test(timeout = 10000)
-	public void nativeKymoExportComputesSumsAndUsesOnlyExactlyTwoConfiguredCategories() throws Exception {
-		Path folder = Files.createTempDirectory("spot-group-export");
-		Experiment exp = new Experiment() {
-			@Override public String getKymosBinFullDirectory() { return folder.toString(); }
-		};
-		exp.setResultsDirectory(folder.toString());
-		exp.setKymoBin_ms(60000);
-		addCage(exp, 2);
-		addCage(exp, 3);
-		addSpot(exp, 2, "A", 0.75, Double.NaN);
-		addSpot(exp, 2, "A", 0.75, 0.75);
-		addSpot(exp, 2, "B", 0.75, 0.75);
-		addSpot(exp, 3, "A", 0.75);
-		addSpot(exp, 3, "B", 0.75);
-		addSpot(exp, 3, "C");
-		EnumResults measure = EnumResults.AGG_KYMO_HEIGHT_LOSS;
-		String column = CsvNormalizedSpotExport.columnName(measure);
-		try (CsvNormalizedExportSupport descriptors = new CsvNormalizedExportSupport(folder,
-				Collections.emptyList(), 60000, false);
-				CsvNormalizedSpotExportSupport csv = new CsvNormalizedSpotExportSupport(folder,
-						Collections.emptyList(), Collections.emptyList(), Arrays.asList(column, column + "_n_valid"),
-						true, 60000, false)) {
-			CsvNormalizedSpotExport.exportAggregates(exp, new ResultsOptions(), "A", descriptors, csv, csv,
-					new EnumResults[] { measure }, false);
-		}
-		String groups = read(folder.resolve("idspotgroup.csv"));
-		assertTrue(groups.contains(",2,A__1,A,1,2,"));
-		assertTrue(groups.contains(",3,C__1,C,1,1,"));
-		String sums = read(folder.resolve("measure_spotgroup_kymo_raw.csv"));
-		assertTrue(sums.contains(",2,A__1,0.0,,nominal_bin,0.5,2.0"));
-		assertTrue(sums.contains(",2,A__1,1.0,,nominal_bin,0.25,1.0"));
-		String pi = read(folder.resolve("measure_spotgroup_kymo_pi_raw.csv"));
-		assertTrue(pi.contains(",2,A__1,B__1,0.0,,nominal_bin,agg_greenheight_conso,0.5,0.25,2,1,0.3333333333333333,0.0"));
-		assertTrue(pi.contains(",2,A__1,B__1,1.0,,nominal_bin,agg_greenheight_conso,0.25,0.25,1,1,0.0,0.0"));
-		assertFalse(pi.contains(",3,A__1,B__1"));
-	}
-
-	@Test(timeout = 10000)
 	public void savedDetectionSettingsRetainIdentityAndParameters() throws Exception {
 		Experiment exp = new Experiment();
 		exp.setResultsDirectory(Files.createTempDirectory("spot-detection").toString());
@@ -89,21 +51,6 @@ public class CsvNormalizedSpotExportTest {
 		assertTrue(SpotDetectionProvenance.load(exp, SpotDetectionProvenance.Family.COLOR).isEmpty());
 	}
 
-	private static void addCage(Experiment exp, int cageId) {
-		Cage cage = new Cage();
-		cage.getProperties().setCageID(cageId);
-		exp.getCages().getCageList().add(cage);
-	}
-
-	private static void addSpot(Experiment exp, int cageId, String compound, double... ratios) {
-		Spot spot = new Spot();
-		spot.getProperties().setCageID(cageId);
-		spot.getProperties().setStimulus(compound);
-		spot.getProperties().setConcentration("1");
-		spot.getGreenMaskHeightToPeakRatio().setValues(ratios);
-		exp.getSpots().addSpot(spot);
-	}
-
 	@Test(timeout = 10000)
 	public void preferenceUsesTotalOrPerContributorAndLeavesMissingResultsBlank() throws Exception {
 		assertEquals(1.0 / 3.0,
@@ -114,8 +61,8 @@ public class CsvNormalizedSpotExportTest {
 		Path folder = Files.createTempDirectory("spot-preference");
 		try (CsvNormalizedSpotExportSupport csv = new CsvNormalizedSpotExportSupport(folder, Collections.emptyList(),
 				Collections.emptyList(), Collections.emptyList(), false, 60000, false)) {
-			csv.writePreference("expA", 2, "A__1", "B__1", 0.0, 0, null, "agg_sumclean", 0.4, 0.2, 2, 1);
-			csv.writePreference("expA", 2, "A__1", "B__1", 1.0, 1, null, "agg_sumclean", 0.4, Double.NaN, 2, 0);
+			csv.writePreference("expA", 2, "A__1", "B__1", 0.0, 0, null, "agg_filter_depletion", 0.4, 0.2, 2, 1);
+			csv.writePreference("expA", 2, "A__1", "B__1", 1.0, 1, null, "agg_filter_depletion", 0.4, Double.NaN, 2, 0);
 			java.util.Properties settings = new java.util.Properties();
 			settings.setProperty("run_id", "run1");
 			settings.setProperty("parameter.bin_ms", "60000");
@@ -123,28 +70,28 @@ public class CsvNormalizedSpotExportTest {
 			csv.writeDetectionSettings("expA", "kymograph_strip", new java.util.Properties());
 		}
 		String preferences = read(folder.resolve("measure_spotgroup_pi_raw.csv"));
-		assertTrue(preferences.contains("expA,2,A__1,B__1,0.0,0,agg_sumclean,0.4,0.2,2,1,"));
-		assertTrue(preferences.contains("expA,2,A__1,B__1,1.0,1,agg_sumclean,0.4,,2,0,,"));
+		assertTrue(preferences.contains("expA,2,A__1,B__1,0.0,0,agg_filter_depletion,0.4,0.2,2,1,"));
+		assertTrue(preferences.contains("expA,2,A__1,B__1,1.0,1,agg_filter_depletion,0.4,,2,0,,"));
 		assertTrue(read(folder.resolve("detection_runs.csv")).contains("expA,kymograph_strip,,,,unavailable"));
 		assertTrue(read(folder.resolve("detection_parameters.csv")).contains("expA,run1,bin_ms,60000,ms"));
 	}
 
 	@Test(timeout = 10000)
-	public void aggregateRenamesPreserveExportIdentifiers() {
-		assertAggregateIdentifier(EnumResults.AGG_FILTER_DEPLETION, "AGG_SUMCLEAN");
-		assertAggregateIdentifier(EnumResults.AGG_COLOR_DEPLETION, "AGG_SUMCLEAN_COLOR");
-		assertAggregateIdentifier(EnumResults.AGG_COLOR_PIXEL_SUM, "AGG_AREA_COUNT_COLOR");
-		assertAggregateIdentifier(EnumResults.AGG_KYMO_HEIGHT_LOSS, "AGG_GREENHEIGHT_CONSO");
-		assertEquals("agg_x_line_conso", CsvNormalizedSpotExport.columnName(EnumResults.AGG_X_LINE_CONSO));
+	public void computedMeasuresUseCurrentLabelsAndPrimaryLineKeysStayReadable() {
+		assertAggregateIdentifier(EnumResults.AGG_FILTER_DEPLETION, "AGG_FILTER_DEPLETION");
+		assertAggregateIdentifier(EnumResults.AGG_COLOR_DEPLETION, "AGG_COLOR_DEPLETION");
+		assertAggregateIdentifier(EnumResults.AGG_COLOR_PIXEL_SUM, "AGG_COLOR_PIXEL_SUM");
+		assertAggregateIdentifier(EnumResults.AGG_KYMO_HEIGHT_LOSS, "AGG_KYMO_HEIGHT_LOSS");
+		assertEquals("agg_line_x_depletion", CsvNormalizedSpotExport.columnName(EnumResults.AGG_LINE_X_DEPLETION));
 		assertEquals("x_line_ratio", CsvNormalizedSpotExport.columnName(EnumResults.X_LINE_RATIO));
 		assertEquals("rim_line_ratio", CsvNormalizedSpotExport.columnName(EnumResults.RIM_LINE_RATIO));
-		assertEquals("AGG_LINE_CONSO", EnumResults.AGG_X_LINE_CONSO.toPersistenceKey());
+		assertEquals("AGG_LINE_CONSO", EnumResults.AGG_LINE_X_DEPLETION.toPersistenceKey());
 		assertEquals("KYMO_LINE_RATIO", EnumResults.X_LINE_RATIO.toPersistenceKey());
-		assertEquals(EnumResults.AGG_X_LINE_CONSO, EnumResults.findByPersistenceKey("AGG_LINE_CONSO"));
+		assertEquals(EnumResults.AGG_LINE_X_DEPLETION, EnumResults.findByPersistenceKey("AGG_LINE_CONSO"));
 		assertEquals(EnumResults.X_LINE_RATIO, EnumResults.findByPersistenceKey("KYMO_LINE_RATIO"));
-		assertEquals(EnumResults.AGG_X_LINE_CONSO, EnumResults.findByText("AGG_LINE_CONSO"));
+		assertEquals(EnumResults.AGG_LINE_X_DEPLETION, EnumResults.findByText("AGG_LINE_CONSO"));
 		assertEquals(EnumResults.X_LINE_RATIO, EnumResults.findByText("KYMO_LINE_RATIO"));
-		assertAggregateIdentifier(EnumResults.AGG_RIM_LINE_CONSO, "AGG_RIM");
+		assertAggregateIdentifier(EnumResults.AGG_LINE_RIM_DEPLETION, "AGG_LINE_RIM_DEPLETION");
 		assertAggregateIdentifier(EnumResults.CAGE_GREY_MEDIAN, "AGG_MEDIANREF");
 	}
 
@@ -203,7 +150,7 @@ public class CsvNormalizedSpotExportTest {
 	public void spotFilesUseExperimentCageAndSpotKeys() throws Exception {
 		Path folder = Files.createTempDirectory("spot-csv");
 		try (CsvNormalizedSpotExportSupport csv = new CsvNormalizedSpotExportSupport(folder, Arrays.asList("area_sum"),
-				Arrays.asList("kymo_fract"), Arrays.asList("agg_sumclean"), false, 60000L, true)) {
+				Arrays.asList("kymo_fract"), Arrays.asList("agg_filter_depletion"), false, 60000L, true)) {
 			csv.ensureIdspot("expA", 2, "r0c1", "spot", 0, 1, 0.5, 12, "quinine", "10mM", "green", 1, "0");
 			Map<String, Double> row = new LinkedHashMap<>();
 			row.put("area_sum", 3.5);
@@ -213,7 +160,7 @@ public class CsvNormalizedSpotExportTest {
 			Map<String, Double> empty = new LinkedHashMap<>();
 			empty.put("area_sum", Double.NaN);
 			csv.writeSpotRow(false, false, "expA", 2, "r0c1", 2.0, 5, null, empty);
-			Map<String, Double> group = Collections.singletonMap("agg_sumclean", 3.5);
+			Map<String, Double> group = Collections.singletonMap("agg_filter_depletion", 3.5);
 			csv.writeGroupRow(false, "expA", 2, "quinine__10mM", 1.0, 4, null, group);
 			csv.writeGroupRow(true, "expA", 2, "quinine__10mM", 2.0, null, null, group);
 		}
@@ -369,8 +316,5 @@ public class CsvNormalizedSpotExportTest {
 		assertEquals(12L * 600000L, grid.getHeaderElapsedMs(12));
 	}
 
-	@Test(timeout = 10000)
-	public void groupIdJoinsStimulusAndConcentration() {
-		assertEquals("quinine__10mM", CsvNormalizedSpotExport.buildGroupId("quinine", "10mM"));
-	}
+
 }

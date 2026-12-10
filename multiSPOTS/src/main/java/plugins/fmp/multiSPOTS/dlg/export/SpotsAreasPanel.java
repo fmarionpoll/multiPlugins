@@ -27,7 +27,7 @@ public class SpotsAreasPanel extends JPanel {
 			EnumResults.KYMO_ROW_FRACTION_CHANGE, EnumResults.KYMO_GREEN_HEIGHT, EnumResults.KYMO_GREEN_HEIGHT_RATIO };
 
 	private final JButton exportToXLSButton2 = new JButton("save");
-	private final JCheckBox includeGroupsCheckBox = new JCheckBox("Include group SUM, PI and PInorm (CSV)", false);
+	private final JCheckBox includeGroupsCheckBox = new JCheckBox("Include saved aggregates (CSV)", false);
 	private final JCheckBox t0CheckBox = new JCheckBox("(max-t)/max", true);
 	private final JCheckBox discardNoFlyCageCheckBox = new JCheckBox("discard cages with no fly", true);
 	private MeasureList frameMeasuresList;
@@ -46,7 +46,7 @@ public class SpotsAreasPanel extends JPanel {
 		add(measures, BorderLayout.CENTER);
 
 		includeGroupsCheckBox
-				.setToolTipText("Include camera and kymograph group results in the normalized CSV package.");
+				.setToolTipText("Include the saved consumption aggregates in the normalized CSV package.");
 
 		JPanel options = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
 		options.setBorder(BorderFactory.createTitledBorder("Options"));

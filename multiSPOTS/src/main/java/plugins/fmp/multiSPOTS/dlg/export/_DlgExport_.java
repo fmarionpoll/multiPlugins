@@ -11,6 +11,7 @@ import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
@@ -26,8 +27,8 @@ import plugins.fmp.multitools.tools.JComponents.Dialog;
 import plugins.fmp.multitools.tools.JComponents.SelectedTabHeightPane;
 import plugins.fmp.multitools.tools.JComponents.exceptions.FileDialogException;
 import plugins.fmp.multitools.tools.results.ResultsOptions;
+import plugins.fmp.multitools.tools.toExcel.SpotSecondaryExport;
 import plugins.fmp.multitools.tools.toExcel.XLSExportMeasuresFromSpot;
-import plugins.fmp.multitools.tools.toExcel.XLSExportMeasuresFromSpotAggregatedByStimulusConc;
 import plugins.fmp.multitools.tools.toExcel.csv.CsvNormalizedExportSupport;
 import plugins.fmp.multitools.tools.toExcel.csv.CsvNormalizedSpotExport;
 import plugins.fmp.multitools.tools.toExcel.enums.ExportLayoutMode;
@@ -60,17 +61,15 @@ public class _DlgExport_ extends JPanel implements PropertyChangeListener {
 
 		excelOptionsPanel.init(capLayout);
 		tabsPane.addTab("Common options", null, excelOptionsPanel, "Define common options");
-		excelOptionsPanel.addPropertyChangeListener(this);
 
 		spotsAreasPanel.init(capLayout);
 		tabsPane.addTab("Spots", null, spotsAreasPanel, "Export measures made on spots to file");
 		spotsAreasPanel.addPropertyChangeListener(this);
 
-		aggregatedSpotsAreasPanel.init(capLayout);
+		aggregatedSpotsAreasPanel.init();
 		tabsPane.addTab("Aggregated spots", null, aggregatedSpotsAreasPanel,
-				"Export total estimated depletion by compound and concentration within each cage");
+				"Export saved consumption fractions and aggregates");
 		aggregatedSpotsAreasPanel.addPropertyChangeListener(this);
-		aggregatedSpotsAreasPanel.setCsvMode(excelOptionsPanel.isExportLayoutNormalized());
 
 		transferResultsPanel = new TransferResultsPanel(parent0.expListComboLazy, new TransferResultsHost() {
 			@Override
@@ -122,23 +121,19 @@ public class _DlgExport_ extends JPanel implements PropertyChangeListener {
 
 	@Override
 	public void propertyChange(PropertyChangeEvent evt) {
-		if (evt.getPropertyName().equals("EXPORT_LAYOUT_CHANGED")) {
-			aggregatedSpotsAreasPanel.setCsvMode(excelOptionsPanel.isExportLayoutNormalized());
-			return;
-		}
 		Experiment exp = (Experiment) parent0.expListComboLazy.getSelectedItem();
 		if (exp == null)
 			return;
 
 		if (evt.getPropertyName().equals("EXPORT_AGGREGATED_SPOTSMEASURES")) {
-			startExport(exp, "_spots_aggregate.xlsx", "measure_spotgroups", CsvNormalizedSpotExport.Mode.AGGREGATE_ALL);
+			startExport(exp, "_spots_aggregate.xlsx", "measure_spot_consumption", true);
 		} else if (evt.getPropertyName().equals("EXPORT_SPOTSMEASURES")) {
-			startExport(exp, "_spotsareas.xlsx", "measure_spots", CsvNormalizedSpotExport.Mode.SPOTS);
+			startExport(exp, "_spotsareas.xlsx", "measure_spots", false);
 		}
 	}
 
 	private void startExport(Experiment exp, String xlsxPattern, String csvDescriptor,
-			CsvNormalizedSpotExport.Mode mode) {
+			boolean secondary) {
 		boolean csv = excelOptionsPanel.isExportLayoutNormalized();
 		String file = csv ? defineCsvFolderName(exp, csvDescriptor) : defineXlsFileName(exp, xlsxPattern);
 		if (file == null) {
@@ -146,41 +141,38 @@ public class _DlgExport_ extends JPanel implements PropertyChangeListener {
 		}
 		updateParametersCurrentExperiment(exp);
 		// Snapshot Swing controls before dispatching the export to a background thread.
-		ResultsOptions o = optionsFor(mode, exp);
-		CsvNormalizedSpotExport.Mode csvMode = mode == CsvNormalizedSpotExport.Mode.SPOTS
-				&& spotsAreasPanel.includeGroups() ? CsvNormalizedSpotExport.Mode.SPOTS_WITH_GROUPS : mode;
+		ResultsOptions o = secondary ? getAggregatedSpotsOptions(exp) : getSpotsOptions(exp);
+		boolean fractions = secondary && aggregatedSpotsAreasPanel.includeFractions();
+		boolean aggregates = secondary ? aggregatedSpotsAreasPanel.includeAggregates() : spotsAreasPanel.includeGroups();
 		ThreadUtil.bgRun(new Runnable() {
 			@Override
 			public void run() {
 				try {
 					if (o.exportLayoutMode == ExportLayoutMode.NORMALIZED) {
 						Path folder = CsvNormalizedExportSupport.resolveCsvFolder(file);
-						CsvNormalizedSpotExport.exportToFolder(folder, o, csvMode);
-					} else if (mode == CsvNormalizedSpotExport.Mode.SPOTS) {
-						new XLSExportMeasuresFromSpot().exportToFile(file, o);
+						if (secondary) {
+							SpotSecondaryExport.exportCsv(folder, o, fractions, aggregates);
+						} else {
+							CsvNormalizedSpotExport.exportToFolder(folder, o, aggregates);
+						}
+					} else if (secondary) {
+						SpotSecondaryExport.exportExcel(Paths.get(file), o, fractions, aggregates);
 					} else {
-						new XLSExportMeasuresFromSpotAggregatedByStimulusConc().exportToFile(file, o);
+						new XLSExportMeasuresFromSpot().exportToFile(file, o);
 					}
 				} catch (ExcelExportException e) {
-					e.printStackTrace();
+					SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(_DlgExport_.this,
+							e.getMessage(), "Export failed", JOptionPane.ERROR_MESSAGE));
 				}
 			}
 		});
 	}
 
-	private ResultsOptions optionsFor(CsvNormalizedSpotExport.Mode mode, Experiment exp) {
-		if (mode == CsvNormalizedSpotExport.Mode.AGGREGATE || mode == CsvNormalizedSpotExport.Mode.AGGREGATE_ALL) {
-			return getAggregatedSpotsOptions(exp);
-		}
-		return getSpotsOptions(exp);
-	}
-
 	private static final DateTimeFormatter EXPORT_STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss");
 
 	private String defineCsvFolderName(Experiment exp, String csvDescriptor) {
-		String filename0 = exp.getSeqCamData().getFileNameFromImageList(0);
-		Path directory = Paths.get(filename0).getParent();
-		String parentDir = directory.getParent() != null ? directory.getParent().toString() : directory.toString();
+		Path directory = getExportSourceDirectory(exp);
+		String parentDir = getExportParentDirectory(directory).toString();
 		String tentativeName = LocalDateTime.now().format(EXPORT_STAMP) + "_" + csvDescriptor;
 		try {
 			return Dialog.saveDirectoryAs(tentativeName, parentDir);
@@ -191,17 +183,32 @@ public class _DlgExport_ extends JPanel implements PropertyChangeListener {
 	}
 
 	private String defineXlsFileName(Experiment exp, String pattern) {
-		String filename0 = exp.getSeqCamData().getFileNameFromImageList(0);
-		Path directory = Paths.get(filename0).getParent();
-		Path subpath = directory.getName(directory.getNameCount() - 1);
-		String tentativeName = subpath.toString() + pattern;
+		Path directory = getExportSourceDirectory(exp);
+		Path folderName = directory.getFileName();
+		String tentativeName = (folderName == null ? "export" : folderName.toString()) + pattern;
 		try {
-			return Dialog.saveFileAs(tentativeName, directory.getParent().toString(), "xlsx");
+			return Dialog.saveFileAs(tentativeName, getExportParentDirectory(directory).toString(), "xlsx");
 		} catch (FileDialogException e) {
 			// TODO Auto-generated catch block
 			e.printStackTrace();
 			return null;
 		}
+	}
+
+	private Path getExportSourceDirectory(Experiment exp) {
+		String image = exp.getSeqCamData() == null ? null : exp.getSeqCamData().getFileNameFromImageList(0);
+		if (image != null) {
+			Path directory = Paths.get(image).toAbsolutePath().getParent();
+			if (directory != null) {
+				return directory;
+			}
+		}
+		String results = exp.getResultsDirectory();
+		return Paths.get(results == null ? "." : results).toAbsolutePath().normalize();
+	}
+
+	private Path getExportParentDirectory(Path directory) {
+		return directory.getParent() == null ? directory : directory.getParent();
 	}
 
 	private void updateParametersCurrentExperiment(Experiment exp) {
@@ -216,8 +223,6 @@ public class _DlgExport_ extends JPanel implements PropertyChangeListener {
 			resultsOptions.relativeToMaximum = false;
 		resultsOptions.spotAggregateByStimulusConc = false;
 		resultsOptions.resultType = null;
-		aggregatedSpotsAreasPanel.applyBaselineTo(resultsOptions);
-
 		getCommonOptions(resultsOptions, exp);
 
 		return resultsOptions;

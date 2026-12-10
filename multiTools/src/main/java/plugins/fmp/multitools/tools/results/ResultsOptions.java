@@ -35,8 +35,6 @@ public class ResultsOptions {
 	 * of cages × spots.
 	 */
 	public boolean spotAggregateByStimulusConc = false;
-	/** Explicit aggregate selection; null keeps legacy export defaults, empty exports none. */
-	public List<EnumResults> spotAggregateMeasures = null;
 
 	/**
 	 * Baseline window length (minutes) used to compute per-spot max reference.
@@ -217,8 +215,6 @@ public class ResultsOptions {
 		this.spotSumNoFly = resultsOptions.spotSumNoFly;
 		this.spotSumClean = resultsOptions.spotSumClean;
 		this.spotAggregateByStimulusConc = resultsOptions.spotAggregateByStimulusConc;
-		this.spotAggregateMeasures = resultsOptions.spotAggregateMeasures == null ? null
-				: new ArrayList<>(resultsOptions.spotAggregateMeasures);
 		this.spotAreaCountColor = resultsOptions.spotAreaCountColor;
 		this.spotGreySumColor = resultsOptions.spotGreySumColor;
 		this.spotGreySumCleanColor = resultsOptions.spotGreySumCleanColor;

@@ -467,8 +467,8 @@ public class ComboBoxUIControlsFactory implements ChartUIControlsFactory {
 		case RIM_LINE_FRACTION:
 		case RIM_LINE_RATIO:
 		case AGG_KYMO_HEIGHT_LOSS:
-		case AGG_X_LINE_CONSO:
-		case AGG_RIM_LINE_CONSO:
+		case AGG_LINE_X_DEPLETION:
+		case AGG_LINE_RIM_DEPLETION:
 			return true;
 		default:
 			return false;
@@ -486,7 +486,7 @@ public class ComboBoxUIControlsFactory implements ChartUIControlsFactory {
 		EnumResults rt = opts != null ? opts.resultType : null;
 		if (rt == EnumResults.AGG_FILTER_DEPLETION || rt == EnumResults.AGG_COLOR_DEPLETION || rt == EnumResults.AGG_COLOR_PIXEL_SUM
 				|| rt == EnumResults.CAGE_GREY_MEDIAN || rt == EnumResults.AGG_KYMO_HEIGHT_LOSS
-				|| rt == EnumResults.AGG_X_LINE_CONSO || rt == EnumResults.AGG_RIM_LINE_CONSO) {
+				|| rt == EnumResults.AGG_LINE_X_DEPLETION || rt == EnumResults.AGG_LINE_RIM_DEPLETION) {
 			if (dataset != null && dataset.getSeriesCount() > 0) {
 				List<String> seen = new ArrayList<>();
 				int palette = 0;

@@ -81,20 +81,20 @@ public final class CageKymoGreenHeightAggregation {
 	}
 
 	public static List<SumSeries> sumsFor(List<Spot> spots, int nBins, EnumResults aggregateType) {
-		if (aggregateType == EnumResults.AGG_X_LINE_CONSO) {
+		if (aggregateType == EnumResults.AGG_LINE_X_DEPLETION) {
 			return buildSumConsoByStimulusConcFromLineRatios(spots, nBins);
 		}
-		if (aggregateType == EnumResults.AGG_RIM_LINE_CONSO) {
+		if (aggregateType == EnumResults.AGG_LINE_RIM_DEPLETION) {
 			return buildSumConsoByStimulusConcFromRimRatios(spots, nBins);
 		}
 		return buildSumConsoByStimulusConcFromSpots(spots, nBins);
 	}
 
 	public static EnumResults sourceOf(EnumResults aggregateType) {
-		if (aggregateType == EnumResults.AGG_X_LINE_CONSO) {
+		if (aggregateType == EnumResults.AGG_LINE_X_DEPLETION) {
 			return EnumResults.X_LINE_RATIO;
 		}
-		if (aggregateType == EnumResults.AGG_RIM_LINE_CONSO) {
+		if (aggregateType == EnumResults.AGG_LINE_RIM_DEPLETION) {
 			return EnumResults.RIM_LINE_RATIO;
 		}
 		return EnumResults.KYMO_GREEN_HEIGHT_RATIO;

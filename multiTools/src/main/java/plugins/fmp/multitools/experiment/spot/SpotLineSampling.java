@@ -17,8 +17,8 @@ public final class SpotLineSampling {
     }
 
     public static EnumResults source(EnumResults type) {
-        if (type == EnumResults.AGG_X_LINE_CONSO) return EnumResults.X_LINE_RATIO;
-        if (type == EnumResults.AGG_RIM_LINE_CONSO) return EnumResults.RIM_LINE_RATIO;
+        if (type == EnumResults.AGG_LINE_X_DEPLETION) return EnumResults.X_LINE_RATIO;
+        if (type == EnumResults.AGG_LINE_RIM_DEPLETION) return EnumResults.RIM_LINE_RATIO;
         return type;
     }
 

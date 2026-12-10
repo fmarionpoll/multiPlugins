@@ -365,8 +365,8 @@ public class ChartCagesCombinedFrame {
 		case RIM_LINE_FRACTION:
 		case RIM_LINE_RATIO:
 		case AGG_KYMO_HEIGHT_LOSS:
-		case AGG_X_LINE_CONSO:
-		case AGG_RIM_LINE_CONSO:
+		case AGG_LINE_X_DEPLETION:
+		case AGG_LINE_RIM_DEPLETION:
 			return true;
 		default:
 			return false;

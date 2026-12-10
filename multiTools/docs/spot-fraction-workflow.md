@@ -99,6 +99,21 @@ versions are not overwritten. Changed inputs or policy invalidate prior approval
 New decisions belong only to the common secondary snapshot: images, primary
 measurements, acquisition flags and spot descriptions are never written by this workflow.
 
+## Export
+
+After saving the calculation, open **Export > Aggregated spots** and select
+**fractions**, **aggregates**, or both. CSV writes
+`measure_spot_fraction_raw.csv` and `measure_spotgroup_aggregate_raw.csv` for the
+selected measures. Excel uses sheets named **fractions** and **aggregates**.
+Both formats use one row per saved sample time, in elapsed minutes. A fixed
+export time range filters these rows. Bin size and transposition do not apply.
+
+Fractions are identified by spot. Aggregates are identified by cage, stimulus
+and concentration, and report consumption in spot equivalents. An unknown
+fraction or incomplete group sum is blank. The bounds and aggregate unresolved
+count are still exported. The **Spots** tab can also include the same saved
+aggregates when exporting primary measurements to CSV.
+
 ## First-iteration limits and verification
 
 Blue/cyan spatial evidence requires RGB8 images and a detectable initial footprint.
