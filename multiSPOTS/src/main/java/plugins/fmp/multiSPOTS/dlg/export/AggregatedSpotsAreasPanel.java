@@ -20,15 +20,15 @@ public class AggregatedSpotsAreasPanel extends JPanel {
 	void init() {
 		setLayout(new BorderLayout(8, 0));
 		JPanel options = new JPanel(new FlowLayout(FlowLayout.LEFT));
-		fractions.setToolTipText("Export the saved fraction consumed and its bounds for each included spot.");
-		aggregates.setToolTipText("Export the saved consumption sums and bounds by cage, stimulus and concentration.");
+		fractions.setToolTipText("Export the saved fraction consumed for each included spot.");
+		aggregates.setToolTipText("Export the saved consumption sums by cage, stimulus and concentration.");
 		options.add(fractions);
 		options.add(aggregates);
 		options.add(discardNoFlyCage);
 		add(options, BorderLayout.CENTER);
 
 		JButton save = new JButton("save");
-		save.setToolTipText("Export the saved calculation at its original sample times.");
+		save.setToolTipText("Export the saved calculation using the selected format and time range.");
 		fractions.addItemListener(e -> save.setEnabled(fractions.isSelected() || aggregates.isSelected()));
 		aggregates.addItemListener(e -> save.setEnabled(fractions.isSelected() || aggregates.isSelected()));
 		save.addActionListener(e -> firePropertyChange("EXPORT_AGGREGATED_SPOTSMEASURES", false, true));

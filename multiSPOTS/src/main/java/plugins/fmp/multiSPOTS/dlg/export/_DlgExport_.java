@@ -126,7 +126,7 @@ public class _DlgExport_ extends JPanel implements PropertyChangeListener {
 			return;
 
 		if (evt.getPropertyName().equals("EXPORT_AGGREGATED_SPOTSMEASURES")) {
-			startExport(exp, "_spots_aggregate.xlsx", "measure_spot_consumption", true);
+			startExport(exp, "_spots_aggregate.xlsx", "measure_spotgroups", true);
 		} else if (evt.getPropertyName().equals("EXPORT_SPOTSMEASURES")) {
 			startExport(exp, "_spotsareas.xlsx", "measure_spots", false);
 		}

@@ -111,7 +111,7 @@ public final class CsvNormalizedSpotExportSupport implements AutoCloseable {
 	}
 
 	public void writeSpotRow(boolean kymo, boolean bin, String expKey, int cageId, String spotId, Double tMinutes,
-			Integer frameIndex, String timeBasis, Map<String, Double> values) throws IOException {
+			Integer frameIndex, String timeBasis, Map<String, ?> values) throws IOException {
 		List<String> cols = kymo ? kymoColumns : cameraColumns;
 		if (cols.isEmpty() || (bin && !writeBinFiles)) {
 			return;
@@ -123,7 +123,7 @@ public final class CsvNormalizedSpotExportSupport implements AutoCloseable {
 	}
 
 	public void writeGroupRow(boolean bin, String expKey, int cageId, String groupId, Double tMinutes,
-			Integer frameIndex, String timeBasis, Map<String, Double> values) throws IOException {
+			Integer frameIndex, String timeBasis, Map<String, ?> values) throws IOException {
 		if (groupColumns.isEmpty() || (bin && !writeBinFiles)) {
 			return;
 		}
@@ -228,7 +228,7 @@ public final class CsvNormalizedSpotExportSupport implements AutoCloseable {
 	}
 
 	private static void printMeasureRow(CSVPrinter printer, List<String> cols, String expKey, int cageId, String entityId,
-			Double tMinutes, Integer frameIndex, String timeBasis, boolean includeTimeBasis, Map<String, Double> values)
+			Double tMinutes, Integer frameIndex, String timeBasis, boolean includeTimeBasis, Map<String, ?> values)
 			throws IOException {
 		List<Object> row = new ArrayList<>(6 + cols.size());
 		row.add(expKey);
@@ -241,8 +241,8 @@ public final class CsvNormalizedSpotExportSupport implements AutoCloseable {
 		}
 		boolean any = false;
 		for (String col : cols) {
-			Double v = values != null ? values.get(col) : null;
-			if (v != null && !Double.isNaN(v)) {
+			Object v = values != null ? values.get(col) : null;
+			if (v != null && (!(v instanceof Double) || !((Double) v).isNaN())) {
 				row.add(v);
 				any = true;
 			} else {

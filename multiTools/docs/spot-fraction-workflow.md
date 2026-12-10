@@ -102,16 +102,24 @@ measurements, acquisition flags and spot descriptions are never written by this 
 ## Export
 
 After saving the calculation, open **Export > Aggregated spots** and select
-**fractions**, **aggregates**, or both. CSV writes
-`measure_spot_fraction_raw.csv` and `measure_spotgroup_aggregate_raw.csv` for the
-selected measures. Excel uses sheets named **fractions** and **aggregates**.
-Both formats use one row per saved sample time, in elapsed minutes. A fixed
-export time range filters these rows. Bin size and transposition do not apply.
+**fractions**, **aggregates**, or both. CSV uses the normalized spot package.
+`measure_spot_raw.csv` contains per-spot fractions and
+`measure_spotgroup_raw.csv` contains group aggregates, in elapsed minutes.
+Join the rows to `idspot.csv` or `idspotgroup.csv` using the experiment, cage,
+and entity identifiers. The package also includes experiment and cage
+descriptors. The optional CSV bin grid writes `measure_spot_binN.csv` and
+`measure_spotgroup_binN.csv`, where `N` is the bin interval in seconds.
+For cages with exactly two groups, `measure_spotgroup_pi_raw.csv` uses the
+complete sums to calculate preference indices.
+Excel uses the wide spot layout on the **fractions** and **aggregates** sheets.
+Time runs down the rows by default and across the columns when transposed.
+The Excel bin size, time unit, and fixed interval come from **Common options**.
+Excel interpolates between adjacent known samples and leaves unresolved bins blank.
 
 Fractions are identified by spot. Aggregates are identified by cage, stimulus
 and concentration, and report consumption in spot equivalents. An unknown
 fraction or incomplete group sum is blank. The bounds and aggregate unresolved
-count are still exported. The **Spots** tab can also include the same saved
+count are included in the raw CSVs. The **Spots** tab can also include the same saved
 aggregates when exporting primary measurements to CSV.
 
 ## First-iteration limits and verification

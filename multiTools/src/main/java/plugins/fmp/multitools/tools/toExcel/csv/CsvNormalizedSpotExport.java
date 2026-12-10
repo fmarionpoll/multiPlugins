@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 
-import org.apache.commons.csv.CSVPrinter;
 import org.apache.poi.ss.util.CellReference;
 
 import icy.gui.frame.progress.ProgressFrame;
@@ -22,6 +21,7 @@ import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.experiment.spot.SpotDetectionProvenance;
 import plugins.fmp.multitools.experiment.spot.SpotMeasure;
 import plugins.fmp.multitools.experiment.spot.SpotProperties;
+import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.Result;
 import plugins.fmp.multitools.experiment.spots.Spots;
 import plugins.fmp.multitools.tools.ColorUtils;
 import plugins.fmp.multitools.tools.Logger;
@@ -123,8 +123,8 @@ public final class CsvNormalizedSpotExport {
 		try (CsvNormalizedExportSupport descriptors = new CsvNormalizedExportSupport(csvFolder, Collections.emptyList(),
 				binStepMs, false);
 				CsvNormalizedSpotExportSupport spots = new CsvNormalizedSpotExportSupport(csvFolder, cameraCols, kymoCols,
-						Collections.emptyList(), false, binStepMs, writeBin);
-				CSVPrinter aggregateCsv = includeAggregates ? SpotSecondaryExport.openAggregateCsv(csvFolder) : null) {
+						includeAggregates ? CsvSecondarySpotExport.AGGREGATE_COLUMNS : Collections.emptyList(),
+						false, binStepMs, writeBin)) {
 			progress.setLength(Math.max(1, progressLen));
 			int iSeries = 0;
 			for (int index = options.experimentIndexFirst; index <= options.experimentIndexLast; index++) {
@@ -142,10 +142,12 @@ public final class CsvNormalizedSpotExport {
 				progress.setMessage("CSV export experiment " + (index + 1) + " of " + nbexpts);
 				String charSeries = CellReference.convertNumToColString(iSeries);
 				exportSpots(exp, options, charSeries, descriptors, spots, cameraCols, kymoCols, writeBin);
-				if (aggregateCsv != null) {
-					String expKey = NormalizedExportSupport.buildExpKey(exp, charSeries);
-					descriptors.ensureDescriptors(exp, charSeries, null, null);
-					SpotSecondaryExport.writeSavedAggregates(exp, options, expKey, aggregateCsv);
+				if (includeAggregates) {
+					Result saved = SpotSecondaryExport.readSaved(exp);
+					if (saved != null) {
+						CsvSecondarySpotExport.writeExperiment(exp, exp, options, charSeries, saved, false, true,
+								descriptors, spots);
+					}
 				}
 				if (exp.getSpots() != null) {
 					String expKey = NormalizedExportSupport.buildExpKey(exp, charSeries);
@@ -310,7 +312,7 @@ public final class CsvNormalizedSpotExport {
 				p.getStimulusI());
 	}
 
-	private static java.awt.Color spotColor(Spot spot) {
+	static java.awt.Color spotColor(Spot spot) {
 		if (spot.getRoi() != null && spot.getRoi().getColor() != null) {
 			return spot.getRoi().getColor();
 		}

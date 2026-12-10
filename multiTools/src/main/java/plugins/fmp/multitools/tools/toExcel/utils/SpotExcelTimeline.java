@@ -145,6 +145,21 @@ public final class SpotExcelTimeline {
 		return ExcelExportConstants.TIME_COLUMN_PREFIX + s;
 	}
 
+	/** Resample saved elapsed seconds without filling unresolved intervals or extending the series. */
+	public static double interpolateKnownSamples(double[] times, double[] values, double time) {
+		int index = Arrays.binarySearch(times, time);
+		if (index >= 0) {
+			return values[index];
+		}
+		int next = -index - 1;
+		if (next == 0 || next == times.length || !Double.isFinite(values[next - 1]) || !Double.isFinite(values[next])) {
+			return Double.NaN;
+		}
+		int previous = next - 1;
+		double fraction = (time - times[previous]) / (times[next] - times[previous]);
+		return values[previous] + fraction * (values[next] - values[previous]);
+	}
+
 	private static SpotExcelGrid buildForKymoSpotExport(Experiment exp, ResultsOptions opt) {
 		long delta = opt != null && opt.buildExcelStepMs > 0 ? opt.buildExcelStepMs
 				: (exp != null ? exp.getKymoBin_ms() : 0L);
