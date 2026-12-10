@@ -15,6 +15,10 @@ in spot descriptions remain readable and are explicitly identified as user evide
 ## Calculate, review, save
 
 Open **Calculate spot fractions > Calculate / review spot consumption**.
+The panel displays the saved fractions, aggregates and review decisions when it
+opens or when you select another experiment. It restores the saved calculation
+inputs and thresholds. If primary evidence has changed or is unavailable, you
+can still view the saved result and use **1. Calculate** to prepare a new review.
 
 1. Select one or several calculation inputs. Image-filter signal and spatial
    blue-deposit kymograph evidence are the initial defaults. The separate evidence
@@ -72,9 +76,9 @@ are not calibrated measurements of partial consumption.
 - Matching supported states bridge masking intervals without a duration cutoff.
   Brief disagreements can be bridged only when the participating sources return
   to the same intact state. Persistent disagreement requires review.
-- Different states on either side of masking bound a possible feeding interval;
-  its intermediate values remain unknown. Once loss is confirmed, the consumed
-  state continues across later masking. Later clear contradictory color is flagged.
+- Different states on either side of masking bound a possible feeding interval.
+  The review calculation tracks this uncertainty. Once loss is confirmed, the
+  consumed state continues across later masking. Later clear contradictory color is flagged.
 - A completely hidden ending, persistent intermediate quantity, absent selected
   input or unusable initial reference can require review. Estimated visibility
   or uncertain transition timing with known final quantity is optional review.
@@ -85,12 +89,18 @@ layout and `CageKymographColumnTimes.csv`; a nominal bin duration is not a clock
 
 ## Persistence and provenance
 
-`results/SpotsSecondaryMeasurements.csv` stores both secondary types, policy/version,
+`results/SpotsSecondaryMeasurements.csv` stores the fractions, policy/version,
 selected inputs, parameters, input fingerprint, artifact paths and SHA-256 hashes,
 review decisions and sample provenance. Each fraction sample records its sources,
 observed/inferred/user/unknown/conflict flags, consumed value and lower/upper bounds.
-Each aggregate stores fixed membership, complete sum, supported subtotal, bounds
-and unresolved member count. Unavailable members never silently count as zero.
+Fractions are filled by linear interpolation in elapsed time between known samples
+when they are displayed, saved, or loaded for export. The estimates respect the
+saved bounds and carry the interpolation flag (64).
+Unbracketed gaps, gaps between manually assigned intervals, conflicting evidence
+and samples explicitly kept unknown remain blank.
+Group aggregates are derived from the member fractions. The estimated sum requires
+a value for every member, and the supported subtotal and unresolved count still use
+the original uncertainty bounds. Use the primary measurements to inspect masked samples.
 
 Spatial kymograph evidence is derived in memory from the existing TIFF and is not
 duplicated as a new primary CSV. Save checks source hashes, validates the candidate
@@ -102,7 +112,10 @@ measurements, acquisition flags and spot descriptions are never written by this 
 ## Export
 
 After saving the calculation, open **Export > Aggregated spots** and select
-**fractions**, **aggregates**, or both. CSV uses the normalized spot package.
+**fractions**, **aggregates**, or both. Select **keep fraction gaps** to leave
+interpolated fraction cells blank in Excel and raw CSV. Binned CSV omits fraction
+rows with no value. Group estimates still use the interpolated member fractions.
+CSV uses the normalized spot package.
 `measure_spot_raw.csv` contains per-spot fractions and
 `measure_spotgroup_raw.csv` contains group aggregates, in elapsed minutes.
 Join the rows to `idspot.csv` or `idspotgroup.csv` using the experiment, cage,
@@ -110,17 +123,17 @@ and entity identifiers. The package also includes experiment and cage
 descriptors. The optional CSV bin grid writes `measure_spot_binN.csv` and
 `measure_spotgroup_binN.csv`, where `N` is the bin interval in seconds.
 For cages with exactly two groups, `measure_spotgroup_pi_raw.csv` uses the
-complete sums to calculate preference indices.
+group sums to calculate preference indices. Normalization uses the full membership
+when the sum includes estimated fractions.
 Excel uses the wide spot layout on the **fractions** and **aggregates** sheets.
 Time runs down the rows by default and across the columns when transposed.
 The Excel bin size, time unit, and fixed interval come from **Common options**.
-Excel interpolates between adjacent known samples and leaves unresolved bins blank.
+Excel interpolates between adjacent saved values when placing them on the bin grid.
 
 Fractions are identified by spot. Aggregates are identified by cage, stimulus
-and concentration, and report consumption in spot equivalents. An unknown
-fraction or incomplete group sum is blank. The bounds and aggregate unresolved
-count are included in the raw CSVs. The **Spots** tab can also include the same saved
-aggregates when exporting primary measurements to CSV.
+and concentration, and report consumption in spot equivalents. The bounds and
+aggregate unresolved count are included in the raw CSVs. The **Spots** tab can also
+include the same saved aggregates when exporting primary measurements to CSV.
 
 ## First-iteration limits and verification
 

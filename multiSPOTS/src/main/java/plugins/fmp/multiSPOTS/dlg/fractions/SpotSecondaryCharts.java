@@ -19,17 +19,21 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryCalculator;
 
 /** Common secondary charts; no calculation is rerun merely because a different primary is displayed. */
 public final class SpotSecondaryCharts {
+    private static final int ESTIMATE_FLAGS = SpotSecondaryMeasurements.INFERRED | SpotSecondaryMeasurements.USER
+            | SpotSecondaryMeasurements.INTERPOLATED;
+
     private SpotSecondaryCharts() { }
     public static JFreeChart fractions(List<Fraction> fractions, String title) {
         XYSeriesCollection data = new XYSeriesCollection(); XYLineAndShapeRenderer renderer = isolatedPointRenderer(data);
         java.util.Set<String> legends = new java.util.HashSet<>(); java.util.List<Fraction> plotted = new java.util.ArrayList<>();
-        for (Fraction f : fractions) {
-            if (f.excluded) continue;
+        for (Fraction fraction : fractions) {
+            if (fraction.excluded) continue;
+            Fraction f = fraction.withInterpolatedGaps();
             XYSeries observed = new XYSeries(f.spot + " - supported", false), inferred = new XYSeries(f.spot + " - inferred / user", false);
             for (int i = 0; i < f.times.length; i++) {
-                boolean estimate = (f.flags[i] & (SpotSecondaryMeasurements.INFERRED | SpotSecondaryMeasurements.USER)) != 0;
-                boolean anchor = estimate || i > 0 && (f.flags[i - 1] & (SpotSecondaryMeasurements.INFERRED | SpotSecondaryMeasurements.USER)) != 0
-                        || i + 1 < f.flags.length && (f.flags[i + 1] & (SpotSecondaryMeasurements.INFERRED | SpotSecondaryMeasurements.USER)) != 0;
+                boolean estimate = (f.flags[i] & ESTIMATE_FLAGS) != 0;
+                boolean anchor = estimate || i > 0 && (f.flags[i - 1] & ESTIMATE_FLAGS) != 0
+                        || i + 1 < f.flags.length && (f.flags[i + 1] & ESTIMATE_FLAGS) != 0;
                 observed.add(f.times[i] / 60, !estimate && Double.isFinite(f.consumed[i]) ? Double.valueOf(f.consumed[i]) : null);
                 inferred.add(f.times[i] / 60, anchor && Double.isFinite(f.consumed[i]) ? Double.valueOf(f.consumed[i]) : null);
             }
@@ -68,6 +72,7 @@ public final class SpotSecondaryCharts {
     }
 
     static JFreeChart manualFraction(Fraction fraction) {
+        fraction = fraction.withInterpolatedGaps();
         XYSeries values = new XYSeries("Consumed fraction", false);
         for (int i = 0; i < fraction.times.length; i++) {
             double consumed = fraction.consumed[i];

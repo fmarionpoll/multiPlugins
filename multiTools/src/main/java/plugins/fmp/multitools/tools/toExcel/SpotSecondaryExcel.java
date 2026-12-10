@@ -62,7 +62,8 @@ final class SpotSecondaryExcel {
 				}
 				if (fractions != null) {
 					fractions.startExperiment();
-					for (Fraction f : saved.fractions) {
+					for (Fraction fraction : saved.fractions) {
+						Fraction f = options.keepSpotFractionGaps ? fraction.withoutInterpolatedGaps() : fraction;
 						if (f.excluded || SpotSecondaryExport.excludeCage(descriptions, options, f.cage)) {
 							continue;
 						}

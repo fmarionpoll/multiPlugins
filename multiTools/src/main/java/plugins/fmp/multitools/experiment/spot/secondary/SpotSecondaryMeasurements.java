@@ -10,6 +10,8 @@ public final class SpotSecondaryMeasurements {
     private SpotSecondaryMeasurements() { }
     public static final String POLICY = "deposit-state-v3";
     public static final int OBSERVED = 1, INFERRED = 2, USER = 4, UNKNOWN = 8, CONFLICT = 16, PARTIAL_VISIBILITY = 32;
+    /** A point estimate added to a gap in the reviewed fraction. */
+    public static final int INTERPOLATED = 64;
     public enum Review { REQUIRED, OPTIONAL, RESOLVED }
     public enum DecisionKind { ACCEPT, INTACT, CONSUMED_FROM, EXCLUDE, KEEP_UNKNOWN, MANUAL_PLATEAU, MANUAL_INTERVALS }
 
@@ -155,12 +157,36 @@ public final class SpotSecondaryMeasurements {
             this.times = times.clone(); this.consumed = consumed.clone(); this.lower = lower.clone(); this.upper = upper.clone();
             this.flags = flags.clone(); this.sourceMasks = sourceMasks.clone();
         }
+
+        public Fraction withInterpolatedGaps() {
+            return interpolateGaps(this);
+        }
+
+        public Fraction withoutInterpolatedGaps() {
+            double[] values = null;
+            int[] originalFlags = null;
+            for (int i = 0; i < flags.length; i++) {
+                if ((flags[i] & INTERPOLATED) == 0) continue;
+                if (values == null) {
+                    values = consumed.clone();
+                    originalFlags = flags.clone();
+                }
+                values[i] = Double.NaN;
+                originalFlags[i] = flags[i] & ~INTERPOLATED;
+            }
+            return values == null ? this : withSamples(values, originalFlags);
+        }
+
+        private Fraction withSamples(double[] values, int[] sampleFlags) {
+            return new Fraction(spot, cage, stimulus, concentration, descriptorId, review, excluded, explanation,
+                    times, values, lower, upper, sampleFlags, sourceMasks);
+        }
     }
     public static final class Aggregate {
         public final int cage, expectedSpots;
         public final String stimulus, concentration;
         public final List<String> members;
-        /** Consumed is the complete sum; subtotal excludes unresolved contributions. No division by pool size. */
+        /** Consumed sums all member estimates. Subtotal includes only contributions with exact bounds. */
         public final double[] times, consumed, subtotal, lower, upper;
         public final int[] unresolved;
         Aggregate(int cage, String stimulus, String concentration, List<String> members, double[] times,
@@ -209,7 +235,56 @@ public final class SpotSecondaryMeasurements {
             this.calibrations = Collections.unmodifiableMap(copy);
             this.aggregates = Collections.unmodifiableList(aggregate(fractions));
         }
+
+        public Result withInterpolatedGaps() {
+            List<Fraction> filled = new ArrayList<>(fractions.size());
+            boolean changed = false;
+            for (Fraction fraction : fractions) {
+                Fraction next = fraction.withInterpolatedGaps();
+                filled.add(next);
+                changed |= next != fraction;
+            }
+            return changed ? new Result(descriptor, filled, decisions, decisionHistory, calibrations) : this;
+        }
     }
+
+    private static Fraction interpolateGaps(Fraction fraction) {
+        if (fraction.excluded) return fraction;
+        double[] values = null;
+        int[] flags = null;
+        int left = -1;
+        for (int right = 0; right < fraction.times.length; right++) {
+            int sampleFlags = fraction.flags[right];
+            boolean known = Double.isFinite(fraction.consumed[right]);
+            if ((sampleFlags & CONFLICT) != 0 || (!known && (sampleFlags & USER) != 0)) {
+                left = -1;
+                continue;
+            }
+            if (!known) continue;
+            if (left >= 0 && right > left + 1) {
+                // A gap between manually assigned intervals is part of the review decision.
+                if ((fraction.flags[left] & sampleFlags & USER) != 0) {
+                    left = right;
+                    continue;
+                }
+                if (values == null) {
+                    values = fraction.consumed.clone();
+                    flags = fraction.flags.clone();
+                }
+                double duration = fraction.times[right] - fraction.times[left];
+                double change = fraction.consumed[right] - fraction.consumed[left];
+                for (int i = left + 1; i < right; i++) {
+                    double weight = (fraction.times[i] - fraction.times[left]) / duration;
+                    double estimate = fraction.consumed[left] + weight * change;
+                    values[i] = Math.max(fraction.lower[i], Math.min(fraction.upper[i], estimate));
+                    flags[i] |= INTERPOLATED;
+                }
+            }
+            left = right;
+        }
+        return values == null ? fraction : fraction.withSamples(values, flags);
+    }
+
     public static List<Aggregate> aggregate(List<Fraction> fractions) {
         Map<List<Object>, List<Fraction>> groups = new LinkedHashMap<>();
         for (Fraction f : fractions) if (!f.excluded && f.cage >= 0)
@@ -231,12 +306,12 @@ public final class SpotSecondaryMeasurements {
             for (int t = 0; t < times.length; t++) {
                 for (Fraction f : group) {
                     int i = sharedClock ? t : Arrays.binarySearch(f.times, times[t]);
-                    if (i < 0) { missing[t]++; high[t]++; continue; }
+                    if (i < 0) { missing[t]++; high[t]++; sum[t] = Double.NaN; continue; }
                     low[t] += f.lower[i]; high[t] += f.upper[i];
+                    sum[t] += f.consumed[i];
                     if (Double.isFinite(f.consumed[i]) && f.lower[i] == f.upper[i]) subtotal[t] += f.consumed[i];
                     else missing[t]++;
                 }
-                sum[t] = missing[t] == 0 ? subtotal[t] : Double.NaN;
             }
             result.add(new Aggregate(first.cage, first.stimulus, first.concentration, members, times, sum, subtotal, low, high, missing));
         }

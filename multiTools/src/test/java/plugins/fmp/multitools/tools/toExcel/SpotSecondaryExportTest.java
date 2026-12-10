@@ -85,6 +85,49 @@ public class SpotSecondaryExportTest {
 	}
 
 	@Test
+	public void exportsFilledFractionsAndSumsEvenWhenMembersHaveDifferentGaps() throws Exception {
+		Path directory = temp.newFolder().toPath();
+		Path folder = temp.newFolder().toPath();
+		Descriptor descriptor = snapshot().descriptor;
+		double[] times = { 0, 15, 30, 45 };
+		Fraction a = new Fraction("A", 1, "food", "1", descriptor.id, Review.OPTIONAL, false, "test",
+				times, new double[] { 0, Double.NaN, 0.5, 0.75 }, new double[] { 0, 0, 0.5, 0.75 },
+				new double[] { 0, 1, 0.5, 0.75 }, new int[] { 1, 8, 1, 1 }, new long[] { 1, 0, 1, 1 });
+		Fraction b = new Fraction("B", 1, "food", "1", descriptor.id, Review.OPTIONAL, false, "test",
+				times, new double[] { 0, 0.25, Double.NaN, 0.75 }, new double[] { 0, 0.25, 0, 0.75 },
+				new double[] { 0, 0.25, 1, 0.75 }, new int[] { 1, 1, 8, 1 }, new long[] { 1, 1, 0, 1 });
+		Fraction c = new Fraction("C", 1, "other", "1", descriptor.id, Review.RESOLVED, false, "test",
+				times, new double[] { 0, 0.25, 0.25, 0.25 }, new double[] { 0, 0.25, 0.25, 0.25 },
+				new double[] { 0, 0.25, 0.25, 0.25 }, new int[] { 1, 1, 1, 1 }, new long[] { 1, 1, 1, 1 });
+		SpotSecondaryStore.write(directory, new Result(descriptor, Arrays.asList(a, b, c), Collections.emptyMap()));
+		Experiment exp = new Experiment();
+		exp.setResultsDirectory(directory.toString());
+		exp.setFrameTimeScale(FrameTimeScale.fromArrays(0, new long[] { 0, 15_000, 30_000, 45_000 }, null, 0, 4));
+		ResultsOptions options = new ResultsOptions();
+		options.onlyalive = false;
+		options.forceCsvBinGrid = true;
+		options.buildExcelStepMs = 15_000;
+
+		Result saved = SpotSecondaryExport.readSaved(exp);
+		writeCsv(folder, exp, options, saved, true);
+
+		assertTrue(read(folder, "measure_spot_raw.csv").contains(",1,A,0.25,1,0.25,0.0,1.0,72,OPTIONAL,reviewed"));
+		String groups = read(folder, "measure_spotgroup_raw.csv");
+		assertTrue(groups.contains(",1,food__1,0.25,1,0.5,1,0.25,0.25,1.25,2,1,reviewed"));
+		assertTrue(groups.contains(",1,food__1,0.5,2,1.0,1,0.5,0.5,1.5,2,1,reviewed"));
+		assertTrue(read(folder, "measure_spotgroup_bin15.csv").contains(",1,food__1,0.25,1,0.5,"));
+		assertTrue(read(folder, "measure_spotgroup_pi_raw.csv")
+				.contains(",1,food__1,other__1,0.25,1,sum_consumed,0.5,0.25,2,1,0.3333333333333333,0.0"));
+
+		Path incomplete = temp.newFolder().toPath();
+		options.keepSpotFractionGaps = true;
+		writeCsv(incomplete, exp, options, saved, true);
+		assertTrue(read(incomplete, "measure_spot_raw.csv").contains(",1,A,0.25,1,,0.0,1.0,8,OPTIONAL,reviewed"));
+		assertFalse(read(incomplete, "measure_spot_bin15.csv").contains(",1,A,0.25,"));
+		assertEquals(groups, read(incomplete, "measure_spotgroup_raw.csv"));
+	}
+
+	@Test
 	public void aggregateOnlySelectionHonorsCageAndTimeFilters() throws Exception {
 		Experiment exp = new Experiment();
 		exp.setResultsDirectory(temp.newFolder().toString());

@@ -35,6 +35,8 @@ public class ResultsOptions {
 	 * of cages × spots.
 	 */
 	public boolean spotAggregateByStimulusConc = false;
+	/** Export reviewed fractions with their gaps before interpolation. */
+	public boolean keepSpotFractionGaps = false;
 
 	/**
 	 * Baseline window length (minutes) used to compute per-spot max reference.
@@ -215,6 +217,7 @@ public class ResultsOptions {
 		this.spotSumNoFly = resultsOptions.spotSumNoFly;
 		this.spotSumClean = resultsOptions.spotSumClean;
 		this.spotAggregateByStimulusConc = resultsOptions.spotAggregateByStimulusConc;
+		this.keepSpotFractionGaps = resultsOptions.keepSpotFractionGaps;
 		this.spotAreaCountColor = resultsOptions.spotAreaCountColor;
 		this.spotGreySumColor = resultsOptions.spotGreySumColor;
 		this.spotGreySumCleanColor = resultsOptions.spotGreySumCleanColor;

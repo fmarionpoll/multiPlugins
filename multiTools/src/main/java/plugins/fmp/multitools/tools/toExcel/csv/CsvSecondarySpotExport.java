@@ -60,7 +60,8 @@ public final class CsvSecondarySpotExport {
 		Set<Integer> describedCages = new HashSet<>();
 		String calculationId = saved.descriptor.id;
 		if (fractions) {
-			for (Fraction f : saved.fractions) {
+			for (Fraction fraction : saved.fractions) {
+				Fraction f = options.keepSpotFractionGaps ? fraction.withoutInterpolatedGaps() : fraction;
 				Cage cage = descriptions.getCages().getCageFromID(f.cage);
 				if (f.excluded || excludeCage(options, cage)) {
 					continue;
@@ -175,11 +176,13 @@ public final class CsvSecondarySpotExport {
 				int sampleA = time == timeA ? i++ : -1;
 				int sampleB = time == timeB ? j++ : -1;
 				if (inWindow(options, time)) {
+					double sumA = sampleA < 0 ? Double.NaN : a.consumed[sampleA];
+					double sumB = sampleB < 0 ? Double.NaN : b.consumed[sampleB];
+					int countA = sampleA < 0 ? 0 : a.expectedSpots - a.unresolved[sampleA];
+					int countB = sampleB < 0 ? 0 : b.expectedSpots - b.unresolved[sampleB];
 					csv.writePreference(expKey, a.cage, groupA, groupB, time / 60, frameIndex(frames, time), null, SUM,
-							sampleA < 0 ? Double.NaN : a.consumed[sampleA],
-							sampleB < 0 ? Double.NaN : b.consumed[sampleB],
-							sampleA < 0 ? 0 : a.expectedSpots - a.unresolved[sampleA],
-							sampleB < 0 ? 0 : b.expectedSpots - b.unresolved[sampleB]);
+							sumA, sumB, Double.isFinite(sumA) ? a.expectedSpots : countA,
+							Double.isFinite(sumB) ? b.expectedSpots : countB);
 				}
 			}
 		}

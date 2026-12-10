@@ -63,7 +63,7 @@ public class SpotSecondaryStoreTest {
         Path directory = folder.getRoot().toPath(); Result result = calculate(input("A", filter(fill(20, 100), new int[20], new double[20]), blue(fill(20, 100), clock(20, 20), fill(20, 1))));
         SpotSecondaryStore.write(directory, result); Path file = directory.resolve(SpotSecondaryStore.FILENAME);
         String text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
-        Files.write(file, text.replace("SPOT_SECONDARY_MEASUREMENTS,2", "SPOT_SECONDARY_MEASUREMENTS,99").getBytes(StandardCharsets.UTF_8));
+        Files.write(file, text.replace("SPOT_SECONDARY_MEASUREMENTS,3", "SPOT_SECONDARY_MEASUREMENTS,99").getBytes(StandardCharsets.UTF_8));
         byte[] future = Files.readAllBytes(file);
         try { SpotSecondaryStore.write(directory, result); fail("Future formats must not be overwritten"); } catch (java.io.IOException expected) { }
         assertArrayEquals(future, Files.readAllBytes(file));
@@ -122,7 +122,7 @@ public class SpotSecondaryStoreTest {
         assertEquals(changed, new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
         Files.write(file, legacy.getBytes(StandardCharsets.UTF_8));
         SpotSecondaryStore.write(directory, restored);
-        assertTrue(new String(Files.readAllBytes(file), StandardCharsets.UTF_8).startsWith("SPOT_SECONDARY_MEASUREMENTS,2"));
+        assertTrue(new String(Files.readAllBytes(file), StandardCharsets.UTF_8).startsWith("SPOT_SECONDARY_MEASUREMENTS,3"));
         assertFractionEquals(result.fractions.get(0), SpotSecondaryStore.read(directory).fractions.get(0));
     }
 
@@ -153,6 +153,49 @@ public class SpotSecondaryStoreTest {
         String text = new String(Files.readAllBytes(directory.resolve(SpotSecondaryStore.FILENAME)), StandardCharsets.UTF_8);
         assertTrue(text.contains("RUN,4,5,0.3,0.3,0.3,4,0"));
         assertFalse(text.contains("AGGREGATE,"));
+    }
+
+    @Test public void readsLegacyGapsAndSavesElapsedTimeEstimatesWithTheirBounds() throws Exception {
+        Path directory = folder.getRoot().toPath();
+        Path file = directory.resolve(SpotSecondaryStore.FILENAME);
+        Descriptor descriptor = new Descriptor("active", SpotSecondaryMeasurements.POLICY, "inputs",
+                Collections.singletonList(FILTER), Settings.defaults());
+        Fraction original = new Fraction("A", 1, "food", "1", "active", Review.OPTIONAL, false, "Masked",
+                new double[] {0, 10, 15, 30, 40, 50, 60, 70},
+                new double[] {Double.NaN, 0, Double.NaN, .8, Double.NaN, Double.NaN, 1, Double.NaN},
+                new double[] {0, 0, 0, .8, 0, 0, 1, 0}, new double[] {1, 0, 1, .8, 1, 1, 1, 1},
+                new int[] {8, 1, 8, 1, 12, 8, 1, 8}, new long[] {0, 1, 0, 1, 0, 0, 1, 0});
+        Result result = new Result(descriptor, Collections.singletonList(original), Collections.emptyMap());
+        Files.write(file, legacySnapshot(result).getBytes(StandardCharsets.UTF_8));
+
+        Result restored = SpotSecondaryStore.read(directory);
+        Fraction fraction = restored.fractions.get(0);
+        assertArrayEquals(new double[] {Double.NaN, 0, .2, .8, Double.NaN, Double.NaN, 1, Double.NaN},
+                fraction.consumed, 0);
+        assertEquals(SpotSecondaryMeasurements.UNKNOWN | SpotSecondaryMeasurements.INTERPOLATED, fraction.flags[2]);
+        assertEquals(0, fraction.sourceMasks[2]);
+        assertArrayEquals(original.lower, fraction.lower, 0);
+        assertArrayEquals(original.upper, fraction.upper, 0);
+        Aggregate aggregate = restored.aggregates.get(0);
+        assertEquals(.2, aggregate.consumed[2], 0);
+        assertEquals(0, aggregate.subtotal[2], 0);
+        assertEquals(1, aggregate.unresolved[2]);
+
+        SpotSecondaryStore.write(directory, result);
+        String saved = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+        String estimatedRun = "RUN,2,2,0.2,0.0,1.0,72,0";
+        assertTrue(saved.contains(estimatedRun));
+        Fraction roundTrip = SpotSecondaryStore.read(directory).fractions.get(0);
+        assertFractionEquals(fraction, roundTrip);
+        assertFractionEquals(original, roundTrip.withoutInterpolatedGaps());
+        assertTrue(Double.isNaN(original.consumed[2]));
+
+        String compactV2 = saved.replace("SPOT_SECONDARY_MEASUREMENTS,3", "SPOT_SECONDARY_MEASUREMENTS,2")
+                .replace(estimatedRun, "RUN,2,2,0.2,0.0,1.0,2,1");
+        Files.write(file, compactV2.getBytes(StandardCharsets.UTF_8));
+        Fraction restoredV2 = SpotSecondaryStore.read(directory).fractions.get(0);
+        assertEquals(.2, restoredV2.consumed[2], 0);
+        assertTrue(Double.isNaN(restoredV2.withoutInterpolatedGaps().consumed[2]));
     }
 
     @Test public void sharedTimelineAndLongPlateausUseSubstantiallyLessStorage() throws Exception {

@@ -8,6 +8,7 @@ import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
+import java.nio.file.Paths;
 import java.util.*;
 import javax.swing.*;
 import org.jfree.chart.ChartPanel;
@@ -16,6 +17,7 @@ import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
 import org.jfree.chart.plot.XYPlot;
 import org.junit.Test;
+import plugins.fmp.multitools.experiment.Experiment;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasuredQuantity;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotSampleFlags;
@@ -24,6 +26,53 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 
 /** Replacement workflow contract; native chart/camera interaction is verified in Eclipse. */
 public class CalculateSpotFractionsPanelTest {
+    @Test public void chartsInterpolateReviewGapsOnlyBetweenKnownSamples() {
+        Descriptor descriptor = new Descriptor("active", "policy", "inputs",
+                Collections.singletonList(SpotSecondaryInputLoader.FILTER), Settings.defaults());
+        Fraction fraction = new Fraction("A", 1, "food", "1", descriptor.id, Review.OPTIONAL, false, "Masked",
+                new double[] {0, 15, 60, 75}, new double[] {0, Double.NaN, 1, Double.NaN},
+                new double[] {0, 0, 1, 0}, new double[] {0, 1, 1, 1},
+                new int[] {1, 8, 1, 8}, new long[] {1, 0, 1, 0});
+        List<Fraction> fractions = Collections.singletonList(fraction);
+        XYPlot plot = SpotSecondaryCharts.fractions(fractions, "Fractions").getXYPlot();
+        assertNull(plot.getDataset().getY(0, 1));
+        assertEquals(.25, plot.getDataset().getYValue(1, 1), 0);
+        assertNull(plot.getDataset().getY(1, 3));
+        assertEquals(.25, SpotSecondaryCharts.manualFraction(fraction).getXYPlot().getDataset().getYValue(0, 1), 0);
+
+        Result review = new Result(descriptor, fractions, Collections.emptyMap());
+        XYPlot groups = SpotSecondaryCharts.aggregates(review.withInterpolatedGaps().aggregates, "Aggregates").getXYPlot();
+        assertEquals(.25, groups.getDataset().getYValue(0, 1), 0);
+        assertNull(groups.getDataset().getY(0, 3));
+        assertTrue(Double.isNaN(fraction.consumed[1]));
+    }
+
+    @Test public void openingSavedAnalysisShowsResolvedSpotsAndRestoresItsRecipe() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            CalculateSpotConsumptionPanel panel = new CalculateSpotConsumptionPanel();
+            Source source = SpotSecondaryInputLoader.KYMO;
+            Descriptor descriptor = new Descriptor("saved", "saved-policy", "saved-inputs",
+                    Collections.singletonList(source), new Settings(.85, .15, 4));
+            Fraction fraction = new Fraction("Saved spot", 3, "Food", "", descriptor.id, Review.RESOLVED, false,
+                    "Saved review", new double[] {0, 60}, new double[] {0, .75}, new double[] {0, .75},
+                    new double[] {0, .75}, new int[] {1, 1}, new long[] {1, 1});
+            Result saved = new Result(descriptor, Collections.singletonList(fraction), Collections.emptyMap());
+
+            panel.installSavedAnalysis(new Experiment(), Paths.get("results"), null, saved,
+                    null, "Primary evidence unavailable");
+
+            JTable rows = descendants(panel, JTable.class).get(0);
+            assertEquals("All spots", panel.reviewFilter.getSelectedItem());
+            assertEquals(1, rows.getRowCount());
+            assertEquals("Saved spot", rows.getValueAt(0, 0));
+            assertEquals(.75, ((Number) rows.getValueAt(0, 3)).doubleValue(), 0);
+            assertEquals(Collections.singletonList(source), panel.calculationInputs.getSelectedValuesList());
+            assertEquals("3. Saved", panel.save.getText());
+            assertFalse(panel.save.isEnabled());
+            assertFalse(panel.inspect.isEnabled());
+        });
+    }
+
     @Test public void recalibratingAnIntactManualIntervalKeepsZeroConsumption() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             Source filter = SpotSecondaryInputLoader.FILTER;
@@ -234,6 +283,47 @@ public class CalculateSpotFractionsPanelTest {
         });
     }
 
+    @Test public void intervalLevelsUseTheCurrentCalibrationAndLeaveGapsBetweenIntervals() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            double[] times = {0, 60, 120, 180, 240, 300};
+            Source source = SpotSecondaryInputLoader.FILTER;
+            SpotMethodResult measurement = new SpotMethodResult(source.method, times, new double[6], "pixels",
+                    Collections.emptyMap(), Collections.singletonList(new SpotMeasuredQuantity(source.quantity,
+                            "intensity", new double[] {100, 100, 100, 100, 100, 100}, new int[6])));
+            plugins.fmp.multitools.experiment.spot.Spot spot = new plugins.fmp.multitools.experiment.spot.Spot();
+            spot.getProperties().setName("A");
+            Fraction fraction = new Fraction("A", 0, "", "", "active", Review.RESOLVED, false, "",
+                    times, new double[6], new double[6], new double[6], new int[6], new long[6]);
+            Decision decision = new Decision(Arrays.asList(new ManualInterval(0, 60, 0),
+                    new ManualInterval(180, 240, 0.25), new ManualInterval(300, 300, 0.75)), "Reviewed", "inputs");
+            ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
+            Map<String, Map<Source, Calibration>> calibrations = new LinkedHashMap<>();
+            calibrations.put("A", Collections.singletonMap(source, new Calibration(20, 100)));
+            panel.bindCalibrations(calibrations, () -> { });
+            panel.showSpot(new Input(spot, Collections.singletonMap(source, measurement)), fraction, decision, times);
+            panel.setActionsEnabled(true);
+            JCheckBox levels = descendants(panel.spotSelector.getParent(), JCheckBox.class).stream()
+                    .filter(box -> box.getText().equals("Levels")).findFirst().get();
+            PlateauEvidenceChartPanel chart = descendants(panel, PlateauEvidenceChartPanel.class).get(0);
+            XYPlot signal = (XYPlot) ((CombinedDomainXYPlot) chart.getChart().getXYPlot()).getSubplots().get(0);
+            assertNull(signal.getDataset(2));
+            levels.doClick();
+            assertEquals(7, signal.getDataset(2).getItemCount(0));
+            assertEquals(100, signal.getDataset(2).getYValue(0, 0), 0);
+            assertNull(signal.getDataset(2).getY(0, 2));
+            assertEquals(80, signal.getDataset(2).getYValue(0, 3), 0);
+            assertEquals(5, signal.getDataset(2).getXValue(0, 4), 1e-12);
+            assertEquals(40, signal.getDataset(2).getYValue(0, 5), 0);
+            descendants(panel, JTable.class).get(0).setValueAt(0.5, 1, 2);
+            assertEquals(60, signal.getDataset(2).getYValue(0, 3), 0);
+            descendants(panel, JButton.class).stream().filter(button -> button.getText().equals("Reset references"))
+                    .findFirst().get().doClick();
+            assertEquals(50, signal.getDataset(2).getYValue(0, 3), 0);
+            levels.doClick();
+            assertNull(signal.getDataset(2));
+        });
+    }
+
     @Test public void manualSpotAndFlyPresenceControlsUpdateTheUntitledCharts() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
@@ -277,6 +367,7 @@ public class CalculateSpotFractionsPanelTest {
             assertSame(kymograph, strip.image);
 
             JCheckBox fly = descendants(panel.spotSelector.getParent(), JCheckBox.class).get(0);
+            assertEquals("Fly presence", fly.getText());
             assertTrue(fly.isSelected());
             PlateauEvidenceChartPanel chart = descendants(panel, PlateauEvidenceChartPanel.class).get(0);
             CombinedDomainXYPlot combined = (CombinedDomainXYPlot) chart.getChart().getXYPlot();

@@ -1,5 +1,10 @@
 package plugins.fmp.multitools.experiment.spot.secondary;
 
+import static plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.INFERRED;
+import static plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.INTERPOLATED;
+import static plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.UNKNOWN;
+import static plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurements.USER;
+
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -10,8 +15,9 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 
 /**
  * One atomic active snapshot; primary measurements are never written.
- * Version 2 shares timelines and stores inclusive sample-index runs of
+ * Versions 2 and 3 share timelines and store inclusive sample-index runs of
  * (consumed, lower, upper, flags, source mask). Aggregates are derived on load.
+ * Version 3 marks interpolated gaps explicitly.
  * Version 1 sampled arrays and aggregate validation remain supported on read.
  */
 public final class SpotSecondaryStore {
@@ -28,13 +34,14 @@ public final class SpotSecondaryStore {
 
     public static void write(Path directory, Result result) throws IOException {
         Path target = directory.resolve(FILENAME).toAbsolutePath();
-        if (Files.exists(target)) read(directory); // Refuse to overwrite unknown or malformed versions.
+        if (Files.exists(target)) readFile(target); // Refuse to overwrite unknown or malformed versions.
         verifyArtifacts(result.descriptor.artifacts);
+        result = result.withInterpolatedGaps();
         Files.createDirectories(directory);
         Path temp = Files.createTempFile(target.getParent(), ".spot-secondary-", ".tmp");
         try {
             try (Writer writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8); CSVPrinter out = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
-                out.printRecord("SPOT_SECONDARY_MEASUREMENTS", "2"); Descriptor d = result.descriptor;
+                out.printRecord("SPOT_SECONDARY_MEASUREMENTS", "3"); Descriptor d = result.descriptor;
                 out.printRecord("DESCRIPTOR", d.id, d.policy, d.inputFingerprint, d.settings.intactRatio, d.settings.emptyRatio, d.settings.confirmations);
                 for (Source source : d.sources) out.printRecord("INPUT", source.id());
                 for (Map.Entry<String, String> a : d.artifacts.entrySet()) out.printRecord("ARTIFACT", a.getKey(), a.getValue());
@@ -93,7 +100,8 @@ public final class SpotSecondaryStore {
         } finally { Files.deleteIfExists(temp); }
     }
     public static Result read(Path directory) throws IOException {
-        Path file = directory.resolve(FILENAME); return Files.exists(file) ? readFile(file) : null;
+        Path file = directory.resolve(FILENAME);
+        return Files.exists(file) ? readFile(file).withInterpolatedGaps() : null;
     }
 
     public static final class SavedReview {
@@ -121,6 +129,7 @@ public final class SpotSecondaryStore {
     }
 
     private static final class ReviewSection {
+        final int version;
         final boolean compact;
         final Descriptor descriptor;
         final Map<String, Decision> decisions;
@@ -128,9 +137,10 @@ public final class SpotSecondaryStore {
         final Map<String, Map<Source, Calibration>> calibrations;
         final CSVRecord next;
 
-        ReviewSection(boolean compact, Descriptor descriptor, Map<String, Decision> decisions,
+        ReviewSection(int version, Descriptor descriptor, Map<String, Decision> decisions,
                 List<ArchivedDecision> history, Map<String, Map<Source, Calibration>> calibrations, CSVRecord next) {
-            this.compact = compact;
+            this.version = version;
+            this.compact = version >= 2;
             this.descriptor = descriptor;
             this.decisions = decisions;
             this.history = history;
@@ -165,7 +175,7 @@ public final class SpotSecondaryStore {
                 require(row, "FRACTION", 9); if (!names.add(row.get(1))) throw new IOException("Duplicate spot fraction");
                 if (!descriptor.id.equals(row.get(5)) || !row.get(7).matches("true|false")) throw new IOException("Invalid fraction descriptor or exclusion");
                 if (compact) {
-                    fractions.add(readRuns(it, row, timelines, sourceCount));
+                    fractions.add(readRuns(it, row, timelines, sourceCount, review.version));
                     row = next(it);
                     continue;
                 }
@@ -197,7 +207,13 @@ public final class SpotSecondaryStore {
                         || !row.get(4).equals("sum_of_consumed_fractions") || !row.get(5).equals("spot_equivalents")) throw new IOException("Aggregate membership mismatch");
                 CSVRecord members = next(it, "MEMBERS", a.members.size() + 1);
                 for (int i = 0; i < a.members.size(); i++) if (!a.members.get(i).equals(members.get(i + 1))) throw new IOException("Aggregate member mismatch");
-                equal(doubles(next(it, "TIMES", -1)), a.times); equal(doubles(next(it, "CONSUMED", -1)), a.consumed);
+                equal(doubles(next(it, "TIMES", -1)), a.times);
+                // Version 1 stored a sum only when every member had exact bounds.
+                double[] legacySum = a.subtotal.clone();
+                for (int i = 0; i < legacySum.length; i++) {
+                    if (a.unresolved[i] != 0) legacySum[i] = Double.NaN;
+                }
+                equal(doubles(next(it, "CONSUMED", -1)), legacySum);
                 equal(doubles(next(it, "SUBTOTAL", -1)), a.subtotal); equal(doubles(next(it, "LOWER", -1)), a.lower); equal(doubles(next(it, "UPPER", -1)), a.upper);
                 CSVRecord unknown = next(it, "UNRESOLVED", a.unresolved.length + 1);
                 for (int i = 0; i < a.unresolved.length; i++) if (a.unresolved[i] != Integer.parseInt(unknown.get(i + 1))) throw new IOException("Aggregate uncertainty mismatch");
@@ -211,8 +227,11 @@ public final class SpotSecondaryStore {
 
     private static ReviewSection readReviewSection(Iterator<CSVRecord> it) throws IOException {
         CSVRecord header = next(it, "SPOT_SECONDARY_MEASUREMENTS", 2);
-        boolean compact = header.get(1).equals("2");
-        if (!compact && !header.get(1).equals("1")) throw new IOException("Unsupported secondary snapshot version");
+        String versionText = header.get(1);
+        if (!versionText.equals("1") && !versionText.equals("2") && !versionText.equals("3"))
+            throw new IOException("Unsupported secondary snapshot version");
+        int version = Integer.parseInt(versionText);
+        boolean compact = version >= 2;
         CSVRecord d = next(it, "DESCRIPTOR", 7); List<Source> sources = new ArrayList<>(); CSVRecord row = next(it);
         while (row.get(0).equals("INPUT")) { require(row, "INPUT", 2); sources.add(Source.parse(row.get(1))); row = next(it); }
         Map<String, String> artifacts = new TreeMap<>();
@@ -258,7 +277,7 @@ public final class SpotSecondaryStore {
             history.add(new ArchivedDecision(row.get(1), archived, Instant.parse(row.get(8)), action.equals("REMOVED")));
             row = next(it);
         }
-        return new ReviewSection(compact, descriptor, decisions, history, calibrations, row);
+        return new ReviewSection(version, descriptor, decisions, history, calibrations, row);
     }
 
     private static int timelineIndex(List<double[]> timelines, double[] times) {
@@ -273,7 +292,7 @@ public final class SpotSecondaryStore {
     }
 
     private static Fraction readRuns(Iterator<CSVRecord> it, CSVRecord fraction, List<double[]> timelines,
-            int sourceCount) throws IOException {
+            int sourceCount, int version) throws IOException {
         int clock = Integer.parseInt(next(it, "TIMELINE_REF", 2).get(1));
         if (clock < 0 || clock >= timelines.size()) throw new IOException("Unknown fraction timeline");
         double[] times = timelines.get(clock);
@@ -287,8 +306,12 @@ public final class SpotSecondaryStore {
                 throw new IOException("Fraction runs must cover the timeline exactly, without gaps or overlaps");
             double value = Double.parseDouble(row.get(3)), lower = Double.parseDouble(row.get(4)), upper = Double.parseDouble(row.get(5));
             int flag = Integer.parseInt(row.get(6)); long mask = Long.parseLong(row.get(7));
-            if (flag < 0 || flag > 63 || mask < 0 || sourceCount < 63 && mask >>> sourceCount != 0)
+            int maxFlag = version >= 3 ? 127 : 63;
+            if (flag < 0 || flag > maxFlag || mask < 0 || sourceCount < 63 && mask >>> sourceCount != 0)
                 throw new IOException("Invalid sample provenance");
+            // Version 2's gap filling was the only automatic estimate with non-exact bounds.
+            if (version == 2 && Double.isFinite(value) && lower < upper && (flag & (INFERRED | USER)) == INFERRED)
+                flag = (flag & ~INFERRED) | UNKNOWN | INTERPOLATED;
             Arrays.fill(consumed, first, last + 1, value); Arrays.fill(low, first, last + 1, lower);
             Arrays.fill(high, first, last + 1, upper); Arrays.fill(flags, first, last + 1, flag);
             Arrays.fill(masks, first, last + 1, mask);

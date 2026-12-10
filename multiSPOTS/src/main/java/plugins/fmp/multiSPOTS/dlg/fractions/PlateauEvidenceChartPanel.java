@@ -39,6 +39,7 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 	private final Map<Source, Double> baselines = new LinkedHashMap<>();
 	private Map<String, Map<Source, Calibration>> calibrations;
 	private Runnable calibrationChanged = () -> { };
+	private Runnable guidesUpdated = () -> { };
 	private final JToggleButton referencePicker = new JToggleButton("Pick intact reference");
 	private final JButton resetReferences = new JButton("Reset references");
 	private final DoubleConsumer fractionPicked;
@@ -75,6 +76,10 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 	void bindCalibrations(Map<String, Map<Source, Calibration>> calibrations, Runnable changed) {
 		this.calibrations = calibrations;
 		this.calibrationChanged = changed;
+	}
+
+	void bindGuideUpdates(Runnable updated) {
+		guidesUpdated = updated;
 	}
 
 	JPanel referenceControls() {
@@ -159,6 +164,7 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 				guide.visible = visible;
 			}
 		}
+		guidesUpdated.run();
 	}
 
 	private static void updateMarker(ValueMarker marker, double level, String label) {
@@ -229,6 +235,12 @@ final class PlateauEvidenceChartPanel extends FrameCursorChartPanel {
 	double remainingAtLevel(XYPlot plot, double level) {
 		Guide guide = guides.get(plot);
 		return guide == null || !guide.visible ? Double.NaN : (level - guide.baseline) / (guide.reference - guide.baseline);
+	}
+
+	double levelAtRemaining(XYPlot plot, double remaining) {
+		Guide guide = guides.get(plot);
+		return guide == null || !(guide.reference > guide.baseline) ? Double.NaN
+				: guide.baseline + remaining * (guide.reference - guide.baseline);
 	}
 
 	private void updateRatio(Guide guide, double ratio, boolean keepIntact) {

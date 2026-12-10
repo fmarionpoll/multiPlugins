@@ -1,13 +1,16 @@
 package plugins.fmp.multiSPOTS.dlg.fractions;
 
+import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
+import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +35,11 @@ import org.jfree.chart.JFreeChart;
 import org.jfree.chart.axis.NumberAxis;
 import org.jfree.chart.event.ChartProgressEvent;
 import org.jfree.chart.plot.CombinedDomainXYPlot;
+import org.jfree.chart.plot.DatasetRenderingOrder;
 import org.jfree.chart.plot.XYPlot;
+import org.jfree.chart.renderer.xy.XYLineAndShapeRenderer;
+import org.jfree.data.xy.XYSeries;
+import org.jfree.data.xy.XYSeriesCollection;
 
 import plugins.fmp.multitools.experiment.spot.measurement.FilteredSignalValidity;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMethodResult;
@@ -48,6 +55,7 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 
 final class ManualFractionPanel extends JPanel {
 	private static final long serialVersionUID = 1L;
+	private static final int INTERVAL_LEVELS_DATASET = 2;
 	private final DefaultTableModel rows = new DefaultTableModel(
 			new String[] { "First camera frame", "Last camera frame (inclusive)", "Fraction consumed" }, 0);
 	private final JTable table = new JTable(rows);
@@ -58,7 +66,8 @@ final class ManualFractionPanel extends JPanel {
 	private final JButton nextSpot = new JButton(">");
 	private boolean browseLimited;
 	private List<String> browsableSpots = List.of();
-	private final JCheckBox showFlyPresence = new JCheckBox("Show fly presence", true);
+	private final JCheckBox showFlyPresence = new JCheckBox("Fly presence", true);
+	private final JCheckBox showLevels = new JCheckBox("Levels");
 	private final JCheckBox autoSeekCamera = new JCheckBox("Auto-seek camera", true);
 	private Consumer<String> spotSelected = name -> { };
 	private boolean changingSpots;
@@ -124,6 +133,7 @@ final class ManualFractionPanel extends JPanel {
 		navigation.add(spotSelector);
 		navigation.add(nextSpot);
 		navigation.add(showFlyPresence);
+		navigation.add(showLevels);
 		navigation.add(useCalculated);
 		navigation.add(merge);
 		autoSeekCamera.setToolTipText("Jump to the relevant camera frame when reviewing a spot. Turn off to review from the chart and kymograph.");
@@ -133,6 +143,10 @@ final class ManualFractionPanel extends JPanel {
 		merge.setToolTipText("Merge adjoining rows using the first interval's fraction consumed.");
 		showFlyPresence.setEnabled(false);
 		showFlyPresence.addItemListener(e -> updateFlyPresence());
+		showLevels.setEnabled(false);
+		showLevels.setToolTipText("Show the levels from the interval table on the signal graph.");
+		showLevels.addItemListener(e -> updateIntervalLevels());
+		measurementChart.bindGuideUpdates(this::updateIntervalLevels);
 		spotSelector.setPrototypeDisplayValue("spot_000_000_000");
 		spotSelector.setEnabled(false);
 		spotSelector.addActionListener(e -> {
@@ -637,6 +651,11 @@ final class ManualFractionPanel extends JPanel {
 		} else {
 			SpotMethodResult data = measurementInput.primary.get(source);
 			signalPlot = SpotSecondaryCharts.measurementPlot(source, data, source.toString());
+			XYLineAndShapeRenderer levels = new XYLineAndShapeRenderer(true, false);
+			levels.setSeriesPaint(0, Color.RED);
+			levels.setSeriesStroke(0, new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+			signalPlot.setRenderer(INTERVAL_LEVELS_DATASET, levels);
+			signalPlot.setDatasetRenderingOrder(DatasetRenderingOrder.FORWARD);
 			CombinedDomainXYPlot combined = new CombinedDomainXYPlot(new NumberAxis("Elapsed time (minutes)"));
 			combined.add(signalPlot, 1);
 			JFreeChart chart = new JFreeChart(null, JFreeChart.DEFAULT_TITLE_FONT, combined, false);
@@ -649,6 +668,7 @@ final class ManualFractionPanel extends JPanel {
 					new PlateauEvidenceChartPanel.Reference(source, reference)));
 		}
 		showFlyPresence.setEnabled(signalPlot != null);
+		showLevels.setEnabled(signalPlot != null);
 		updateFlyPresence();
 		updateMeasurementGuides();
 		kymograph.repaint();
@@ -661,6 +681,36 @@ final class ManualFractionPanel extends JPanel {
 		signalPlot.getRangeAxis(1).setVisible(visible);
 	}
 
+	private void updateIntervalLevels() {
+		if (signalPlot == null) return;
+		if (!showLevels.isSelected()) {
+			if (signalPlot.getDataset(INTERVAL_LEVELS_DATASET) != null)
+				signalPlot.setDataset(INTERVAL_LEVELS_DATASET, null);
+			return;
+		}
+		TreeMap<Integer, IntervalBoundary> boundaries = intervalBoundaries();
+		List<ManualInterval> intervals = new ArrayList<>();
+		for (int row = 0; row < rows.getRowCount(); row++) {
+			int first = frameInCell(row, 0), last = frameInCell(row, 1);
+			double consumed = consumedInRow(row);
+			if (first >= 0 && last >= first && last < clock.length && consumed >= 0 && consumed <= 1)
+				intervals.add(new ManualInterval(clock[first], intervalEnd(last, boundaries), consumed));
+		}
+		intervals.sort(Comparator.comparingDouble(interval -> interval.start));
+		XYSeries levels = new XYSeries("Interval levels", false);
+		double previousEnd = Double.NaN;
+		for (ManualInterval interval : intervals) {
+			double level = measurementChart.levelAtRemaining(signalPlot, 1 - interval.consumed);
+			if (!Double.isFinite(level)) break;
+			double start = interval.start / 60;
+			if (levels.getItemCount() > 0 && Math.nextUp(previousEnd) != interval.start) levels.add(start, null);
+			levels.add(start, level);
+			levels.add(interval.end / 60, level);
+			previousEnd = interval.end;
+		}
+		signalPlot.setDataset(INTERVAL_LEVELS_DATASET, new XYSeriesCollection(levels));
+	}
+
 	private void setIntervalLevel(double remaining) {
 		int row = table.getSelectedRow();
 		if (row < 0 || !editable || table.isEditing() && !table.getCellEditor().stopCellEditing()) return;
@@ -670,17 +720,17 @@ final class ManualFractionPanel extends JPanel {
 
 	private void updateMeasurementGuides() {
 		int row = table.getSelectedRow();
-		double consumed = 0.5;
-		if (row >= 0 && row < rows.getRowCount()) {
-			Object value = rows.getValueAt(row, 2);
-			try {
-				double entered = Double.parseDouble(Objects.toString(value, ""));
-				if (Double.isFinite(entered)) consumed = entered;
-			} catch (NumberFormatException ignored) {
-				// A new row starts with the level guide halfway between Hmin and Hmax.
-			}
+		double consumed = row >= 0 && row < rows.getRowCount() ? consumedInRow(row) : Double.NaN;
+		measurementChart.updateGuides(editable && measurementInput != null,
+				Double.isFinite(consumed) ? 1 - consumed : 0.5);
+	}
+
+	private double consumedInRow(int row) {
+		try {
+			return Double.parseDouble(Objects.toString(rows.getValueAt(row, 2), ""));
+		} catch (NumberFormatException ignored) {
+			return Double.NaN;
 		}
-		measurementChart.updateGuides(editable && measurementInput != null, 1 - consumed);
 	}
 
 	Decision decision(String fingerprint) {
