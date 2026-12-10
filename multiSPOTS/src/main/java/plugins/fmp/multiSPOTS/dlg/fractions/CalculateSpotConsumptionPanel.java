@@ -166,6 +166,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	private boolean displayingDecision;
 	private boolean busy;
 	private boolean dirty;
+	private String savedInputFingerprint;
 	private boolean selectingExperiment;
 	private boolean closing;
 	// Calculated results can be saved without treating calculation alone as a user edit.
@@ -556,9 +557,10 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		intactPercent.setValue(usedSettings.intactRatio * 100);
 		emptyPercent.setValue(usedSettings.emptyRatio * 100);
 		confirmations.setValue(usedSettings.confirmations);
-		if (input != null) setLoadedInputs(input);
+		setLoadedInputs(input);
 		calculationData = input == null ? null : input.inputs;
 		prepared = null;
+		changedEvidence = null;
 		reviewInputsCurrent = input != null && warning == null;
 		calibrations.clear();
 		saved.calibrations.forEach((spot, levels) -> calibrations.put(spot, new LinkedHashMap<>(levels)));
@@ -566,7 +568,9 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		decisions.putAll(saved.decisions);
 		dirty = false;
 		reviewDirty = false;
+		savedInputFingerprint = saved.descriptor.inputFingerprint;
 		result = saved;
+		partialProposals.clear();
 		manualFraction.setSpots(saved.fractions.stream().map(fraction -> fraction.spot)
 				.collect(Collectors.toList()));
 		showSavedReview(saved.decisions.size(), saved.decisionHistory.size());
@@ -575,6 +579,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		}
 		if (reviewFilter.getSelectedIndex() != ALL_SPOTS_FILTER) reviewFilter.setSelectedIndex(ALL_SPOTS_FILTER);
 		else refreshRows();
+		if (aggregateFrame != null && aggregateFrame.isVisible()) updateAggregateChart();
 	}
 
 	private void showSavedReview(int decisions, int archived) {
@@ -640,6 +645,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		partialProposals.clear();
 		dirty = false;
 		reviewDirty = false;
+		savedInputFingerprint = null;
 		changedEvidence = null;
 		tableModel.setRowCount(0);
 		explanation.setText("");
@@ -702,14 +708,14 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			task("Calculating from primary evidence...", () -> {
 				SpotSecondaryInputLoader.Loaded input = SpotSecondaryInputLoader.load(exp, results, bin,
 						new ArrayList<>(requested));
+				Result saved = reuseWorking ? null : SpotSecondaryStore.read(results);
+				String onDiskFingerprint = reuseWorking ? savedInputFingerprint
+						: saved == null ? null : saved.descriptor.inputFingerprint;
 				List<ArchivedDecision> history = reuseWorking ? result.decisionHistory : new ArrayList<>();
-				if (!reuseWorking) {
-					Result saved = SpotSecondaryStore.read(results);
-					if (saved != null) {
-						working.putAll(saved.decisions);
-						history = saved.decisionHistory;
-						saved.calibrations.forEach((spot, levels) -> workingCalibrations.put(spot, new LinkedHashMap<>(levels)));
-					}
+				if (saved != null) {
+					working.putAll(saved.decisions);
+					history = saved.decisionHistory;
+					saved.calibrations.forEach((spot, levels) -> workingCalibrations.put(spot, new LinkedHashMap<>(levels)));
 				}
 				Set<String> availableSpots = new LinkedHashSet<>();
 				for (Input spotInput : input.inputs) {
@@ -746,7 +752,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 					usedSettings = settings;
 					decisions.clear();
 					decisions.putAll(working);
-					dirty = true;
+					savedInputFingerprint = onDiskFingerprint;
+					updateCalculationSaveState();
 					if (reviewFilter.getSelectedIndex() == PARTIAL_PROPOSALS_FILTER)
 						reviewFilter.setSelectedIndex(REQUIRED_FILTER);
 					else refreshRows();
@@ -793,7 +800,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		usedSettings = candidate.descriptor.settings;
 		workload.copyAppliedThresholds(intactPercent, emptyPercent, confirmations);
 		if (reviewFilter.getSelectedIndex() == PARTIAL_PROPOSALS_FILTER) reviewFilter.setSelectedIndex(REQUIRED_FILTER);
-		dirty = true;
+		updateCalculationSaveState();
 		refreshRows();
 		selectRow();
 		if (aggregateFrame != null && aggregateFrame.isVisible()) {
@@ -1293,7 +1300,11 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	}
 
 	private void saveNow(Runnable after) {
-		if (result == null || busy) {
+		if (result == null || busy || savedAnalysisLookup != null) {
+			return;
+		}
+		if (!dirty) {
+			if (after != null) after.run();
 			return;
 		}
 		String blocked = saveRecalculationReason();
@@ -1323,21 +1334,19 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	}
 
 	private void writeSnapshot(Runnable after, boolean offerRecovery) {
+		if (!dirty) {
+			if (after != null) after.run();
+			return;
+		}
 		if (!recipeCurrent()) {
 			showSaveFailure(saveRecalculationReason());
 			return;
 		}
 		long unresolved = result.fractions.stream().filter(fraction -> fraction.review == Review.REQUIRED).count();
 		if (unresolved > 0) {
-			String message = unresolved + " spots still require review. Save the current results?";
 			long awaitingConfirmation = result.fractions.stream()
 					.filter(fraction -> awaitsConfirmation(result.decisions.get(fraction.spot))).count();
-			if (awaitingConfirmation > 0) {
-				message += "\n" + awaitingConfirmation + " prior decisions still need confirmation. "
-						+ "Saving retains them and uses the recalculated results for those spots.";
-			}
-			if (JOptionPane.showConfirmDialog(this, message, "Save secondary measurements",
-					JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+			if (!confirmUnresolvedSave(unresolved, awaitingConfirmation)) return;
 		}
 		Result snapshot = new Result(result.descriptor, result.fractions, result.decisions, result.decisionHistory, calibrations);
 		Path directory = resultsDirectory;
@@ -1346,6 +1355,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			return () -> {
 				dirty = false;
 				reviewDirty = false;
+				savedInputFingerprint = snapshot.descriptor.inputFingerprint;
 				if (after != null) {
 					after.run();
 				} else {
@@ -1366,6 +1376,25 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			}
 			showSaveFailure(failure);
 		});
+	}
+
+	private boolean confirmUnresolvedSave(long unresolved, long awaitingConfirmation) {
+		String message = unresolved + " spots still require review.";
+		if (awaitingConfirmation > 0) {
+			message += "\n" + awaitingConfirmation + " prior decisions still need confirmation. "
+					+ "Saving retains them and uses the recalculated results for those spots.";
+		}
+		if (savedInputFingerprint != null && !reviewDirty) {
+			String keep = "Keep saved results";
+			int choice = JOptionPane.showOptionDialog(this,
+					"The recalculated results differ from the saved calculation.\n" + message,
+					"Replace saved consumption results", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
+					null, new String[] { keep, "Overwrite saved results" }, keep);
+			if (choice == 0) loadSavedAnalysis(experiment);
+			return choice == 1;
+		}
+		return JOptionPane.showConfirmDialog(this, message + "\nSave the current results?", "Save secondary measurements",
+				JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION;
 	}
 
 	private void showSaveFailure(Throwable failure) {
@@ -1543,6 +1572,10 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 
 	private void setLoadedInputs(SpotSecondaryInputLoader.Loaded inputs) {
 		loaded = inputs;
+		if (inputs == null) {
+			recordedCameraClock = new double[0];
+			return;
+		}
 		for (Input input : inputs.inputs) {
 			for (Map.Entry<Source, SpotMethodResult> entry : input.primary.entrySet()) {
 				if (entry.getKey().method == SpotMeasurementMethod.FILTER) {
@@ -1733,7 +1766,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				&& usedSources.equals(calculationInputs.getSelectedValuesList()));
 		boolean editable = canReview();
 		proposePartial.setEnabled(editable && usedSources.contains(SpotSecondaryInputLoader.FILTER));
-		save.setEnabled(!busy && result != null && dirty);
+		save.setEnabled(!busy && savedAnalysisLookup == null && result != null && dirty);
 		save.setText(!busy && result != null && !dirty && recipeCurrent() ? "3. Saved" : "3. Save");
 		boolean selected = !busy && selectedFraction() != null;
 		inspect.setEnabled(selected && selectedInput() != null);
@@ -1756,7 +1789,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	}
 
 	private boolean canReview() {
-		return !busy && result != null && reviewInputsCurrent && recipeCurrent();
+		return !busy && savedAnalysisLookup == null && result != null && reviewInputsCurrent && recipeCurrent();
 	}
 
 	private boolean recipeCurrent() {
@@ -1777,6 +1810,10 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			return "Calculated (not saved)";
 		}
 		return "Saved";
+	}
+
+	private void updateCalculationSaveState() {
+		dirty = reviewDirty || !Objects.equals(savedInputFingerprint, result.descriptor.inputFingerprint);
 	}
 
 	private void recipeChanged() {
