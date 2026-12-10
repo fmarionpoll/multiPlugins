@@ -265,7 +265,7 @@ public class CalculateSpotFractionsPanelTest {
         }
     }
 
-    @Test public void finalManualIntervalIncludesTheSameFrameFromTheKymographClock() throws Exception {
+    @Test public void manualIntervalThroughTheLastFrameCoversTheEndOfTheCalculatedResult() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             double finalFrame = 8189.0;
             double[] clock = {0, 20, Math.nextDown(finalFrame)};
@@ -282,8 +282,9 @@ public class CalculateSpotFractionsPanelTest {
                 JButton add = descendants(panel, JButton.class).stream()
                         .filter(button -> button.getText().equals("Add interval")).findFirst().get();
                 add.doClick();
-                double expectedEnd = finalSample == finalFrame ? finalFrame : clock[2];
-                assertEquals(expectedEnd, panel.decision("inputs").intervals.get(0).end, 0);
+                assertEquals(finalSample, panel.decision("inputs").intervals.get(0).end, 0);
+                descendants(panel, JTable.class).get(0).setValueAt(1, 0, 1);
+                assertEquals(clock[1], panel.decision("inputs").intervals.get(0).end, 0);
             }
         });
     }
@@ -356,6 +357,18 @@ public class CalculateSpotFractionsPanelTest {
             Decision consumedLater = new Decision(DecisionKind.CONSUMED_FROM, times[1], "Fully consumed later", "inputs");
             panel.showSpot(input, fraction, consumedLater, times);
             assertEquals(0, table.getRowCount());
+
+            Fraction optional = new Fraction("A", 0, "", "", "active", Review.OPTIONAL, false, "",
+                    times, new double[] {0, 0, Double.NaN, 0.5, 1, 1}, new double[] {0, 0, 0, 0.5, 1, 1},
+                    new double[] {0, 0, 1, 0.5, 1, 1}, new int[] {1, 1, 8, 1, 1, 1}, new long[6]);
+            panel.showSpot(input, optional, null, times);
+            assertEquals(0, table.getRowCount());
+            assertEquals("Current fraction", signal.getDataset(2).getSeriesKey(0));
+            assertEquals(100, signal.getDataset(2).getYValue(0, 0), 0);
+            assertNull(signal.getDataset(2).getY(0, 2));
+            assertEquals(50, signal.getDataset(2).getYValue(0, 3), 0);
+            assertEquals(signal.getDataset(2).getXValue(0, 4), signal.getDataset(2).getXValue(0, 5), 0);
+            assertEquals(0, signal.getDataset(2).getYValue(0, 5), 0);
             levels.doClick();
             assertNull(signal.getDataset(2));
             assertFalse(signal.getRangeAxis(2).isVisible());
@@ -659,6 +672,37 @@ public class CalculateSpotFractionsPanelTest {
         });
     }
 
+    @Test public void importingASingleCalculatedPlateauMakesBothSidesOfItsBoundaryEditable() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            double[] times = {0, 20, 40, 60};
+            plugins.fmp.multitools.experiment.spot.Spot spot = new plugins.fmp.multitools.experiment.spot.Spot();
+            spot.getProperties().setName("A");
+            Input input = new Input(spot, Collections.emptyMap());
+            for (boolean knownEnding : new boolean[] {true, false}) {
+                double unknown = Double.NaN;
+                double[] consumed = knownEnding ? new double[] {unknown, unknown, 1, 1} : new double[] {0, 0, unknown, unknown};
+                double[] lower = knownEnding ? new double[] {0, 0, 1, 1} : new double[4];
+                double[] upper = knownEnding ? new double[] {1, 1, 1, 1} : new double[] {0, 0, 1, 1};
+                int[] flags = knownEnding ? new int[] {8, 8, 1, 1} : new int[] {1, 1, 8, 8};
+                Fraction fraction = new Fraction("A", 0, "", "", "active", Review.REQUIRED, false, "",
+                        times, consumed, lower, upper, flags, new long[4]);
+                ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
+                panel.showSpot(input, fraction, null, times);
+                panel.setActionsEnabled(true);
+                descendants(panel, JButton.class).stream().filter(button -> button.getText().equals("Use calculated intervals"))
+                        .findFirst().get().doClick();
+                JTable table = descendants(panel, JTable.class).get(0);
+                assertEquals(2, table.getRowCount());
+                assertEquals(0, table.getValueAt(0, 0));
+                assertEquals(1, table.getValueAt(0, 1));
+                assertEquals(0.0, table.getValueAt(0, 2));
+                assertEquals(2, table.getValueAt(1, 0));
+                assertEquals(3, table.getValueAt(1, 1));
+                assertEquals(knownEnding ? 1.0 : "", table.getValueAt(1, 2));
+            }
+        });
+    }
+
     @Test public void calculatedIntervalsKeepUnknownGapsAndMergeAdjoiningRows() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             double[] clock = {0, 20, 40, 60, 80, 100, 120};
@@ -728,6 +772,7 @@ public class CalculateSpotFractionsPanelTest {
             panel.showSpot(input, fraction, null, clock);
             panel.setActionsEnabled(true);
             assertTrue(panel.showPartialProposal(proposal));
+            assertFalse(panel.hasPendingIntervals("A"));
             JTable table = descendants(panel, JTable.class).get(0);
             assertEquals(2, table.getRowCount());
             assertEquals(22, table.getValueAt(0, 1));
@@ -738,7 +783,12 @@ public class CalculateSpotFractionsPanelTest {
             table.setValueAt(.45, 1, 2);
             panel.showSpot(input, fraction, null, clock);
             assertFalse(panel.showPartialProposal(proposal));
-            assertEquals(.45, panel.decision("inputs").intervals.get(1).consumed, 0);
+            assertTrue(panel.hasPendingIntervals("A"));
+            assertFalse(panel.hasPendingIntervals("B"));
+            Decision applied = panel.decision("inputs");
+            assertEquals(.45, applied.intervals.get(1).consumed, 0);
+            panel.showSpot(input, fraction, applied, clock);
+            assertFalse(panel.hasPendingIntervals("A"));
         });
     }
 

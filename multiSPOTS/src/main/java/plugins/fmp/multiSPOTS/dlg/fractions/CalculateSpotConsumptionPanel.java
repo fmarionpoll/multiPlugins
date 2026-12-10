@@ -100,6 +100,7 @@ import plugins.fmp.multitools.tools.chart.interaction.SpotChartRoiFocus;
 public final class CalculateSpotConsumptionPanel extends JPanel implements SequenceListener, ViewerListener {
 	private static final long serialVersionUID = 1L;
 	private static final int REQUIRED_FILTER = 0;
+	private static final int OPTIONAL_FILTER = 1;
 	private static final int ALL_SPOTS_FILTER = 2;
 	private static final int MANUAL_PLATEAUS_FILTER = 3;
 	private static final int REVIEWED_SPOTS_FILTER = 4;
@@ -138,6 +139,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	private final JSpinner confirmations = new JSpinner(new SpinnerNumberModel(3, 2, 20, 1));
 	private final JLabel summary = new JLabel("Calculate from primary measurements. Nothing is saved until Save.");
 	private final JLabel savedReviewStatus = new JLabel();
+	private final JLabel lastAppliedReview = new JLabel();
 	private final JTextArea explanation = new JTextArea(4, 70);
 	private final JButton rulesButton = new JButton("How fractions are determined");
 	private final JButton preview = new JButton("Preview review workload");
@@ -197,6 +199,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		manualFraction.bindFrameNavigation(this::seekCameraMinutes);
 		manualFraction.bindCalibrations(calibrations, this::calibrationChanged);
 		manualFraction.bindSpotSelection(this::selectManualSpot);
+		manualFraction.bindIntervalEditsChanged(this::refreshActions);
 		setLayout(new BorderLayout(6, 6));
 		FlowLayout flowLayout = new FlowLayout(FlowLayout.LEFT, 5, 3);
 
@@ -300,6 +303,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		reviewControlsPanel.add(decisionPanel);
 		reviewControlsPanel.add(plateauFields);
 		reviewControlsPanel.add(reasonPanel);
+		lastAppliedReview.setVisible(false);
+		reviewControlsPanel.add(lastAppliedReview);
 
 		JSplitPane splitPane = new JSplitPane(JSplitPane.VERTICAL_SPLIT, new JScrollPane(reviewTable), reviewControlsPanel);
 		splitPane.setResizeWeight(.65);
@@ -570,6 +575,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		reviewDirty = false;
 		savedInputFingerprint = saved.descriptor.inputFingerprint;
 		result = saved;
+		lastAppliedReview.setVisible(false);
 		partialProposals.clear();
 		manualFraction.setSpots(saved.fractions.stream().map(fraction -> fraction.spot)
 				.collect(Collectors.toList()));
@@ -625,6 +631,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	}
 
 	private void clearState(String message) {
+		lastAppliedReview.setVisible(false);
 		listenForCameraFrames(null);
 		reviewedSpot = null;
 		requestKymograph(null);
@@ -743,6 +750,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 					reviewInputsCurrent = true;
 					savedReviewStatus.setToolTipText(null);
 					result = calculated;
+					lastAppliedReview.setVisible(false);
 					partialProposals.clear();
 					changedEvidence = null;
 					List<String> spotNames = new ArrayList<>();
@@ -795,6 +803,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			return;
 		}
 		result = candidate;
+		lastAppliedReview.setVisible(false);
 		partialProposals.clear();
 		prepared = workload.acceptedCalculation();
 		usedSettings = candidate.descriptor.settings;
@@ -883,18 +892,9 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			if (!matchesReviewFilter(fraction)) {
 				continue;
 			}
-			double last = fraction.consumed.length == 0 ? Double.NaN : fraction.consumed[fraction.consumed.length - 1];
-			Object consumedValue;
-			if (fraction.excluded) {
-				consumedValue = "Excluded";
-			} else if (Double.isFinite(last)) {
-				consumedValue = last;
-			} else {
-				consumedValue = "Unknown";
-			}
 			PartialConsumptionProposal proposal = partialProposals.get(fraction.spot);
 			String note = proposal == null ? fraction.explanation : proposal.description() + ". " + fraction.explanation;
-			tableModel.addRow(new Object[] { fraction.spot, fraction.cage, fraction.review, consumedValue, note });
+			tableModel.addRow(new Object[] { fraction.spot, fraction.cage, fraction.review, finalConsumed(fraction), note });
 		}
 		publishBrowsableSpots();
 		summary.setText(result.fractions.size() + " spots | " + required + " required | " + optional + " optional | "
@@ -928,11 +928,19 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		manualFraction.setBrowsableSpots(names);
 	}
 
+	private static Object finalConsumed(Fraction fraction) {
+		if (fraction.excluded) return "Excluded";
+		double[] consumed = fraction.consumed;
+		double last = consumed.length == 0 ? Double.NaN : consumed[consumed.length - 1];
+		if (Double.isFinite(last)) return last;
+		return "Unknown";
+	}
+
 	private boolean matchesReviewFilter(Fraction fraction) {
 		switch (reviewFilter.getSelectedIndex()) {
 		case REQUIRED_FILTER:
 			return fraction.review == Review.REQUIRED;
-		case 1:
+		case OPTIONAL_FILTER:
 			return fraction.review == Review.OPTIONAL;
 		case MANUAL_PLATEAUS_FILTER:
 			Decision decision = decisions.get(fraction.spot);
@@ -1111,7 +1119,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				}
 				plateauEnd.commitEdit();
 				int endFrame = ((Number) plateauEnd.getValue()).intValue();
-				end = cameraTime(endFrame);
+				end = ManualFractionPanel.endOfFrame(cameraClock(), endFrame, fraction.times);
 				if (end < time) {
 					throw new IllegalArgumentException("The last plateau frame must be at or after the first");
 				}
@@ -1158,7 +1166,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		try {
 			Decision candidate = manualFraction.decision(result.descriptor.inputFingerprint);
 			if (applyIntervals) {
-				recalculateDecisions(fraction.spot, candidate);
+				recalculateDecisions(Collections.singleton(fraction.spot), candidate,
+						() -> manualFraction.markIntervalsApplied(fraction.spot));
 				return;
 			}
 			int revision = manualFraction.revision();
@@ -1202,6 +1211,10 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	}
 
 	private void recalculateDecisions(Set<String> editedSpots, Decision editedDecision) {
+		recalculateDecisions(editedSpots, editedDecision, null);
+	}
+
+	private void recalculateDecisions(Set<String> editedSpots, Decision editedDecision, Runnable after) {
 		String singleSpot = editedSpots.size() == 1 ? editedSpots.iterator().next() : null;
 		int selectedRow = reviewTable.getSelectedRow();
 		Map<String, Decision> copy = new LinkedHashMap<>(decisions);
@@ -1228,10 +1241,11 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				partialProposals.keySet().removeAll(editedSpots);
 				dirty = true;
 				reviewDirty = true;
-				boolean reviewingProposals = reviewFilter.getSelectedIndex() == PARTIAL_PROPOSALS_FILTER;
+				int filter = reviewFilter.getSelectedIndex();
+				boolean reviewingProposals = filter == PARTIAL_PROPOSALS_FILTER;
 				if (reviewingProposals && partialProposals.isEmpty()) {
 					reviewFilter.setSelectedIndex(REQUIRED_FILTER);
-				} else if (reviewingProposals || reviewFilter.getSelectedIndex() == REQUIRED_FILTER) {
+				} else if (reviewingProposals || filter == REQUIRED_FILTER || filter == OPTIONAL_FILTER) {
 					// If the edited spot leaves the queue, the next spot takes its place.
 					refreshRows(selectedRow);
 				} else if (singleSpot != null && editedDecision != null
@@ -1240,6 +1254,21 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 							? MANUAL_PLATEAUS_FILTER : REVIEWED_SPOTS_FILTER);
 				} else {
 					refreshRows();
+				}
+				lastAppliedReview.setVisible(editedDecision != null);
+				if (editedDecision != null && singleSpot != null) {
+					next.fractions.stream().filter(fraction -> fraction.spot.equals(singleSpot)).findFirst()
+							.ifPresent(fraction -> {
+								Object finalValue = finalConsumed(fraction);
+								String message = singleSpot + " applied. Final consumed " + finalValue + ".";
+								if ("Unknown".equals(finalValue) && isPlateauDecision(editedDecision.kind))
+									message += " Set a level through the last frame to specify the final value.";
+								else if (fraction.review == Review.REQUIRED)
+									message += " This spot still requires review.";
+								lastAppliedReview.setText(message);
+							});
+				} else if (editedDecision != null) {
+					lastAppliedReview.setText("Applied the review decision to " + editedSpots.size() + " spots.");
 				}
 				if (singleSpot != null && editedDecision != null && (!reviewingProposals || Objects.equals(selectedName(), singleSpot))) {
 					selectSpot(singleSpot);
@@ -1250,6 +1279,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				if (aggregateFrame != null && aggregateFrame.isVisible()) {
 					updateAggregateChart();
 				}
+				if (after != null) after.run();
 			};
 		});
 	}
@@ -1303,6 +1333,28 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		if (result == null || busy || savedAnalysisLookup != null) {
 			return;
 		}
+		if (hasPendingManualIntervals()) {
+			if (!canReview()) {
+				showSaveFailure("Calculate from the current inputs before applying these interval edits.");
+				return;
+			}
+			try {
+				Decision candidate = manualFraction.decision(result.descriptor.inputFingerprint);
+				String spot = selectedName();
+				recalculateDecisions(Collections.singleton(spot), candidate, () -> {
+					manualFraction.markIntervalsApplied(spot);
+					saveAppliedResults(after);
+				});
+			} catch (IllegalArgumentException ex) {
+				manualFraction.showStatus(ex.getMessage());
+				error(ex);
+			}
+			return;
+		}
+		saveAppliedResults(after);
+	}
+
+	private void saveAppliedResults(Runnable after) {
 		if (!dirty) {
 			if (after != null) after.run();
 			return;
@@ -1346,7 +1398,11 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		if (unresolved > 0) {
 			long awaitingConfirmation = result.fractions.stream()
 					.filter(fraction -> awaitsConfirmation(result.decisions.get(fraction.spot))).count();
-			if (!confirmUnresolvedSave(unresolved, awaitingConfirmation)) return;
+			long editedButRequired = result.fractions.stream().filter(fraction -> fraction.review == Review.REQUIRED)
+					.map(fraction -> result.decisions.get(fraction.spot))
+					.filter(decision -> isPlateauDecision(decision == null ? null : decision.kind)
+							&& !awaitsConfirmation(decision)).count();
+			if (!confirmUnresolvedSave(unresolved, awaitingConfirmation, editedButRequired)) return;
 		}
 		Result snapshot = new Result(result.descriptor, result.fractions, result.decisions, result.decisionHistory, calibrations);
 		Path directory = resultsDirectory;
@@ -1378,8 +1434,11 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		});
 	}
 
-	private boolean confirmUnresolvedSave(long unresolved, long awaitingConfirmation) {
+	private boolean confirmUnresolvedSave(long unresolved, long awaitingConfirmation, long editedButRequired) {
 		String message = unresolved + " spots still require review.";
+		if (editedButRequired > 0) {
+			message += "\n" + editedButRequired + " still need review after interval edits.";
+		}
 		if (awaitingConfirmation > 0) {
 			message += "\n" + awaitingConfirmation + " prior decisions still need confirmation. "
 					+ "Saving retains them and uses the recalculated results for those spots.";
@@ -1387,7 +1446,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		if (savedInputFingerprint != null && !reviewDirty) {
 			String keep = "Keep saved results";
 			int choice = JOptionPane.showOptionDialog(this,
-					"The recalculated results differ from the saved calculation.\n" + message,
+					"The recalculation used different inputs or rules from the saved calculation.\n" + message,
 					"Replace saved consumption results", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
 					null, new String[] { keep, "Overwrite saved results" }, keep);
 			if (choice == 0) loadSavedAnalysis(experiment);
@@ -1766,8 +1825,9 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				&& usedSources.equals(calculationInputs.getSelectedValuesList()));
 		boolean editable = canReview();
 		proposePartial.setEnabled(editable && usedSources.contains(SpotSecondaryInputLoader.FILTER));
-		save.setEnabled(!busy && savedAnalysisLookup == null && result != null && dirty);
-		save.setText(!busy && result != null && !dirty && recipeCurrent() ? "3. Saved" : "3. Save");
+		boolean needsSave = dirty || hasPendingManualIntervals();
+		save.setEnabled(!busy && savedAnalysisLookup == null && result != null && needsSave);
+		save.setText(!busy && result != null && !needsSave && recipeCurrent() ? "3. Saved" : "3. Save");
 		boolean selected = !busy && selectedFraction() != null;
 		inspect.setEnabled(selected && selectedInput() != null);
 		evidence.setEnabled(inspect.isEnabled());
@@ -1786,6 +1846,10 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		aggregates.setEnabled(!busy && result != null);
 		calculationInputs.setEnabled(!busy && savedAnalysisLookup == null);
 		evidenceInputs.setEnabled(!busy && savedAnalysisLookup == null);
+	}
+
+	private boolean hasPendingManualIntervals() {
+		return reviewTable.getSelectedRowCount() == 1 && manualFraction.hasPendingIntervals(selectedName());
 	}
 
 	private boolean canReview() {

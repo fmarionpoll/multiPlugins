@@ -103,6 +103,8 @@ final class ManualFractionPanel extends JPanel {
 	private PartialConsumptionProposal shownProposal;
 	private int proposalRevision;
 	private int revision;
+	private int loadedRevision;
+	private Runnable intervalEditsChanged = () -> { };
 	private boolean showingSpot;
 	private boolean updatingBoundaries;
 	private boolean changingMeasurements;
@@ -153,7 +155,7 @@ final class ManualFractionPanel extends JPanel {
 		showFlyPresence.setEnabled(false);
 		showFlyPresence.addItemListener(e -> updateFlyPresence());
 		showLevels.setEnabled(false);
-		showLevels.setToolTipText("Show the levels from the interval table on the signal graph.");
+		showLevels.setToolTipText("Show interval levels, or the current fraction when the interval table is empty.");
 		showLevels.addItemListener(e -> updateIntervalLevels());
 		measurementChart.bindGuideUpdates(this::updateIntervalLevels);
 		spotSelector.setPrototypeDisplayValue("spot_000_000_000");
@@ -239,6 +241,7 @@ final class ManualFractionPanel extends JPanel {
 				comment.setText(decision.reason);
 			}
 			showingSpot = false;
+			loadedRevision = revision;
 			if (rows.getRowCount() > 0) table.setRowSelectionInterval(0, 0);
 		}
 		if (measurementInput != input) setMeasurementInput(input);
@@ -264,6 +267,7 @@ final class ManualFractionPanel extends JPanel {
 		updatingBoundaries = false;
 		shownProposal = proposal;
 		proposalRevision = revision;
+		loadedRevision = revision;
 		intervalsChanged();
 		return true;
 	}
@@ -368,6 +372,18 @@ final class ManualFractionPanel extends JPanel {
 		return revision;
 	}
 
+	void bindIntervalEditsChanged(Runnable changed) {
+		intervalEditsChanged = changed;
+	}
+
+	boolean hasPendingIntervals(String selectedSpot) {
+		return spot != null && spot.equals(selectedSpot) && revision != loadedRevision && rows.getRowCount() > 0;
+	}
+
+	void markIntervalsApplied(String appliedSpot) {
+		if (Objects.equals(spot, appliedSpot)) loadedRevision = revision;
+	}
+
 	void setActionsEnabled(boolean enabled) {
 		editable = enabled;
 		remove.setEnabled(enabled);
@@ -396,7 +412,8 @@ final class ManualFractionPanel extends JPanel {
 		for (int frame = 0; frame < clock.length; frame++) {
 			double value = sample < sampleTimes.length ? currentFraction.consumed[sample] : Double.NaN;
 			int firstSample = sample;
-			double end = frame + 1 == clock.length ? clock[frame] : Math.nextDown(clock[frame + 1]);
+			double end = frame + 1 == clock.length ? endOfFrame(clock, frame, sampleTimes)
+					: Math.nextDown(clock[frame + 1]);
 			// A frame with mixed or unknown fractions stays outside the editable rows.
 			while (sample < sampleTimes.length && sampleTimes[sample] <= end) {
 				if (currentFraction.consumed[sample] != value) value = Double.NaN;
@@ -428,9 +445,25 @@ final class ManualFractionPanel extends JPanel {
 			return;
 		}
 
+		int firstCalculatedFrame = (Integer) calculatedRows.get(calculatedRows.size() - 1)[0];
+		int lastCalculatedFrame = (Integer) calculatedRows.get(0)[1];
+		int finalFrame = clock.length - 1;
 		updatingBoundaries = true;
+		if (firstCalculatedFrame > 0 && hasSamples(clock[0], Math.nextDown(clock[firstCalculatedFrame]))) {
+			rows.addRow(new Object[] { 0, firstCalculatedFrame - 1, 0.0 });
+		}
 		for (int i = calculatedRows.size() - 1; i >= 0; i--) rows.addRow(calculatedRows.get(i));
-		table.setRowSelectionInterval(0, 0);
+		int selectedRow = 0;
+		if (lastCalculatedFrame < finalFrame) {
+			int start = lastCalculatedFrame + 1;
+			double end = intervalEnd(finalFrame, Collections.emptyMap());
+			if (hasSamples(clock[start], end)) {
+				double consumed = estimateIntervalConsumption(clock[start], end);
+				rows.addRow(new Object[] { start, finalFrame, Double.isFinite(consumed) ? consumed : "" });
+				selectedRow = rows.getRowCount() - 1;
+			}
+		}
+		table.setRowSelectionInterval(selectedRow, selectedRow);
 		placeBoundary.setSelected(false);
 		updatingBoundaries = false;
 		intervalsChanged();
@@ -614,18 +647,21 @@ final class ManualFractionPanel extends JPanel {
 		status.setText("Interval edits pending. Click Apply intervals, then 3. Save in the calculation window.");
 		updateMeasurementGuides();
 		updateIntervalBoundaries();
+		intervalEditsChanged.run();
 	}
 
 	private double intervalEnd(int last, Map<Integer, IntervalBoundary> boundaries) {
 		IntervalBoundary next = boundaries.get(last + 1);
 		if (next != null && next.after >= 0) return Math.nextDown(clock[last + 1]);
-		double end = clock[last];
-		if (last == clock.length - 1 && sampleTimes.length > 0) {
-			// Different conversions from milliseconds can place the same final frame one double apart.
-			double finalSample = sampleTimes[sampleTimes.length - 1];
-			if (finalSample == Math.nextUp(end)) return finalSample;
-		}
-		return end;
+		return endOfFrame(clock, last, sampleTimes);
+	}
+
+	static double endOfFrame(double[] clock, int frame, double[] calculatedTimes) {
+		if (frame < 0 || frame >= clock.length)
+			throw new IllegalArgumentException("Choose a frame on the recorded camera clock");
+		// In the interval editor the last camera frame means through the end of the result.
+		return frame == clock.length - 1 && calculatedTimes.length > 0
+				? Math.max(clock[frame], calculatedTimes[calculatedTimes.length - 1]) : clock[frame];
 	}
 
 	private boolean hasSamples(double first, double last) {
@@ -703,10 +739,30 @@ final class ManualFractionPanel extends JPanel {
 		double hmin = measurementChart.levelAtRemaining(signalPlot, 0);
 		double hmax = measurementChart.levelAtRemaining(signalPlot, 1);
 		fractionAxis.setCalibration(hmin, hmax);
-		fractionAxis.setVisible(showLevels.isSelected() && fractionAxis.hasCalibration());
+		boolean showCurrent = rows.getRowCount() == 0 && currentFraction != null;
+		boolean calibrated = fractionAxis.hasCalibration();
+		fractionAxis.setVisible(showLevels.isSelected() && (calibrated || showCurrent));
 		if (!showLevels.isSelected()) {
 			if (signalPlot.getDataset(INTERVAL_LEVELS_DATASET) != null)
 				signalPlot.setDataset(INTERVAL_LEVELS_DATASET, null);
+			return;
+		}
+		ValueAxis levelsAxis = showCurrent && !calibrated ? fractionAxis : signalPlot.getRangeAxis();
+		if (signalPlot.getRangeAxisForDataset(INTERVAL_LEVELS_DATASET) != levelsAxis)
+			signalPlot.mapDatasetToRangeAxis(INTERVAL_LEVELS_DATASET, levelsAxis == fractionAxis ? FRACTION_AXIS : 0);
+		if (showCurrent) {
+			XYSeries levels = new XYSeries("Current fraction", false);
+			double previousLevel = Double.NaN;
+			for (int i = 0; i < currentFraction.times.length; i++) {
+				double minutes = currentFraction.times[i] / 60;
+				double consumed = currentFraction.consumed[i];
+				double level = calibrated ? hmax - consumed * (hmax - hmin) : consumed;
+				if (Double.isFinite(level) && Double.isFinite(previousLevel) && previousLevel != level)
+					levels.add(minutes, previousLevel);
+				levels.add(minutes, Double.isFinite(level) ? Double.valueOf(level) : null);
+				previousLevel = level;
+			}
+			signalPlot.setDataset(INTERVAL_LEVELS_DATASET, new XYSeriesCollection(levels));
 			return;
 		}
 		TreeMap<Integer, IntervalBoundary> boundaries = intervalBoundaries();
