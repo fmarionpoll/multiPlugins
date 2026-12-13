@@ -115,6 +115,15 @@ public class InfosPanel extends JPanel {
 		infosCageTable.selectRowFromCage(cage);
 	}
 
+	/**
+	 * Highlights {@code cage} in the cages table without recentering the camera on the cage ROI.
+	 */
+	public void highlightCageInTable(Cage cage) {
+		if (infosCageTable == null || cage == null)
+			return;
+		infosCageTable.selectRowFromCageWithoutNavigation(cage);
+	}
+
 	public void selectCageIfOpen(Cage cage) {
 		if (infosCageTable == null || !infosCageTable.isDialogOpen()) {
 			return;

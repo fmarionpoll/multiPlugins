@@ -208,6 +208,17 @@ public class InfosCageTable extends JPanel implements ListSelectionListener {
 	}
 
 	public void selectRowFromCage(Cage cage) {
+		selectCageRow(cage, true);
+	}
+
+	/**
+	 * Highlights {@code cage} without {@link #valueChanged}, which recenters the camera on the cage ROI.
+	 */
+	public void selectRowFromCageWithoutNavigation(Cage cage) {
+		selectCageRow(cage, false);
+	}
+
+	private void selectCageRow(Cage cage, boolean navigate) {
 		if (cage == null || cage.getRoi() == null) {
 			return;
 		}
@@ -221,14 +232,25 @@ public class InfosCageTable extends JPanel implements ListSelectionListener {
 				break;
 			}
 		}
-		if (selectedRow >= 0) {
+		if (selectedRow < 0) {
+			return;
+		}
+		if (navigate) {
 			cageTable.setRowSelectionInterval(selectedRow, selectedRow);
-			Rectangle rect = new Rectangle(cageTable.getCellRect(selectedRow, 0, true));
-			rect.height = rect.height * 2;
-			cageTable.scrollRectToVisible(rect);
-			if (dialogFrame != null) {
-				dialogFrame.toFront();
+		} else {
+			ListSelectionModel sm = cageTable.getSelectionModel();
+			sm.removeListSelectionListener(this);
+			try {
+				cageTable.setRowSelectionInterval(selectedRow, selectedRow);
+			} finally {
+				sm.addListSelectionListener(this);
 			}
+		}
+		Rectangle rect = new Rectangle(cageTable.getCellRect(selectedRow, 0, true));
+		rect.height = rect.height * 2;
+		cageTable.scrollRectToVisible(rect);
+		if (navigate && dialogFrame != null) {
+			dialogFrame.toFront();
 		}
 	}
 

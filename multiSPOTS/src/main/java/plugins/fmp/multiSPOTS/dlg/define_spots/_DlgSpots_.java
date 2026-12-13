@@ -162,7 +162,7 @@ public class _DlgSpots_ extends JPanel implements PropertyChangeListener, Change
 		}
 		Cage cage = exp.getCages().getCageFromSpotROIName(name, exp.getSpots());
 		if (cage != null) {
-			infosPanel.selectCage(cage);
+			infosPanel.highlightCageInTable(cage);
 		}
 	}
 

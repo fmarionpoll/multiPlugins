@@ -104,10 +104,10 @@ public final class CageKymographSpotPickOverlay extends Overlay {
 		}
 
 		spot.setSpotCamDataT(camT);
-		SpotChartRoiFocus.moveViewerToSpotTAndSelectRoi(experiment.getSeqCamData(), spot);
 		if (onSpotPicked != null) {
 			onSpotPicked.accept(spot);
 		}
+		SpotChartRoiFocus.moveViewerToSpotTAndSelectRoi(experiment.getSeqCamData(), spot);
 		event.consume();
 	}
 }

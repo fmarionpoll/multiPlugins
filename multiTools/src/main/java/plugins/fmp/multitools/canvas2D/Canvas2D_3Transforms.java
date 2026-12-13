@@ -1,9 +1,8 @@
 package plugins.fmp.multitools.canvas2D;
 
-import java.awt.Rectangle;
-import java.util.ArrayList;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
+import java.util.ArrayList;
 
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
@@ -14,12 +13,11 @@ import icy.gui.component.button.IcyButton;
 import icy.gui.viewer.Viewer;
 import icy.image.IcyBufferedImage;
 import icy.resource.icon.IcyIcon;
-import icy.sequence.Sequence;
 import plugins.fmp.multitools.resource.ResourceUtilFMP;
 import plugins.fmp.multitools.tools.Logger;
+import plugins.fmp.multitools.tools.imageTransform.CanvasImageTransformOptions;
 import plugins.fmp.multitools.tools.imageTransform.ImageTransformEnums;
 import plugins.fmp.multitools.tools.imageTransform.ImageTransformInterface;
-import plugins.fmp.multitools.tools.imageTransform.CanvasImageTransformOptions;
 
 /**
  * Enhanced Canvas2D implementation with dual-step image transformations.
@@ -148,10 +146,10 @@ public class Canvas2D_3Transforms extends Canvas2D {
 				Canvas2DConstants.Toolbar.FIT_Y_AXIS_TOOLTIP, scalingHandler::fitYAxis);
 		toolBar.add(fitYAxisButton);
 
-		// Fit X and Y axis button
-		IcyButton fitXYAxisButton = createToolbarButton(ResourceUtilFMP.ICON_FIT_XAXIS,
-				Canvas2DConstants.Toolbar.FIT_XY_AXIS_TOOLTIP, scalingHandler::fitXYAxis);
-		toolBar.add(fitXYAxisButton);
+		// Fit X axis button
+		IcyButton fitXAxisButton = createToolbarButton(ResourceUtilFMP.ICON_FIT_XAXIS,
+				Canvas2DConstants.Toolbar.FIT_XY_AXIS_TOOLTIP, scalingHandler::fitXAxis);
+		toolBar.add(fitXAxisButton);
 	}
 
 	/**
@@ -169,17 +167,6 @@ public class Canvas2D_3Transforms extends Canvas2D {
 		button.setToolTipText(tooltip);
 		button.addActionListener(e -> action.run());
 		return button;
-	}
-
-	// Legacy methods kept for backward compatibility but deprecated
-	@Deprecated
-	void zoomImage_1_1() {
-		scalingHandler.fitYAxis();
-	}
-
-	@Deprecated
-	void shrinkImage_to_fit() {
-		scalingHandler.fitXYAxis();
 	}
 
 	@Override
@@ -511,53 +498,6 @@ public class Canvas2D_3Transforms extends Canvas2D {
 		// Note: npixels_changed is not copied as it's typically an output field
 	}
 
-	// Legacy methods kept for backward compatibility but deprecated
-	@Deprecated
-	public void selectImageTransformFunctionStep1(int iselected, CanvasImageTransformOptions options) {
-		setTransformStep1(iselected, options);
-	}
-
-	@Deprecated
-	public void selectImageTransformFunctionStep2(int iselected, CanvasImageTransformOptions options) {
-		setTransformStep2(iselected, options);
-	}
-
-	@Deprecated
-	public void selectIndexStep1(int iselected, CanvasImageTransformOptions options) {
-		setTransformStep1(iselected, options);
-	}
-
-	@Deprecated
-	public void selectItemStep1(ImageTransformEnums item, CanvasImageTransformOptions options) {
-		setTransformStep1(item, options);
-	}
-
-	@Deprecated
-	public void selectIndexStep2(int iselected, CanvasImageTransformOptions options) {
-		setTransformStep2(iselected, options);
-	}
-
-	@Deprecated
-	public void selectItemStep2(ImageTransformEnums item, CanvasImageTransformOptions options) {
-		setTransformStep2(item, options);
-	}
-
-	// Additional legacy methods for backward compatibility
-	@Deprecated
-	public int addTransformsComboStep1(ImageTransformEnums transform) {
-		return addTransformStep1(transform);
-	}
-
-	@Deprecated
-	public void updateTransformsComboStep1(ImageTransformEnums[] transformArray) {
-		updateTransformsStep1(transformArray);
-	}
-
-	@Deprecated
-	public void updateTransformsComboStep2(ImageTransformEnums[] transformArray) {
-		updateTransformsStep2(transformArray);
-	}
-
 	/**
 	 * Sets up the second step of the toolbar with additional transform options and
 	 * navigation.
@@ -657,40 +597,41 @@ public class Canvas2D_3Transforms extends Canvas2D {
 	private class ScalingHandler {
 
 		/**
-		 * Fits image height to the canvas, preserving aspect ratio.
+		 * Fits image height to the view, preserving aspect ratio, and centers it.
 		 */
 		public void fitYAxis() {
-			try {
-				Sequence sequence = getSequence();
-				if (sequence == null)
-					return;
-
-				Rectangle imageRect = sequence.getBounds2D();
-				Rectangle canvasRect = getCanvasVisibleRect();
-				double scale = canvasRect.getHeight() / imageRect.getHeight();
-				setScale(scale, scale, true, true);
-
-			} catch (Exception e) {
-				Logger.warn("Failed to fit Y axis: " + e.getMessage(), e);
-			}
+			fitToView(false);
 		}
 
 		/**
-		 * Fits image width to the canvas, preserving aspect ratio.
+		 * Fits image width to the view, preserving aspect ratio, and centers it.
 		 */
-		public void fitXYAxis() {
+		public void fitXAxis() {
+			fitToView(true);
+		}
+
+		/**
+		 * {@code setScale(x, y, mouseCentered, smooth)} keeps the mouse position in the
+		 * middle of the view, so a toolbar click shifts the image. The offset is set
+		 * here so the scaled image is centered in the view.
+		 */
+		private void fitToView(boolean fitWidth) {
 			try {
-				Sequence sequence = getSequence();
-				if (sequence == null)
+				int imageW = getImageSizeX();
+				int imageH = getImageSizeY();
+				int viewW = getCanvasSizeX();
+				int viewH = getCanvasSizeY();
+				if (imageW <= 0 || imageH <= 0 || viewW <= 0 || viewH <= 0)
 					return;
 
-				Rectangle imageRect = sequence.getBounds2D();
-				Rectangle canvasRect = getCanvasVisibleRect();
-				double scale = canvasRect.getWidth() / imageRect.getWidth();
-				setScale(scale, scale, true, true);
+				double scale = fitWidth ? (double) viewW / imageW : (double) viewH / imageH;
+				scale = Math.max(0.01d, Math.min(100d, scale));
 
+				int offX = (int) Math.round((viewW - imageW * scale) / 2.0);
+				int offY = (int) Math.round((viewH - imageH * scale) / 2.0);
+				setTransform(offX, offY, scale, scale, getRotationZ(), false);
 			} catch (Exception e) {
-				Logger.warn("Failed to fit X axis: " + e.getMessage(), e);
+				Logger.warn("Failed to fit " + (fitWidth ? "X" : "Y") + " axis: " + e.getMessage(), e);
 			}
 		}
 	}

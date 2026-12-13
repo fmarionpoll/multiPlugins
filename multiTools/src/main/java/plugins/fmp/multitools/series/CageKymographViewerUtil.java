@@ -100,8 +100,8 @@ public final class CageKymographViewerUtil {
 	}
 
 	/**
-	 * @param onSpotPickedFromKymograph when non-null, invoked after a stacked kymograph click moves the
-	 *                                  camera viewer (e.g. plugin infos-table sync). A null argument
+	 * @param onSpotPickedFromKymograph when non-null, invoked before the camera viewer moves to the
+	 *                                  picked spot (e.g. plugin infos-table sync). A null argument
 	 *                                  leaves a callback already installed by the plugin in place, so a
 	 *                                  later rebuild can reopen the viewer without dropping that hook.
 	 */
