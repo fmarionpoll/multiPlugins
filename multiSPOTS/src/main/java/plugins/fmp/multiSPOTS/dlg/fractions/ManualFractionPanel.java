@@ -21,6 +21,7 @@ import java.util.TreeMap;
 import java.util.function.DoubleConsumer;
 import java.util.function.Consumer;
 
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -73,8 +74,7 @@ final class ManualFractionPanel extends JPanel {
 	final JComboBox<String> spotSelector = new JComboBox<>();
 	private final JButton previousSpot = new JButton("<");
 	private final JButton nextSpot = new JButton(">");
-	private boolean browseLimited;
-	private List<String> browsableSpots = List.of();
+	private boolean spotNavigationEnabled;
 	private final JCheckBox showFlyPresence = new JCheckBox("Fly presence", true);
 	private final JCheckBox showLevels = new JCheckBox("Levels");
 	private final JCheckBox autoSeekCamera = new JCheckBox("Auto-seek camera", true);
@@ -297,53 +297,41 @@ final class ManualFractionPanel extends JPanel {
 		spotSelected = selected;
 	}
 
-	void setSpots(List<String> names) {
-		changingSpots = true;
-		spotSelector.removeAllItems();
-		for (String name : names) spotSelector.addItem(name);
-		spotSelector.setSelectedItem(spot);
-		changingSpots = false;
-		updateSpotButtons();
-	}
-
 	boolean autoSeekCamera() {
 		return autoSeekCamera.isSelected();
 	}
 
 	void setSpotNavigationEnabled(boolean enabled) {
+		spotNavigationEnabled = enabled;
 		spotSelector.setEnabled(enabled && spotSelector.getItemCount() > 0);
 		updateSpotButtons();
 	}
 
 	void setBrowsableSpots(List<String> names) {
-		browseLimited = true;
-		browsableSpots = names == null ? List.of() : new ArrayList<>(names);
-		updateSpotButtons();
+		Object selected = spotSelector.getSelectedItem();
+		DefaultComboBoxModel<String> model = new DefaultComboBoxModel<>(names.toArray(new String[0]));
+		model.setSelectedItem(selected != null && names.contains(selected) ? selected : null);
+		changingSpots = true;
+		try {
+			spotSelector.setModel(model);
+		} finally {
+			changingSpots = false;
+		}
+		setSpotNavigationEnabled(spotNavigationEnabled);
 	}
 
 	private void stepSpot(int delta) {
-		List<String> names = browseOrder();
-		int index = names.indexOf(spotSelector.getSelectedItem());
+		int index = spotSelector.getSelectedIndex();
 		int next = index + delta;
-		if (index >= 0 && next >= 0 && next < names.size())
-			spotSelector.setSelectedItem(names.get(next));
+		if (index >= 0 && next >= 0 && next < spotSelector.getItemCount())
+			spotSelector.setSelectedIndex(next);
 	}
 
 	private void updateSpotButtons() {
-		List<String> names = browseOrder();
-		int index = names.indexOf(spotSelector.getSelectedItem());
+		int index = spotSelector.getSelectedIndex();
 		boolean enabled = spotSelector.isEnabled();
 		previousSpot.setEnabled(enabled && index > 0);
-		nextSpot.setEnabled(enabled && index >= 0 && index < names.size() - 1);
-	}
-
-	private List<String> browseOrder() {
-		if (browseLimited)
-			return browsableSpots;
-		List<String> names = new ArrayList<>();
-		for (int i = 0; i < spotSelector.getItemCount(); i++)
-			names.add(spotSelector.getItemAt(i));
-		return names;
+		nextSpot.setEnabled(enabled && index >= 0 && index < spotSelector.getItemCount() - 1);
 	}
 
 	void clear() {
@@ -353,9 +341,7 @@ final class ManualFractionPanel extends JPanel {
 		clock = new double[0];
 		sampleTimes = new double[0];
 		placeBoundary.setSelected(false);
-		browseLimited = false;
-		browsableSpots = List.of();
-		setSpots(Collections.emptyList());
+		setBrowsableSpots(Collections.emptyList());
 		setSpotNavigationEnabled(false);
 		shownDecision = null;
 		rows.setRowCount(0);

@@ -29,7 +29,6 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.DoubleConsumer;
-import java.util.stream.Collectors;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -167,6 +166,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	private final Map<String, Map<Source, Calibration>> calibrations = new LinkedHashMap<>();
 	private boolean displayingDecision;
 	private boolean busy;
+	private boolean refreshingRows;
 	private boolean dirty;
 	private String savedInputFingerprint;
 	private boolean selectingExperiment;
@@ -257,7 +257,9 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 
 		reviewTable.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
 		reviewTable.setAutoCreateRowSorter(true);
-		reviewTable.getRowSorter().addRowSorterListener(e -> publishBrowsableSpots());
+		reviewTable.getRowSorter().addRowSorterListener(e -> {
+			if (!refreshingRows) publishBrowsableSpots();
+		});
 		explanation.setEditable(false);
 		explanation.setLineWrap(true);
 		explanation.setWrapStyleWord(true);
@@ -577,8 +579,6 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		result = saved;
 		lastAppliedReview.setVisible(false);
 		partialProposals.clear();
-		manualFraction.setSpots(saved.fractions.stream().map(fraction -> fraction.spot)
-				.collect(Collectors.toList()));
 		showSavedReview(saved.decisions.size(), saved.decisionHistory.size());
 		if (warning != null) {
 			savedReviewStatus.setToolTipText(warning);
@@ -753,9 +753,6 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 					lastAppliedReview.setVisible(false);
 					partialProposals.clear();
 					changedEvidence = null;
-					List<String> spotNames = new ArrayList<>();
-					for (Fraction fraction : result.fractions) spotNames.add(fraction.spot);
-					manualFraction.setSpots(spotNames);
 					usedSources = selected;
 					usedSettings = settings;
 					decisions.clear();
@@ -869,6 +866,15 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	}
 
 	private void refreshRows(int fallbackViewRow) {
+		refreshingRows = true;
+		try {
+			rebuildReviewRows(fallbackViewRow);
+		} finally {
+			refreshingRows = false;
+		}
+	}
+
+	private void rebuildReviewRows(int fallbackViewRow) {
 		String selected = selectedName();
 		tableModel.setRowCount(0);
 		if (result == null) {
@@ -955,13 +961,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	}
 
 	private void selectManualSpot(String name) {
-		if (busy || result == null) return;
-		for (Fraction fraction : result.fractions) {
-			if (!fraction.spot.equals(name)) continue;
-			if (!matchesReviewFilter(fraction)) reviewFilter.setSelectedIndex(ALL_SPOTS_FILTER);
-			selectSpot(name);
-			return;
-		}
+		if (!busy && result != null) selectSpot(name);
 	}
 
 	private void selectSpot(String name) {

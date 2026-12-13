@@ -380,7 +380,7 @@ public class CalculateSpotFractionsPanelTest {
             ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
             List<String> selected = new ArrayList<>();
             panel.bindSpotSelection(selected::add);
-            panel.setSpots(Arrays.asList("A", "B"));
+            panel.setBrowsableSpots(Arrays.asList("A", "B"));
             panel.setSpotNavigationEnabled(true);
             assertTrue(panel.spotSelector.isEnabled());
             assertEquals(2, panel.spotSelector.getItemCount());
@@ -451,7 +451,7 @@ public class CalculateSpotFractionsPanelTest {
             ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
             List<String> selected = new ArrayList<>();
             panel.bindSpotSelection(selected::add);
-            panel.setSpots(Arrays.asList("A", "B", "C"));
+            panel.setBrowsableSpots(Arrays.asList("A", "B", "C"));
             JButton previous = button(panel, "<");
             JButton next = button(panel, ">");
             assertFalse(previous.isEnabled());
@@ -482,16 +482,23 @@ public class CalculateSpotFractionsPanelTest {
         });
     }
 
-    @Test public void spotBrowseButtonsStayInsideTheReviewList() throws Exception {
+    @Test public void spotDropdownAndBrowseButtonsShareTheFilteredReviewList() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
             List<String> selected = new ArrayList<>();
             panel.bindSpotSelection(selected::add);
-            panel.setSpots(Arrays.asList("A", "B", "C", "D"));
-            panel.setBrowsableSpots(Arrays.asList("A", "C"));
+            panel.setBrowsableSpots(Arrays.asList("A", "B", "C", "D"));
             panel.setSpotNavigationEnabled(true);
             panel.spotSelector.setSelectedItem("A");
             selected.clear();
+            panel.setBrowsableSpots(Arrays.asList("A", "C"));
+            assertTrue(selected.isEmpty());
+            assertEquals(2, panel.spotSelector.getItemCount());
+            assertEquals("A", panel.spotSelector.getItemAt(0));
+            assertEquals("C", panel.spotSelector.getItemAt(1));
+            panel.spotSelector.setSelectedItem("B");
+            assertEquals("A", panel.spotSelector.getSelectedItem());
+            assertTrue(selected.isEmpty());
             JButton previous = button(panel, "<");
             JButton next = button(panel, ">");
             assertFalse(previous.isEnabled());
@@ -502,6 +509,14 @@ public class CalculateSpotFractionsPanelTest {
             assertFalse(next.isEnabled());
             previous.doClick();
             assertEquals("A", panel.spotSelector.getSelectedItem());
+            assertEquals(Arrays.asList("C", "A"), selected);
+
+            panel.setBrowsableSpots(Arrays.asList("C", "A"));
+            assertEquals("A", panel.spotSelector.getSelectedItem());
+            assertTrue(previous.isEnabled());
+            assertFalse(next.isEnabled());
+            panel.setBrowsableSpots(Collections.emptyList());
+            assertFalse(panel.spotSelector.isEnabled());
             assertEquals(Arrays.asList("C", "A"), selected);
         });
     }
