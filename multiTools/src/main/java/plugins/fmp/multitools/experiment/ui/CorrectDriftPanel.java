@@ -1,9 +1,12 @@
 package plugins.fmp.multitools.experiment.ui;
 
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.event.MouseEvent;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
@@ -14,7 +17,6 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
 
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -27,17 +29,17 @@ import javax.swing.SwingUtilities;
 import javax.swing.event.ChangeListener;
 import javax.vecmath.Vector2d;
 
+import icy.canvas.IcyCanvas;
+import icy.canvas.IcyCanvas2D;
 import icy.gui.viewer.Viewer;
 import icy.gui.viewer.ViewerEvent;
 import icy.gui.viewer.ViewerListener;
 import icy.image.IcyBufferedImage;
 import icy.image.ImageUtil;
-import icy.roi.ROI2D;
-import icy.roi.ROIEvent;
-import icy.roi.ROIEvent.ROIEventType;
-import icy.roi.ROIListener;
+import icy.painter.Overlay;
 import icy.sequence.DimensionId;
 import icy.sequence.Sequence;
+import icy.type.point.Point5D;
 import plugins.fmp.multitools.canvas2D.Canvas2D_3Transforms;
 import plugins.fmp.multitools.experiment.Experiment;
 import plugins.fmp.multitools.experiment.ui.host.CorrectDriftHost;
@@ -46,7 +48,6 @@ import plugins.fmp.multitools.tools.JComponents.JComboBoxExperimentLazy;
 import plugins.fmp.multitools.tools.imageTransform.CanvasImageTransformOptions;
 import plugins.fmp.multitools.tools.imageTransform.ImageTransformEnums;
 import plugins.fmp.multitools.tools.registration.GaspardRigidRegistration;
-import plugins.kernel.roi.roi2d.ROI2DEllipse;
 
 /**
  * Manual drift correction: per-frame align with reference, optional batch
@@ -56,7 +57,6 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 
 	private static final long serialVersionUID = 1L;
 
-	private static final String PIVOT_MARKER_TAG = "pivotMarker_correctDrift";
 	private static final double PIVOT_MARKER_RADIUS = 12.0;
 
 	private static final int MIN_FRAME = 0;
@@ -67,7 +67,7 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 	private static final String TIP_AUTO_CONTRAST = "Stretch T−Ref difference per frame (1–99% per channel, preview only).";
 	private static final String TIP_APPLY_TO_T = "Write the current X/Y/rotation offset into the image at this T (destructive for that frame until Restore).";
 	private static final String TIP_RESET_OFFSETS = "Clear X/Y/angle spinners for the current preview (does not undo applied transforms).";
-	private static final String TIP_SHOW_PIVOT = "Show the rotation pivot on the camera viewer (drag the circle to adjust).";
+	private static final String TIP_SHOW_PIVOT = "Drag the red circle or Shift-click in the camera image to place the rotation pivot.";
 	private static final String TIP_RESET_PIVOT = "Clear the manual pivot and use the cage-bounds centroid again.";
 	private static final String TIP_APPLY_RANGE = "Apply the current offsets to every frame from Start to end (batch; can take time).";
 	private static final String TIP_RESTORE = "Restore original images for the selected range from the drift backup, if available.";
@@ -103,47 +103,91 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 	private boolean syncingFromViewer = false;
 	private boolean syncingFromSpinner = false;
 
-	private final ROIListener pivotRoiListener = new ROIListener() {
+	private PivotOverlay pivotOverlay;
+
+	private final class PivotOverlay extends Overlay {
+		private final Sequence sequence;
+		private Point2D.Double center;
+		private Point2D.Double grabOffset;
+
+		PivotOverlay(Sequence sequence, Point2D.Double center) {
+			super("Drift rotation pivot", OverlayPriority.TEXT_TOP);
+			this.sequence = sequence;
+			this.center = center;
+		}
+
 		@Override
-		public void roiChanged(ROIEvent event) {
-			if (event.getType() != ROIEventType.ROI_CHANGED) {
+		public void paint(Graphics2D graphics, Sequence seq, IcyCanvas canvas) {
+			if (graphics == null || !(canvas instanceof IcyCanvas2D)) {
 				return;
 			}
-			if (!(event.getSource() instanceof ROI2DEllipse)) {
+			double r = PIVOT_MARKER_RADIUS;
+			Graphics2D g = (Graphics2D) graphics.create();
+			try {
+				g.setColor(Color.RED);
+				g.setStroke(new BasicStroke(2f));
+				g.draw(new Ellipse2D.Double(center.x - r, center.y - r, 2 * r, 2 * r));
+				g.fill(new Ellipse2D.Double(center.x - 1.5, center.y - 1.5, 3, 3));
+			} finally {
+				g.dispose();
+			}
+		}
+
+		@Override
+		public void mousePressed(MouseEvent event, Point5D.Double point, IcyCanvas canvas) {
+			grabOffset = null;
+			if (event.isConsumed() || !SwingUtilities.isLeftMouseButton(event) || point == null
+					|| !(canvas instanceof IcyCanvas2D)) {
 				return;
 			}
-			ROI2DEllipse ell = (ROI2DEllipse) event.getSource();
-			String name = ell.getName();
-			if (name == null || !name.contains(PIVOT_MARKER_TAG)) {
+			double x = point.getX();
+			double y = point.getY();
+			if (event.isShiftDown() && x >= 0 && x < sequence.getSizeX() && y >= 0 && y < sequence.getSizeY()) {
+				grabOffset = new Point2D.Double();
+				movePivot(point);
+			} else if (center.distance(x, y) <= PIVOT_MARKER_RADIUS + 2) {
+				grabOffset = new Point2D.Double(x - center.x, y - center.y);
+			} else {
 				return;
 			}
-			Experiment exp = getCurrentExperiment();
-			if (exp == null || exp.getSeqCamData() == null || exp.getSeqCamData().getSequence() == null) {
-				return;
-			}
-			Sequence seq = exp.getSeqCamData().getSequence();
-			double cx = ell.getBounds().getCenterX();
-			double cy = ell.getBounds().getCenterY();
-			double maxX = Math.max(0, seq.getSizeX() - 1);
-			double maxY = Math.max(0, seq.getSizeY() - 1);
-			cx = Math.max(0, Math.min(maxX, cx));
-			cy = Math.max(0, Math.min(maxY, cy));
-			Point2D.Double cagePivot = exp.getCages().computePlatePivotFromCageBounds(seq.getSizeX(), seq.getSizeY());
-			if (manualPivotOverride == null) {
-				if (Math.hypot(cx - cagePivot.x, cy - cagePivot.y) < 1.0) {
-					return;
+			event.consume();
+		}
+
+		@Override
+		public void mouseDrag(MouseEvent event, Point5D.Double point, IcyCanvas canvas) {
+			if (grabOffset != null) {
+				event.consume();
+				if (point != null) {
+					movePivot(point);
 				}
 			}
-			manualPivotOverride = new Point2D.Double(cx, cy);
-			final Experiment expF = exp;
-			final int iw = seq.getSizeX();
-			final int ih = seq.getSizeY();
-			SwingUtilities.invokeLater(() -> {
-				updatePivotLabel(expF, iw, ih);
-				refreshDifferenceView();
-			});
 		}
-	};
+
+		@Override
+		public void mouseReleased(MouseEvent event, Point5D.Double point, IcyCanvas canvas) {
+			if (grabOffset != null) {
+				grabOffset = null;
+				event.consume();
+			}
+		}
+
+		private void movePivot(Point5D.Double point) {
+			Experiment exp = getCurrentExperiment();
+			if (exp == null || exp.getSeqCamData() == null || exp.getSeqCamData().getSequence() != sequence) {
+				return;
+			}
+			int w = sequence.getSizeX();
+			int h = sequence.getSizeY();
+			double x = Math.max(0, Math.min(w - 1, point.getX() - grabOffset.x));
+			double y = Math.max(0, Math.min(h - 1, point.getY() - grabOffset.y));
+			manualPivotOverride = new Point2D.Double(x, y);
+			if (viewTransformToggle.isSelected()) {
+				refreshDifferenceView();
+			} else {
+				updatePivotLabel(exp, w, h);
+			}
+		}
+	}
 
 	public void init(GridLayout capLayout, CorrectDriftHost host) {
 		this.experimentList = host.getExperimentsCombo();
@@ -152,6 +196,8 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 	}
 
 	public void resetFrameIndex() {
+		manualPivotOverride = null;
+		syncPivotMarker();
 		Experiment exp = getCurrentExperiment();
 		if (exp == null || exp.getSeqCamData() == null || exp.getSeqCamData().getSequence() == null) {
 			return;
@@ -159,6 +205,7 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 		Sequence seq = exp.getSeqCamData().getSequence();
 		Viewer v = seq.getFirstViewer();
 		int t = v != null ? v.getPositionT() : 0;
+		updatePivotLabel(exp, seq.getSizeX(), seq.getSizeY());
 		syncingFromViewer = true;
 		try {
 			clampSpinnerToSequence(seq);
@@ -249,13 +296,7 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 
 		resetOffsetsButton.addActionListener(e -> resetOffsetSpinners());
 
-		showPivotMarkerCheck.addActionListener(e -> {
-			if (showPivotMarkerCheck.isSelected()) {
-				syncPivotMarkerRoi();
-			} else {
-				removePivotMarkerRois();
-			}
-		});
+		showPivotMarkerCheck.addActionListener(e -> syncPivotMarker());
 
 		resetPivotToCagesButton.addActionListener(e -> {
 			manualPivotOverride = null;
@@ -266,7 +307,7 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 			} else {
 				pivotLabel.setText("Pivot: —");
 			}
-			syncPivotMarkerRoi();
+			syncPivotMarker();
 			refreshDifferenceView();
 		});
 
@@ -369,7 +410,6 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 			return;
 		}
 
-		manualPivotOverride = null;
 		referenceFrameIndex = t;
 
 		IcyBufferedImage copy = new IcyBufferedImage(img.getWidth(), img.getHeight(), img.getSizeC(),
@@ -379,7 +419,7 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 			copy.setDataXY(c, copy.getDataXY(c));
 		}
 		exp.getSeqCamData().setReferenceImage(copy);
-		referenceLabel.setText("Reference: t=" + t);
+		referenceLabel.setText("Ref: t=" + t);
 		updatePivotLabel(exp, img.getWidth(), img.getHeight());
 
 		int n = seq.getSizeT();
@@ -397,7 +437,7 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 		}
 
 		refreshDifferenceView();
-		syncPivotMarkerRoi();
+		syncPivotMarker();
 	}
 
 	private void updatePivotLabel(Experiment exp, int imageWidth, int imageHeight) {
@@ -406,8 +446,12 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 			return;
 		}
 		Point2D.Double p = getEffectivePivot(exp, imageWidth, imageHeight);
+		if (pivotOverlay != null && !pivotOverlay.center.equals(p)) {
+			pivotOverlay.center = p;
+			pivotOverlay.painterChanged();
+		}
 		if (manualPivotOverride != null) {
-			pivotLabel.setText(String.format("Pivot: (%.1f, %.1f) manual", p.x, p.y));
+			pivotLabel.setText(String.format("Manual: (%.1f, %.1f)", p.x, p.y));
 		} else {
 			pivotLabel.setText(String.format("Pivot: (%.1f, %.1f)", p.x, p.y));
 		}
@@ -419,51 +463,24 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 		angleSpinner.setValue(0.0);
 	}
 
-	private void removePivotMarkerRois() {
-		Experiment exp = getCurrentExperiment();
-		if (exp == null || exp.getSeqCamData() == null) {
-			return;
-		}
-		Sequence seq = exp.getSeqCamData().getSequence();
-		if (seq == null) {
-			return;
-		}
-		ArrayList<ROI2D> remove = new ArrayList<>();
-		for (ROI2D roi : seq.getROI2Ds(false)) {
-			if (roi.getName() != null && roi.getName().contains(PIVOT_MARKER_TAG)) {
-				roi.removeListener(pivotRoiListener);
-				remove.add(roi);
-			}
-		}
-		if (!remove.isEmpty()) {
-			seq.removeROIs(remove, false);
+	private void removePivotMarker() {
+		if (pivotOverlay != null) {
+			pivotOverlay.sequence.removeOverlay(pivotOverlay);
+			pivotOverlay = null;
 		}
 	}
 
-	private void syncPivotMarkerRoi() {
+	private void syncPivotMarker() {
+		removePivotMarker();
 		Experiment exp = getCurrentExperiment();
-		if (exp == null || exp.getSeqCamData() == null) {
+		if (!showPivotMarkerCheck.isSelected() || exp == null || exp.getSeqCamData() == null) {
 			return;
 		}
 		Sequence seq = exp.getSeqCamData().getSequence();
-		if (seq == null) {
-			return;
+		if (seq != null) {
+			pivotOverlay = new PivotOverlay(seq, getEffectivePivot(exp, seq.getSizeX(), seq.getSizeY()));
+			seq.addOverlay(pivotOverlay);
 		}
-		removePivotMarkerRois();
-		if (!showPivotMarkerCheck.isSelected()) {
-			return;
-		}
-		int iw = seq.getSizeX();
-		int ih = seq.getSizeY();
-		Point2D.Double pv = getEffectivePivot(exp, iw, ih);
-		double r = PIVOT_MARKER_RADIUS;
-		Ellipse2D.Double ellipse = new Ellipse2D.Double(pv.x - r, pv.y - r, 2 * r, 2 * r);
-		ROI2DEllipse roi = new ROI2DEllipse(ellipse);
-		roi.setName(PIVOT_MARKER_TAG);
-		roi.setColor(Color.RED);
-		roi.setReadOnly(false);
-		roi.addListener(pivotRoiListener);
-		seq.addROI(roi);
 	}
 
 	private void refreshDifferenceView() {
@@ -473,6 +490,9 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 		}
 
 		Sequence seq = exp.getSeqCamData().getSequence();
+		int iw = seq.getSizeX();
+		int ih = seq.getSizeY();
+		updatePivotLabel(exp, iw, ih);
 		Viewer v = seq.getFirstViewer();
 		if (v == null) {
 			return;
@@ -487,9 +507,6 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 		CanvasImageTransformOptions options = canvas.getOptionsStep1();
 
 		IcyBufferedImage storedRef = exp.getSeqCamData().getReferenceImage();
-		int iw = seq.getSizeX();
-		int ih = seq.getSizeY();
-		updatePivotLabel(exp, iw, ih);
 		if (!viewTransformToggle.isSelected() || storedRef == null) {
 			options.backgroundImage = null;
 			options.translateDx = 0;
@@ -785,19 +802,8 @@ public class CorrectDriftPanel extends JPanel implements ViewerListener {
 	@Override
 	public void viewerClosed(Viewer viewer) {
 		viewer.removeListener(this);
-		Sequence seq = viewer.getSequence();
-		if (seq == null) {
-			return;
-		}
-		ArrayList<ROI2D> remove = new ArrayList<>();
-		for (ROI2D roi : seq.getROI2Ds(false)) {
-			if (roi.getName() != null && roi.getName().contains(PIVOT_MARKER_TAG)) {
-				roi.removeListener(pivotRoiListener);
-				remove.add(roi);
-			}
-		}
-		if (!remove.isEmpty()) {
-			seq.removeROIs(remove, false);
+		if (pivotOverlay != null && pivotOverlay.sequence == viewer.getSequence()) {
+			removePivotMarker();
 		}
 	}
 }

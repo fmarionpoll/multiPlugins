@@ -377,7 +377,7 @@ public class CalculateSpotFractionsPanelTest {
 
     @Test public void manualSpotAndFlyPresenceControlsUpdateTheUntitledCharts() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            ManualFractionPanel panel = new ManualFractionPanel(() -> { }, () -> { });
+            ManualFractionPanel panel = new ManualFractionPanel(() -> fail("No interval draft to preview"), () -> { });
             List<String> selected = new ArrayList<>();
             panel.bindSpotSelection(selected::add);
             panel.setBrowsableSpots(Arrays.asList("A", "B"));
@@ -407,13 +407,14 @@ public class CalculateSpotFractionsPanelTest {
             panel.setKymograph(kymograph, fraction.times);
             assertTrue(strip.isVisible());
             assertSame(kymograph, strip.image);
-            panel.showChart(fraction, "");
             panel.setActionsEnabled(true);
+            assertEquals(0, descendants(panel, JTable.class).get(0).getRowCount());
+            assertFalse(button(panel, "Apply intervals").isEnabled());
+            button(panel, "Preview intervals").doClick();
             assertFalse(strip.isVisible());
             assertChartsHaveNoTitles(panel);
             assertNull(SpotSecondaryCharts.manualFraction(fraction).getTitle());
-            descendants(panel, JButton.class).stream().filter(button -> button.getText().equals("Show kymograph"))
-                    .findFirst().get().doClick();
+            button(panel, "Show kymograph").doClick();
             assertTrue(strip.isVisible());
             assertSame(kymograph, strip.image);
 

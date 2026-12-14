@@ -169,8 +169,11 @@ final class ManualFractionPanel extends JPanel {
 		JPanel top = new JPanel(new BorderLayout());
 		top.add(buttons, BorderLayout.NORTH);
 		top.add(navigation, BorderLayout.SOUTH);
+		preview.setToolTipText("Show the current result or preview edited intervals in place of the kymograph.");
 		preview.addActionListener(e -> {
 			if (showingPreview) showKymograph();
+			else if (currentFraction != null && rows.getRowCount() == 0)
+				showChart(currentFraction, "Current fraction. Use calculated intervals or add boundaries to edit it.");
 			else previewAction.run();
 		});
 		apply.addActionListener(e -> applyAction.run());
@@ -375,7 +378,6 @@ final class ManualFractionPanel extends JPanel {
 		remove.setEnabled(enabled);
 		table.setEnabled(enabled);
 		preview.setEnabled(enabled);
-		apply.setEnabled(enabled);
 		updateMeasurementGuides();
 		updateIntervalBoundaries();
 	}
@@ -600,6 +602,7 @@ final class ManualFractionPanel extends JPanel {
 		previewChart.showBoundaries(positions, editable);
 		kymograph.showBoundaries(positions.keySet());
 		add.setEnabled(editable && clock.length > 0);
+		apply.setEnabled(editable && rows.getRowCount() > 0);
 		placeBoundary.setEnabled(editable && clock.length > 1);
 		useCalculated.setEnabled(editable && currentFraction != null && rows.getRowCount() == 0 && clock.length > 0);
 		merge.setEnabled(editable && table.getSelectedRowCount() > 1);
