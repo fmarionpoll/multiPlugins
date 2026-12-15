@@ -332,9 +332,7 @@ public class SpotLevelDetectorFromCamColor implements SpotLevelDetectionRunner {
 
 		for (Spot spot : spotsToProcess) {
 			try {
-				ROI2DWithMask roiMask = new ROI2DWithMask(spot.getRoi());
-				roiMask.buildMask2DFromInputRoi();
-				spot.setROIMask(roiMask);
+				spot.prepareMeasurementMasks();
 			} catch (ValidationException | ProcessingException e) {
 				Logger.warn(SpotDetectorLog.maskFailure("SpotLevelDetectorFromCamColor", exp, spot.getName(),
 						e.getMessage()));
@@ -367,7 +365,7 @@ public class SpotLevelDetectorFromCamColor implements SpotLevelDetectionRunner {
 			return;
 		}
 
-		ROI2DWithMask roiMask = spot.getROIMask();
+		ROI2DWithMask roiMask = spot.getROIMask(timeIndex);
 		if (roiMask == null || !roiMask.hasMaskData()) {
 			return;
 		}

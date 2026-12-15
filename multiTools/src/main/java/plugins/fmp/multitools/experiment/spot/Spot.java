@@ -4,6 +4,7 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Point2D;
+import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -17,6 +18,9 @@ import icy.roi.ROI2D;
 import plugins.fmp.multitools.experiment.ids.SpotID;
 import plugins.fmp.multitools.experiment.spot.measurement.SpotMeasurements;
 import plugins.fmp.multitools.tools.ROI2D.ROI2DWithMask;
+import plugins.fmp.multitools.tools.ROI2D.AlongT;
+import plugins.fmp.multitools.tools.ROI2D.ProcessingException;
+import plugins.fmp.multitools.tools.ROI2D.ValidationException;
 import plugins.fmp.multitools.tools.results.EnumResults;
 import plugins.fmp.multitools.tools.toExcel.utils.SpotExcelTimeline;
 import plugins.fmp.multitools.tools.toExcel.enums.EnumXLSColumnHeader;
@@ -42,7 +46,11 @@ public class Spot implements Comparable<Spot> {
 	// === CORE FIELDS ===
 	private ROI2DShape spotROI2D;
 	private ROI2DWithMask spotMask;
-//	private final List<ROI2DAlongT> roiAlongTList = new ArrayList<>();
+	private AlongT settled;
+	private ROI2DEllipse opening;
+	private boolean viewerShifted;
+	private ROI2DWithMask settledMask;
+	private int shiftX, shiftY;
 
 	private final SpotProperties properties;
 	private final SpotFilterMeasurements filterMeasurements;
@@ -106,7 +114,8 @@ public class Spot implements Comparable<Spot> {
 			this.methodMeasurements.copyFrom(sourceSpot.methodMeasurements);
 		}
 
-		this.spotROI2D = copyRoi(sourceSpot.spotROI2D);
+		this.spotROI2D = sourceSpot.copyBaseRoi();
+		copyCentering(sourceSpot);
 	}
 
 	// === COMPARISON ===
@@ -150,9 +159,10 @@ public class Spot implements Comparable<Spot> {
 		this.properties.copyFrom(sourceSpot.properties);
 
 		if (sourceSpot != this) {
-			ROI2DShape copiedRoi = copyRoi(sourceSpot.spotROI2D);
+			ROI2DShape copiedRoi = sourceSpot.copyBaseRoi();
 			if (copiedRoi != null) {
-				this.spotROI2D = copiedRoi;
+				setRoi(copiedRoi);
+				copyCentering(sourceSpot);
 			}
 		}
 		this.rimGeometry.copyFrom(sourceSpot.rimGeometry);
@@ -239,7 +249,100 @@ public class Spot implements Comparable<Spot> {
 	 * @param roi the ROI to set
 	 */
 	public void setRoi(ROI2DShape roi) {
+		if (roi == spotROI2D) return;
+		viewerShifted = false;
 		this.spotROI2D = roi;
+		if (!(roi instanceof ROI2DEllipse)) setCenteringShift(0, 0, 0);
+	}
+
+	/** A replacement received from the sequence is already in displayed coordinates. */
+	public void setRoiFromViewer(ROI2DShape roi) {
+		boolean shifted = viewerShifted;
+		setRoi(roi);
+		viewerShifted = shifted && settled != null;
+	}
+
+	private void copyCentering(Spot source) {
+		setCenteringShift(source.getShiftStart(), source.shiftX, source.shiftY);
+	}
+
+	public int getShiftStart() { return settled == null ? 0 : (int) settled.getStart(); }
+	public int getShiftX() { return shiftX; }
+	public int getShiftY() { return shiftY; }
+
+	/** One transition in camera frames relative to the first valid image. Zero clears it. */
+	public void setCenteringShift(int start, int dx, int dy) {
+		displayAtFrame(0);
+		settled = null;
+		opening = null;
+		shiftX = shiftY = 0;
+		spotMask = settledMask = null;
+		if (start <= 0 || (dx == 0 && dy == 0) || !(spotROI2D instanceof ROI2DEllipse)) return;
+		shiftX = dx;
+		shiftY = dy;
+		settled = new AlongT(start, spotROI2D);
+		Rectangle2D b = spotROI2D.getBounds2D();
+		opening = new ROI2DEllipse(new Ellipse2D.Double(b.getX(), b.getY(), b.getWidth(), b.getHeight()));
+		opening.setName(spotROI2D.getName());
+		getRoiAtFrame(start);
+	}
+
+	/** Live bounds minus only the translation applied by the camera viewer.
+	 * A manual move or resize in either phase therefore edits both phases. */
+	public Rectangle2D getBaseBounds() {
+		Rectangle2D b = spotROI2D.getBounds2D();
+		return new Rectangle2D.Double(b.getX() - (viewerShifted ? shiftX : 0),
+				b.getY() - (viewerShifted ? shiftY : 0), b.getWidth(), b.getHeight());
+	}
+
+	private ROI2DShape copyBaseRoi() {
+		ROI2DShape copy = copyRoi(spotROI2D);
+		if (viewerShifted && copy != null) copy.setBounds2D(getBaseBounds());
+		return copy;
+	}
+
+	ROI2D roiForXml() {
+		return viewerShifted ? copyBaseRoi() : getRoi();
+	}
+
+	/** Keep the same ICY ROI and layer so focus, selection and editing survive a T change. */
+	public void displayAtFrame(int frame) {
+		boolean shifted = settled != null && frame >= settled.getStart();
+		if (shifted == viewerShifted || frame < 0) return;
+		Point2D position = spotROI2D.getPosition2D();
+		int sign = shifted ? 1 : -1;
+		// ROI notifications may synchronously trigger a save.
+		viewerShifted = shifted;
+		spotROI2D.setPosition2D(new Point2D.Double(position.getX() + sign * shiftX, position.getY() + sign * shiftY));
+	}
+
+	/** Analysis uses detached geometry, independent of the current viewer position. */
+	public ROI2D getRoiAtFrame(int frame) {
+		if (settled == null) return getRoi();
+		boolean shifted = frame >= settled.getStart();
+		Rectangle2D target = getBaseBounds();
+		if (shifted) target.setRect(target.getX() + shiftX, target.getY() + shiftY,
+				target.getWidth(), target.getHeight());
+		ROI2D roi = shifted ? settled.getRoi() : opening;
+		if (!Objects.equals(roi.getName(), spotROI2D.getName())) roi.setName(spotROI2D.getName());
+		if (!target.equals(roi.getBounds2D())) roi.setBounds2D(target);
+		return roi;
+	}
+
+	public void prepareMeasurementMasks() throws ValidationException, ProcessingException {
+		spotMask = settledMask = null;
+		ROI2DWithMask base = new ROI2DWithMask(getRoiAtFrame(0));
+		base.buildMask2DFromInputRoi();
+		if (settled != null) {
+			ROI2DWithMask second = new ROI2DWithMask(getRoiAtFrame(getShiftStart()));
+			second.buildMask2DFromInputRoi();
+			settledMask = second;
+		}
+		spotMask = base;
+	}
+
+	public ROI2DWithMask getROIMask(int frame) {
+		return settled != null && frame >= settled.getStart() ? settledMask : spotMask;
 	}
 
 	/**
@@ -311,7 +414,7 @@ public class Spot implements Comparable<Spot> {
 				}
 			}
 
-			this.spotROI2D = roiEllipse;
+			setRoi(roiEllipse);
 			if (properties.getColor() != null) {
 				roiEllipse.setColor(properties.getColor());
 			}
@@ -344,6 +447,7 @@ public class Spot implements Comparable<Spot> {
 
 	public void setROIMask(ROI2DWithMask roiMasked) {
 		this.spotMask = roiMasked;
+		if (roiMasked == null) settledMask = null;
 	}
 
 	/**

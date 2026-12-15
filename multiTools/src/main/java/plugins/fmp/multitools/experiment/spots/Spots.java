@@ -684,12 +684,26 @@ public class Spots {
 
 	// === SEQUENCE OPERATIONS ===
 
+	/** Update only the geometry of the existing interactive layers. */
+	public void displayAtFrame(int frame) {
+		for (Spot spot : copySpotListForRead()) {
+			if (spot != null && spot.getShiftStart() > 0) spot.displayAtFrame(frame);
+		}
+	}
+
+	public void syncViewerFrame(Sequence sequence) {
+		if (sequence == null) return;
+		icy.gui.viewer.Viewer viewer = sequence.getFirstViewer();
+		displayAtFrame(viewer == null ? 0 : viewer.getPositionT());
+	}
+
 	public void transferSpotsToSequenceAsROIs(Sequence sequence) {
 		List<Spot> snap = copySpotListForRead();
 		if (sequence == null || snap.isEmpty()) {
 			return;
 		}
 
+		syncViewerFrame(sequence);
 		List<ROI2D> spotROIList = new ArrayList<ROI2D>(snap.size());
 		for (Spot spot : snap) {
 			if (spot == null) {
@@ -1245,6 +1259,7 @@ public class Spots {
 	public void transferROIsToSequence(SequenceCamData seqCamData) {
 		// Use modern ROI operation for removing existing spot ROIs
 		seqCamData.processROIs(ROIOperation.removeROIs("spot"));
+		syncViewerFrame(seqCamData.getSequence());
 
 		List<ROI2D> spotROIList = new ArrayList<ROI2D>();
 		for (Spot spot : copySpotListForRead()) {
@@ -1294,7 +1309,7 @@ public class Spots {
 					ROI2D roi = iterator.next();
 					String roiName = roi.getName();
 					if (roiName != null && spotName != null && roiName.contains(spotName)) {
-						spot.setRoi((ROI2DShape) roi);
+						spot.setRoiFromViewer((ROI2DShape) roi);
 						iterator.remove();
 						break;
 					}

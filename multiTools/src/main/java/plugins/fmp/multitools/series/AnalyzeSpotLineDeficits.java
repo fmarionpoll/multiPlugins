@@ -231,6 +231,7 @@ public class AnalyzeSpotLineDeficits extends BuildSeries {
 			showFrame(progress, t, n);
 			FramePixels frame = readFrame(seq, loader, frames.get(t));
 			for (CageLines cage : cages) {
+				cage.selectFrame(frames.get(t));
 				cage.flanks[t] = SpotLineDeficitAnalyzer.sampleFlanks(cage.layout, frame.red, frame.green,
 						frame.blue, frame.backgroundInsect);
 				cage.backgrounds[t] = cage.background.sample(frame.red, frame.green, frame.blue, frame.backgroundInsect, cage.flanks[t]);
@@ -248,6 +249,7 @@ public class AnalyzeSpotLineDeficits extends BuildSeries {
 		}
 		FramePixels frame = readFrame(seq, loader, frames.get(t));
 		for (CageLines cage : cages) {
+			cage.selectFrame(frames.get(t));
 			cage.flanks[t] = SpotLineDeficitAnalyzer.sampleFlanks(cage.layout, frame.red, frame.green, frame.blue,
 					frame.backgroundInsect);
 			cage.backgrounds[t] = cage.background.sample(frame.red, frame.green, frame.blue, frame.backgroundInsect, cage.flanks[t]);
@@ -315,6 +317,7 @@ public class AnalyzeSpotLineDeficits extends BuildSeries {
 		}
 		FramePixels frame = readFrame(seq, loader, frames.get(t));
 		for (CageLines cage : cages) {
+			cage.selectFrame(frames.get(t));
 			if (cage.reference == null) {
 				continue;
 			}
@@ -352,6 +355,7 @@ public class AnalyzeSpotLineDeficits extends BuildSeries {
 		}
 		FramePixels frame = readFrame(seq, loader, frames.get(t));
 		for (CageLines cage : cages) {
+			cage.selectFrame(frames.get(t));
 			double[] floors = cage.backgrounds[t].withReference(cage.refFloor);
 			measureFrame(cage, frame, floors, t);
 		}
@@ -532,7 +536,7 @@ public class AnalyzeSpotLineDeficits extends BuildSeries {
 			Layout layout = SpotLineDeficitAnalyzer.layout(geoms, width, height, params.flankPx, params.bandWidthPx);
 			SpotBackgroundEstimator background = new SpotBackgroundEstimator(layout, geoms, height,
 					cage.getRoi() != null ? (x, y) -> cage.getRoi().contains(x, y) : null);
-			out.add(new CageLines(spots, layout, background));
+			out.add(new CageLines(spots, layout, background, height));
 		}
 		return out;
 	}
@@ -541,7 +545,7 @@ public class AnalyzeSpotLineDeficits extends BuildSeries {
 		if (spot == null) {
 			return new SpotGeom(0, 0, 0);
 		}
-		ROI2D roi = spot.getRoi();
+		ROI2D roi = spot.getRoiAtFrame(0);
 		if (roi != null) {
 			Rectangle rect = roi.getBounds();
 			if (rect != null && rect.width > 0 && rect.height > 0) {
@@ -583,7 +587,24 @@ public class AnalyzeSpotLineDeficits extends BuildSeries {
 		SpotMethodRecording[] primary;
 		boolean insectGate;
 
-		CageLines(List<Spot> spots, Layout layout, SpotBackgroundEstimator background) {
+		final int height;
+		int currentFrame = 0;
+
+		// Calibration and integration both revisit the beginning of the recording.
+		void selectFrame(int frame) {
+			for (int i = 0; i < spots.size(); i++) {
+				Spot spot = spots.get(i);
+				if (spot == null || spot.getShiftStart() == 0) continue;
+				int start = spot.getShiftStart();
+				if ((frame >= start) != (currentFrame >= start))
+					layout.translateCross(i, frame >= start ? spot.getShiftX() : 0,
+							frame >= start ? spot.getShiftY() : 0, height);
+			}
+			currentFrame = frame;
+		}
+
+		CageLines(List<Spot> spots, Layout layout, SpotBackgroundEstimator background, int height) {
+			this.height = height;
 			this.spots = spots;
 			this.layout = layout;
 			this.background = background;

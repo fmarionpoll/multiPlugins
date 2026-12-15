@@ -1,0 +1,90 @@
+# Check spot centering
+
+Open Define spots > Edit. Select one or several spot ellipses, or clear the
+selection for all visible, editable spot ellipses. Pre-consumed spots are skipped.
+Choose a mode and click **Check spot centering...**.
+
+- **Current image** uses the camera viewer's T. Pick an unobstructed image
+  with the original deposit visible. A late crescent may give a biased center.
+- **Whole recording** reads each valid camera frame once during analysis. The graph shows the
+  centroid offset from the existing ellipse in pixels. Positive X is right and
+  positive Y is down. Gaps are rejected observations. T starts at zero.
+
+Each spot opens at the analyzed image or, for a whole recording, the usable
+image with the lowest base ellipse coverage or strip score. Use the horizontal
+scrollbar to compare the current and proposed ellipses at the same T.
+The gray line marks the displayed frame. The green line marks an AlongT
+transition. Click **Shift T** to jump there and step back one frame to check
+the change. The graph shows the centroid relative to the base ellipse.
+**Initial frame** returns
+to the image first shown for this spot. Browsing leaves the scores, proposed
+shift and checked spots unchanged.
+
+The table shows the fifth percentile followed by the minimum in parentheses,
+before and after correction. The two minima can come from different images.
+The percentile uses the sorted sample at zero-based index floor(N/20).
+ROI is the fraction of detected
+blue pixels inside the ellipse. Strip compares the seven-pixel vertical band
+with the strongest seven adjacent columns in the search window. This preview
+assumes a kymograph disk radius of three pixels.
+
+## Initial motion and AlongT
+
+Whole recording compares the opening seven frames with the last seven of
+an initial window ending at T = min(60, floor(frame count / 3)). With fewer
+than 42 frames the analysis uses the opening position. Even when reviewing
+one spot, the other camera spots supply motion evidence. A contributing
+spot needs four usable observations in each window. At least five spots
+and a quarter of the group must contribute.
+
+The algorithm subtracts each spot's opening median and takes the median
+displacement across spots at each frame. It looks for a displacement of at
+least two pixels and a final run of at least seven supported observations
+within one pixel of the settled position. A supported frame has at least
+half the contributing spots visible. The start of that run is the transition.
+
+The first seven usable observations from the transition determine each
+spot's target. Without a confirmed transition the opening samples are used.
+At least four must agree within 1.5 pixels. The first must arrive within seven
+frames and the detected area must stay within 20% of its initial value in this
+sample. For automatic AlongT the spot must also have moved at least two
+pixels and agree with the group displacement within 2.5 pixels.
+
+An AlongT proposal leaves the base ellipse in place until the transition,
+then uses a single translated ellipse for the rest of the recording. It
+does not follow subsequent shrinkage or feeding. A fixed proposal moves
+the ellipse throughout the recording. The automatic range is 2 to 8 pixels.
+The target is 98% ROI coverage and 85% strip score. A lower fifth percentile
+on either measure sends the proposal to manual review. So does losing over
+2 percentage points of ROI coverage or 5 points of strip score on more than
+5% of usable frames. Check minima for individual exceptions.
+
+## Review and save
+
+Select **Proposed shifts only** to hide rows with no available move.
+A dash means there is no eligible correction. **Manual** identifies a
+bounded alternative that failed an automatic check. Inspect both previews
+and the assessment before checking it individually. Inspect rings, debris,
+fly shadows and humid deposits carefully. Compare the
+ellipses and click the checkbox or use **Check selected spot**.
+**Check all proposed shifts** selects only automatic proposals. You can
+then uncheck individual spots in Apply or use **Uncheck selected spot**.
+**Uncheck proposals** also leaves manual choices alone. The count includes
+checked manual rows even when they are hidden by the filter.
+**Apply checked shifts** becomes available when at least one spot is checked.
+Only checked shifts are applied after confirmation. Replacing an existing
+AlongT requires individual review. The camera viewer moves the editable
+ellipse at the transition and restores the opening position when you go
+back. Its name, color and selection stay with it. Dragging or resizing in
+either phase edits the common base ellipse and preserves the relative shift.
+Saving at any frame stores the opening geometry and the shift separately.
+The centering preview, filter and color masks, cross-line sampling
+and cage kymograph use the frame-specific translation. Separately traced
+physical rims stay in their original image coordinates.
+
+Use the existing Save control to persist accepted edits. The optional final
+field in SpotsDescription.csv is T:start:dx:dy. The start is relative to the
+first valid camera frame. Recheck centering if that first frame changes.
+Recalculate affected
+primary measurements, kymographs and fractions before interpreting them.
+Previously saved results are not recalculated by this dialog.

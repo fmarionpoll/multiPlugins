@@ -209,7 +209,7 @@ public class CageSpotKymographBuilder {
 				if (planParallelism <= 1) {
 					for (CageKymoPlan plan : plans) {
 						fillColumnRaster(plan, src0, src1, src2, imgW, kymoCol, globalHeight, refSizex, refSizey,
-								kymoSizeC, options);
+								kymoSizeC, options, sourceImageIndex);
 					}
 				} else {
 					final Processor proc = Objects.requireNonNull(planProcessor,
@@ -218,7 +218,7 @@ public class CageSpotKymographBuilder {
 					for (CageKymoPlan plan : plans) {
 						final CageKymoPlan p = plan;
 						tasks.add(proc.submit(() -> fillColumnRaster(p, src0, src1, src2, imgW, kymoCol,
-								globalHeight, refSizex, refSizey, kymoSizeC, options)));
+								globalHeight, refSizex, refSizey, kymoSizeC, options, sourceImageIndex)));
 					}
 					waitFutures(proc, tasks);
 				}
@@ -312,7 +312,7 @@ public class CageSpotKymographBuilder {
 		if (spot == null) {
 			return null;
 		}
-		ROI2D roi = spot.getRoi();
+		ROI2D roi = spot.getRoiAtFrame(0);
 		if (roi == null) {
 			return null;
 		}
@@ -336,13 +336,16 @@ public class CageSpotKymographBuilder {
 	 */
 	private static void fillColumnRaster(CageKymoPlan plan, int[] src0, int[] src1, int[] src2, int imgW,
 			int kymographColumn, int globalHeight, int refSizex, int refSizey, int kymoSizeC,
-			BuildSeriesOptions options) {
+			BuildSeriesOptions options, int frame) {
 		int diskR = Math.max(0, options.diskRadius);
 		int W = plan.imageWidth;
 
 		int row = 0;
 		for (Spot spot : plan.spots) {
 			Rectangle b = getSpotBounds(spot, refSizex, refSizey);
+			// Preserve the planned band height and use camera T even for subsampled columns.
+			if (b != null && spot.getShiftStart() > 0 && frame >= spot.getShiftStart())
+				b.translate(spot.getShiftX(), spot.getShiftY());
 			if (b == null || b.height <= 0 || b.width <= 0) {
 				int dst = row * W + kymographColumn;
 				for (int ch = 0; ch < plan.channelBuffers.size(); ch++) {

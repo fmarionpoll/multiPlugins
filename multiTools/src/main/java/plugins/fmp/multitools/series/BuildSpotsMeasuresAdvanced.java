@@ -375,7 +375,8 @@ public class BuildSpotsMeasuresAdvanced extends BuildSeries {
 						continue;
 					}
 
-					ROI2DWithMask roiT = spot.getROIMask();
+					ROI2DWithMask roiT = spot.getROIMask(frameIndex);
+					if (roiT == null) continue;
 					ResultsThreshold results = measureSpotOverThresholdCompressed(cursorToMeasureArea,
 							cursorToDetectFly, roiT, transformToMeasureArea);
 
@@ -544,15 +545,12 @@ public class BuildSpotsMeasuresAdvanced extends BuildSeries {
 		for (Cage cage : exp.getCages().cagesList) {
 			List<Spot> spots = cage.getSpotList(allSpots);
 			for (Spot spot : spots) {
-				ROI2DWithMask roiT = null;
 				try {
-					roiT = new ROI2DWithMask(spot.getRoi());
-					roiT.buildMask2DFromInputRoi();
+					spot.prepareMeasurementMasks();
 				} catch (ProcessingException | ValidationException e) {
 					System.err.println("Error building mask for ROI: " + e.getMessage());
 					e.printStackTrace();
 				}
-				spot.setROIMask(roiT);
 			}
 		}
 	}

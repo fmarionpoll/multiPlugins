@@ -37,6 +37,8 @@ public class SpotPersistence {
 			ROI2D loaded = ROI2DUtilities.loadFromXML_ROI(nodeMeta);
 			ROI2DShape roi = (loaded instanceof ROI2DShape) ? (ROI2DShape) loaded : null;
 			spot.setRoi(roi);
+			spot.setCenteringShift(XMLUtil.getElementIntValue(nodeMeta, "shiftStartT", 0),
+					XMLUtil.getElementIntValue(nodeMeta, "shiftX", 0), XMLUtil.getElementIntValue(nodeMeta, "shiftY", 0));
 			if (roi != null) {
 				roi.setColor(spot.getProperties().getColor());
 				spot.getProperties().setName(roi.getName());
@@ -69,7 +71,12 @@ public class SpotPersistence {
 			if (preConsumed) {
 				SpotPreConsumedSupport.syncRoiStrokeForXmlSave(spot);
 			}
-			ROI2DUtilities.saveToXML_ROI(nodeMeta, spot.getRoi());
+			ROI2D base = spot.roiForXml();
+			if (base == null) return false;
+			ROI2DUtilities.saveToXML_ROI(nodeMeta, base);
+			XMLUtil.setElementIntValue(nodeMeta, "shiftStartT", spot.getShiftStart());
+			XMLUtil.setElementIntValue(nodeMeta, "shiftX", spot.getShiftX());
+			XMLUtil.setElementIntValue(nodeMeta, "shiftY", spot.getShiftY());
 			if (preConsumed) {
 				SpotPreConsumedSupport.applyPreConsumedRoiStyle(spot);
 			}
@@ -84,7 +91,7 @@ public class SpotPersistence {
 				+ "cagePos" + sep + "cageColumn" + sep + "cageRow" + sep + "volume" + sep + "npixels" + sep + "radius"
 				+ sep 				+ "stim" + sep + "conc" + sep + "colorR" + sep + "colorG" + sep + "colorB" + sep + "preConsumed" + sep
 				+ "preConsumedBaseStroke" + sep + "roiType" + sep + "roiData" + sep + "rimWidth" + sep
-				+ "outerPx" + sep + "outlineType" + sep + "outlineData" + sep + "floorWidth\n";
+				+ "outerPx" + sep + "outlineType" + sep + "outlineData" + sep + "floorWidth" + sep + "alongT\n";
 	}
 
 	public static String csvExportSpotDescription(Spot spot, String sep) {
@@ -114,7 +121,7 @@ public class SpotPersistence {
 		// Add ROI type and data columns (v2.1 format)
 		sbf.append(sep);
 		if (spot.getRoi() != null) {
-			String roiExport = ROIPersistenceUtils.exportROITypeAndData(spot.getRoi(), sep);
+			String roiExport = ROIPersistenceUtils.exportROITypeAndData(spot.getRoiAtFrame(0), sep);
 			sbf.append(roiExport);
 		} else {
 			sbf.append(sep); // Empty roiType and roiData
@@ -127,6 +134,9 @@ public class SpotPersistence {
 			sbf.append(sep).append(csvOutline(rim, sep));
 		}
 		sbf.append(sep).append(rim.getFloorWidthPx());
+		if (spot.getShiftStart() > 0)
+			sbf.append(sep).append("T:").append(spot.getShiftStart()).append(':')
+					.append(spot.getShiftX()).append(':').append(spot.getShiftY());
 
 		sbf.append("\n");
 		return sbf.toString();
@@ -301,6 +311,13 @@ public class SpotPersistence {
 				spot.regenerateROIFromCoordinates();
 			}
 			importRimGeometry(spot, data, index);
+			spot.setCenteringShift(0, 0, 0);
+			String tail = data[data.length - 1].trim();
+			if (tail.startsWith("T:")) {
+				String[] phase = tail.split(":");
+				if (phase.length != 4) throw new IllegalArgumentException("Invalid spot AlongT field");
+				spot.setCenteringShift(Integer.parseInt(phase[1]), Integer.parseInt(phase[2]), Integer.parseInt(phase[3]));
+			}
 
 			if (props.getColor() != null && spot.getRoi() != null) {
 				spot.getRoi().setColor(props.getColor());

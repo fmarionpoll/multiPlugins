@@ -11,6 +11,68 @@ import org.junit.Test;
 public class SpotRimPersistenceTest {
 
 	@Test
+	public void viewerMovesOncePerCrossingAndSavesManualEditsInBaseCoordinates() {
+		Spot spot = describedSpot();
+		plugins.kernel.roi.roi2d.ROI2DEllipse live = new plugins.kernel.roi.roi2d.ROI2DEllipse(
+				new java.awt.geom.Ellipse2D.Double(40, 40, 30, 30));
+		live.setName("spotA");
+		live.setColor(Color.BLUE);
+		spot.setRoi(live);
+		spot.setCenteringShift(30, 3, -6);
+		live.setSelected(true);
+		for (int frame : new int[] { 29, 30, 31, 396, 0, 30, 30 }) {
+			spot.displayAtFrame(frame);
+			assertTrue(spot.getRoi() == live);
+			assertTrue(live.isSelected());
+			assertEquals("spotA", live.getName());
+			assertEquals(Color.BLUE, live.getColor());
+			assertEquals(frame < 30 ? 55 : 58, live.getBounds2D().getCenterX(), .001);
+			assertEquals(frame < 30 ? 55 : 49, live.getBounds2D().getCenterY(), .001);
+			assertEquals(55, spot.getRoiAtFrame(0).getBounds2D().getCenterX(), .001);
+			assertEquals(58, spot.getRoiAtFrame(30).getBounds2D().getCenterX(), .001);
+		}
+
+		// Drag two pixels right, one down, then save at a late frame.
+		live.setPosition2D(new java.awt.geom.Point2D.Double(45, 35));
+		spot.setRoiFromViewer(live);
+		Spot loaded = new Spot();
+		SpotPersistence.csvImportSpotDescription(loaded, fieldsOf(spot));
+		assertEquals(60, live.getBounds2D().getCenterX(), .001);
+		assertEquals(57, loaded.getRoi().getBounds2D().getCenterX(), .001);
+		assertEquals(56, loaded.getRoi().getBounds2D().getCenterY(), .001);
+		assertEquals(57, spot.roiForXml().getBounds2D().getCenterX(), .001);
+		assertEquals(57, new Spot(spot, false).getRoi().getBounds2D().getCenterX(), .001);
+		loaded.displayAtFrame(30);
+		assertEquals(60, loaded.getRoi().getBounds2D().getCenterX(), .001);
+		assertEquals(50, loaded.getRoi().getBounds2D().getCenterY(), .001);
+		loaded.displayAtFrame(29);
+		assertEquals(57, loaded.getRoi().getBounds2D().getCenterX(), .001);
+		spot.setCenteringShift(0, 0, 0);
+		assertEquals(57, live.getBounds2D().getCenterX(), .001);
+	}
+
+	@Test
+	public void alongTDescriptionKeepsBaseAndIndependentMasks() throws Exception {
+		Spot spot = describedSpot();
+		spot.setRoi(new plugins.kernel.roi.roi2d.ROI2DEllipse(new java.awt.geom.Ellipse2D.Double(40, 40, 30, 30)));
+		spot.getRoi().setName("spotA");
+		spot.setCenteringShift(30, 3, -6);
+		Spot loaded = new Spot();
+		SpotPersistence.csvImportSpotDescription(loaded, fieldsOf(spot));
+		assertEquals(30, loaded.getShiftStart());
+		assertEquals(55, loaded.getRoiAtFrame(29).getBounds2D().getCenterX(), .001);
+		assertEquals(58, loaded.getRoiAtFrame(30).getBounds2D().getCenterX(), .001);
+		assertEquals(49, loaded.getRoiAtFrame(396).getBounds2D().getCenterY(), .001);
+		loaded.prepareMeasurementMasks();
+		assertEquals(3, loaded.getROIMask(30).getMaskPoints()[0].x - loaded.getROIMask(29).getMaskPoints()[0].x);
+		assertEquals(-6, loaded.getROIMask(30).getMaskPoints()[0].y - loaded.getROIMask(29).getMaskPoints()[0].y);
+		Spot copy = new Spot(loaded, false);
+		loaded.setCenteringShift(0, 0, 0);
+		assertEquals(55, loaded.getRoiAtFrame(30).getBounds2D().getCenterX(), .001);
+		assertEquals(58, copy.getRoiAtFrame(30).getBounds2D().getCenterX(), .001);
+	}
+
+	@Test
 	public void descriptionRoundTripKeepsOutline() {
 		Spot spot = describedSpot();
 		spot.getRimGeometry().setRimWidthPx(3);

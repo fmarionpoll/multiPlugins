@@ -155,7 +155,7 @@ public final class SpotLineDyeReference {
 		if (insect == null) return false;
 		for (int j = offsets[spot][station]; j < offsets[spot][station + 1]; j++) {
 			int p = layout.spotPix[spot][j];
-			if (p >= insect.length || insect[p]) return true;
+			if (p < 0 || p >= insect.length || insect[p]) return true;
 		}
 		return false;
 	}

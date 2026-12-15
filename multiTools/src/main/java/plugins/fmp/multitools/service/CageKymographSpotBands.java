@@ -80,7 +80,7 @@ public final class CageKymographSpotBands {
 		if (spot == null) {
 			return null;
 		}
-		ROI2D roi = spot.getRoi();
+		ROI2D roi = spot.getRoiAtFrame(0);
 		if (roi == null) {
 			return null;
 		}

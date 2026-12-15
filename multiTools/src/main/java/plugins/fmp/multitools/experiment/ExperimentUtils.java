@@ -102,6 +102,7 @@ public class ExperimentUtils {
 			return;
 
 		Spots allSpots = exp.getSpots();
+		if (allSpots != null) allSpots.syncViewerFrame(exp.getSeqCamData().getSequence());
 		List<ROI2D> listROISSpots = exp.getSeqCamData().getROIsContainingString("spot");
 		// roi with no corresponding cap? add ROI
 		for (Cage cage : exp.getCages().cagesList) {

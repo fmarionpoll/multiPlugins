@@ -1092,6 +1092,7 @@ public class Cages {
 	public void transferCageSpotsToSequenceAsROIs(SequenceCamData seqCamData, Spots allSpots,
 			boolean cloneSpotRoisForSequence) {
 		if (cagesList.size() > 0 && allSpots != null) {
+			if (!cloneSpotRoisForSequence) allSpots.syncViewerFrame(seqCamData.getSequence());
 			List<ROI2D> spotROIList = new ArrayList<ROI2D>();
 			for (Cage cage : cagesList) {
 				List<Spot> spots = cage.getSpotList(allSpots);
@@ -1099,7 +1100,7 @@ public class Cages {
 					if (spot.isConsumedBeforeRecording()) {
 						SpotPreConsumedSupport.applyPreConsumedRoiStyle(spot);
 					}
-					ROI2D roi = spot.getRoi();
+					ROI2D roi = cloneSpotRoisForSequence ? spot.getRoiAtFrame(0) : spot.getRoi();
 					if (roi == null) {
 						continue;
 					}
@@ -1140,7 +1141,7 @@ public class Cages {
 					ROI2D roi = iteratorSeqRois.next();
 					String roiName = roi.getName();
 					if (roiName.equals(spotRoiName)) {
-						spot.setRoi((ROI2DShape) roi);
+						spot.setRoiFromViewer((ROI2DShape) roi);
 						found = true;
 						iteratorSeqRois.remove();
 						break;

@@ -26,7 +26,6 @@ import plugins.fmp.multitools.experiment.Experiment;
 import plugins.fmp.multitools.experiment.cage.Cage;
 import plugins.fmp.multitools.experiment.ids.SpotID;
 import plugins.fmp.multitools.experiment.spot.Spot;
-import plugins.fmp.multitools.experiment.spot.SpotPreConsumedSupport;
 import plugins.fmp.multitools.experiment.spot.SpotString;
 import plugins.fmp.multitools.experiment.spots.Spots;
 import plugins.fmp.multitools.tools.Logger;
@@ -58,11 +57,13 @@ public class EditSpotsPanel extends JPanel {
 	public ROI2DPolyLine roiSnake = null;
 	private ArrayList<ROI2D> enclosedRois = null;
 
-	private JButton markSelectedRoisAsEatenButton = new JButton("Fully consumed before first image");
-	private JButton clearPreConsumedMarkButton = new JButton("Clear mark");
+//	private JButton markSelectedRoisAsEatenButton = new JButton("Fully consumed before first image");
+//	private JButton clearPreConsumedMarkButton = new JButton("Clear mark");
 
 	private JButton erodeButton = new JButton("Contract rois");
 	private JButton dilateButton = new JButton("Dilate rois");
+	private final JButton checkCenterButton = new JButton("Check spot centering...");
+	private final JComboBox<String> centerScope = new JComboBox<>(new String[] { "Current image", "Whole recording" });
 
 	void init(GridLayout capLayout, MultiSPOTS parent0) {
 		this.parent0 = parent0;
@@ -85,8 +86,11 @@ public class EditSpotsPanel extends JPanel {
 		add(panel1);
 
 		JPanel panel2 = new JPanel(flowLayout);
-		panel2.add(markSelectedRoisAsEatenButton);
-		panel2.add(clearPreConsumedMarkButton);
+		panel2.add(checkCenterButton);
+		panel2.add(centerScope);
+		checkCenterButton.setToolTipText("Review ROI shifts. Whole recording also checks for shared movement at the start.");
+//		panel2.add(markSelectedRoisAsEatenButton);
+//		panel2.add(clearPreConsumedMarkButton);
 		add(panel2);
 
 		JPanel panel3 = new JPanel(flowLayout);
@@ -95,11 +99,23 @@ public class EditSpotsPanel extends JPanel {
 		add(panel3);
 
 		defineActionListeners();
-		markSelectedRoisAsEatenButton.setToolTipText("User declaration: food was fully consumed before the first image. Fraction consumed is 1 at all timestamps; original measurements are kept. Do not use for partial consumption.");
+//		markSelectedRoisAsEatenButton.setToolTipText("User declaration: food was fully consumed before the first image. Fraction consumed is 1 at all timestamps; original measurements are kept. Do not use for partial consumption.");
 		updateButtonsStateAccordingToSelectRois(false, false);
 	}
 
 	private void defineActionListeners() {
+		checkCenterButton.addActionListener(e -> {
+			Experiment exp = (Experiment) parent0.expListComboLazy.getSelectedItem();
+			if (exp == null || exp.getSeqCamData() == null || exp.getSeqCamData().getSequence() == null
+					|| exp.getSpots() == null) {
+				JOptionPane.showMessageDialog(this, "Open a camera experiment with defined spots first.");
+				return;
+			}
+			List<Spot> selected = collectSelectedSpots(exp);
+			SpotCenteringDialog.open(this, exp, selected, centerScope.getSelectedIndex() == 1,
+					() -> parent0.expListComboLazy.getSelectedItem() == exp);
+		});
+
 		deleteSelectedSpotsButton.addActionListener(e -> {
 			Experiment exp = (Experiment) parent0.expListComboLazy.getSelectedItem();
 			if (exp != null)
@@ -166,42 +182,42 @@ public class EditSpotsPanel extends JPanel {
 			resizeRois(exp, -1);
 		});
 
-		markSelectedRoisAsEatenButton.addActionListener(e -> {
-			Experiment exp = (Experiment) parent0.expListComboLazy.getSelectedItem();
-			if (exp != null) {
-				markSelectedSpotsPreConsumed(exp);
-			}
-		});
-
-		clearPreConsumedMarkButton.addActionListener(e -> {
-			Experiment exp = (Experiment) parent0.expListComboLazy.getSelectedItem();
-			if (exp != null) {
-				clearSelectedSpotsPreConsumed(exp);
-			}
-		});
+//		markSelectedRoisAsEatenButton.addActionListener(e -> {
+//			Experiment exp = (Experiment) parent0.expListComboLazy.getSelectedItem();
+//			if (exp != null) {
+//				markSelectedSpotsPreConsumed(exp);
+//			}
+//		});
+//
+//		clearPreConsumedMarkButton.addActionListener(e -> {
+//			Experiment exp = (Experiment) parent0.expListComboLazy.getSelectedItem();
+//			if (exp != null) {
+//				clearSelectedSpotsPreConsumed(exp);
+//			}
+//		});
 	}
 
-	private void markSelectedSpotsPreConsumed(Experiment exp) {
-		List<Spot> selected = collectSelectedSpots(exp);
-		if (selected.isEmpty()) {
-			JOptionPane.showMessageDialog(this, "Select one or more spot ROIs first.", "Pre-consumed spots",
-					JOptionPane.INFORMATION_MESSAGE);
-			return;
-		}
-		SpotPreConsumedSupport.markPreConsumed(exp, selected);
-		exp.saveSpots_File();
-	}
-
-	private void clearSelectedSpotsPreConsumed(Experiment exp) {
-		List<Spot> selected = collectSelectedSpots(exp);
-		if (selected.isEmpty()) {
-			JOptionPane.showMessageDialog(this, "Select one or more spot ROIs first.", "Pre-consumed spots",
-					JOptionPane.INFORMATION_MESSAGE);
-			return;
-		}
-		SpotPreConsumedSupport.clearPreConsumed(selected);
-		exp.saveSpots_File();
-	}
+//	private void markSelectedSpotsPreConsumed(Experiment exp) {
+//		List<Spot> selected = collectSelectedSpots(exp);
+//		if (selected.isEmpty()) {
+//			JOptionPane.showMessageDialog(this, "Select one or more spot ROIs first.", "Pre-consumed spots",
+//					JOptionPane.INFORMATION_MESSAGE);
+//			return;
+//		}
+//		SpotPreConsumedSupport.markPreConsumed(exp, selected);
+//		exp.saveSpots_File();
+//	}
+//
+//	private void clearSelectedSpotsPreConsumed(Experiment exp) {
+//		List<Spot> selected = collectSelectedSpots(exp);
+//		if (selected.isEmpty()) {
+//			JOptionPane.showMessageDialog(this, "Select one or more spot ROIs first.", "Pre-consumed spots",
+//					JOptionPane.INFORMATION_MESSAGE);
+//			return;
+//		}
+//		SpotPreConsumedSupport.clearPreConsumed(selected);
+//		exp.saveSpots_File();
+//	}
 
 	private List<Spot> collectSelectedSpots(Experiment exp) {
 		List<Spot> out = new ArrayList<>();

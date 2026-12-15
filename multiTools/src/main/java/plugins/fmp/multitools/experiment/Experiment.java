@@ -2085,6 +2085,8 @@ public class Experiment {
 				if (p.isEnabled())
 					MeasureRoiSync.updateMeasureROIsAt(t, seq, p.getFilter(), p.getROIsAtT(t));
 			}
+			// A fly edit can refresh a different T. Follow the actual camera viewer.
+			if (spots != null) spots.syncViewerFrame(seq);
 		} finally {
 			seq.endUpdate();
 		}

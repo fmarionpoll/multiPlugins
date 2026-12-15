@@ -108,7 +108,7 @@ public final class SpotRimAnalyzer {
 		if (spot == null) {
 			return new EllipseGeom(0, 0, 1, 1);
 		}
-		ROI2D roi = spot.getRoi();
+		ROI2D roi = spot.getRoiAtFrame(0);
 		if (roi != null) {
 			Rectangle rect = roi.getBounds();
 			if (rect != null && rect.width > 0 && rect.height > 0) {

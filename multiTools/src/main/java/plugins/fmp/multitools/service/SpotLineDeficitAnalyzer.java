@@ -152,6 +152,7 @@ public final class SpotLineDeficitAnalyzer {
 		final int[][] spotPix;
 		final int[][] flankRun;
 		final int[][] spotRun;
+		private final int[][] baseSignal, baseFlank;
 
 		Layout(int width, int nSpots, int[][] flankPix, int[][] spotPix) {
 			this(width, nSpots, flankPix, spotPix, null, null);
@@ -164,6 +165,25 @@ public final class SpotLineDeficitAnalyzer {
 			this.spotPix = spotPix;
 			this.flankRun = flankRun;
 			this.spotRun = spotRun;
+			baseSignal = spotPix == null ? null : spotPix.clone();
+			baseFlank = flankPix == null ? null : flankPix.clone();
+		}
+
+		/** Translate a cross without changing the station order used by its opening reference. */
+		public void translateCross(int spot, int dx, int dy, int height) {
+			spotPix[spot] = translated(baseSignal[spot], dx, dy, height);
+			flankPix[spot] = translated(baseFlank[spot], dx, dy, height);
+		}
+
+		private int[] translated(int[] pixels, int dx, int dy, int height) {
+			if (dx == 0 && dy == 0) return pixels;
+			int[] result = new int[pixels.length];
+			for (int i = 0; i < pixels.length; i++) {
+				int x = pixels[i] % width + dx;
+				int y = pixels[i] / width + dy;
+				result[i] = x < 0 || x >= width || y < 0 || y >= height ? -1 : y * width + x;
+			}
+			return result;
 		}
 	}
 
