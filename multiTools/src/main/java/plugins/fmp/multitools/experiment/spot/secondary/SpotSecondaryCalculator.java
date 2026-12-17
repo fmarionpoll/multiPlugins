@@ -257,7 +257,7 @@ public final class SpotSecondaryCalculator {
     }
 
     private static Fraction applyDecision(Fraction baseline, Descriptor descriptor, Decision decision) {
-        if (decision == null) return baseline;
+        if (decision == null) return baseline.withInitialIntactState();
         double[] times = baseline.times;
         int n = times.length;
         double[] values = baseline.consumed.clone(), lower = baseline.lower.clone(), upper = baseline.upper.clone();
@@ -303,7 +303,7 @@ public final class SpotSecondaryCalculator {
         }
         explanation = "User decision: " + decision.reason + ". " + explanation;
         return new Fraction(baseline.spot, baseline.cage, baseline.stimulus, baseline.concentration, baseline.descriptorId,
-                review, excluded, explanation, times, values, lower, upper, flags, masks);
+                review, excluded, explanation, times, values, lower, upper, flags, masks).withInitialIntactState();
     }
     private static boolean isWholeSpot(Source source) {
         return source.method == SpotMeasurementMethod.FILTER || source.method == SpotMeasurementMethod.COLOR;

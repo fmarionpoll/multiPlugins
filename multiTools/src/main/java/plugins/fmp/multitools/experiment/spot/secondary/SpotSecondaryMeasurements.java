@@ -158,8 +158,31 @@ public final class SpotSecondaryMeasurements {
             this.flags = flags.clone(); this.sourceMasks = sourceMasks.clone();
         }
 
+        // Under the deposit protocol an intact first state also establishes the initial state.
+        // This inference survives exports that omit interpolated transition samples.
+        Fraction withInitialIntactState() {
+            if (excluded) return this;
+            int first = 0;
+            while (first < consumed.length && !Double.isFinite(consumed[first])) {
+                if ((flags[first] & (USER | CONFLICT)) != 0 || lower[first] > 0) return this;
+                first++;
+            }
+            if (first == 0 || first == consumed.length || consumed[first] != 0
+                    || (flags[first] & (CONFLICT | INTERPOLATED)) != 0) return this;
+
+            Fraction filled = new Fraction(spot, cage, stimulus, concentration, descriptorId, review, excluded,
+                    explanation, times, consumed, lower, upper, flags, sourceMasks);
+            for (int i = 0; i < first; i++) {
+                filled.consumed[i] = filled.upper[i] = 0;
+                filled.flags[i] = (flags[i] & ~UNKNOWN) | INFERRED;
+                filled.sourceMasks[i] = sourceMasks[first];
+            }
+            return filled;
+        }
+
         public Fraction withInterpolatedGaps() {
-            return interpolateGaps(this);
+            // Saved snapshots can predate the initial-state inference.
+            return interpolateGaps(withInitialIntactState());
         }
 
         public Fraction withoutInterpolatedGaps() {

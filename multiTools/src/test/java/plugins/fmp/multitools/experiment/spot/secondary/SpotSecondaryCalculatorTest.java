@@ -103,6 +103,28 @@ public class SpotSecondaryCalculatorTest {
                 Collections.singletonList(FILTER), Settings.defaults(), Collections.emptyMap());
         for (int i = 7; i < 20; i++) assertEquals(1, r.fractions.get(0).consumed[i], 0);
     }
+    @Test public void initialMaskingBeforeIntactEvidenceIsZeroUnlessExplicitlyKeptUnknown() {
+        int[] flags = new int[20];
+        Arrays.fill(flags, 0, 2, SpotSampleFlags.OCCLUDED);
+        double[] fly = new double[20];
+        Arrays.fill(fly, 0, 2, 30);
+        double[] signal = fill(20, 100);
+        Arrays.fill(signal, 0, 2, 0);
+        Input masked = input("masked", filter(signal, flags, fly), null);
+        SpotSecondaryCalculator.Prepared prepared = SpotSecondaryCalculator.prepare(
+                Collections.singletonList(masked), Collections.singletonList(FILTER), Settings.defaults());
+        Result automatic = prepared.result(Collections.emptyMap(), Collections.emptyList());
+        Fraction f = automatic.fractions.get(0);
+        assertEquals(Review.OPTIONAL, f.review);
+        assertArrayEquals(new double[20], f.consumed, 0);
+        assertEquals(0, automatic.aggregates.get(0).unresolved[0]);
+        String fingerprint = automatic.descriptor.inputFingerprint;
+        Fraction accepted = prepared.reviewSpot("masked", new Decision(DecisionKind.ACCEPT, 0, "OK", fingerprint));
+        assertEquals(Review.RESOLVED, accepted.review);
+        assertArrayEquals(f.consumed, accepted.consumed, 0);
+        Fraction kept = prepared.reviewSpot("masked", new Decision(DecisionKind.KEEP_UNKNOWN, 0, "Hidden", fingerprint));
+        assertTrue(Double.isNaN(kept.withInterpolatedGaps().consumed[0]));
+    }
     @Test public void hiddenTransitionHasBoundsButKnownFinalQuantity() {
         double[] a = fill(20, 100); Arrays.fill(a, 5, 20, 0);
         int[] flags = new int[20]; Arrays.fill(flags, 5, 10, SpotSampleFlags.OCCLUDED);

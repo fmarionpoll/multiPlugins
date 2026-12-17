@@ -170,13 +170,17 @@ public class SpotSecondaryStoreTest {
 
         Result restored = SpotSecondaryStore.read(directory);
         Fraction fraction = restored.fractions.get(0);
-        assertArrayEquals(new double[] {Double.NaN, 0, .2, .8, Double.NaN, Double.NaN, 1, Double.NaN},
+        assertArrayEquals(new double[] {0, 0, .2, .8, Double.NaN, Double.NaN, 1, Double.NaN},
                 fraction.consumed, 0);
+        assertEquals(SpotSecondaryMeasurements.INFERRED, fraction.flags[0]);
+        assertEquals(1, fraction.sourceMasks[0]);
         assertEquals(SpotSecondaryMeasurements.UNKNOWN | SpotSecondaryMeasurements.INTERPOLATED, fraction.flags[2]);
         assertEquals(0, fraction.sourceMasks[2]);
         assertArrayEquals(original.lower, fraction.lower, 0);
-        assertArrayEquals(original.upper, fraction.upper, 0);
+        assertArrayEquals(new double[] {0, 0, 1, .8, 1, 1, 1, 1}, fraction.upper, 0);
         Aggregate aggregate = restored.aggregates.get(0);
+        assertEquals(0, aggregate.consumed[0], 0);
+        assertEquals(0, aggregate.unresolved[0]);
         assertEquals(.2, aggregate.consumed[2], 0);
         assertEquals(0, aggregate.subtotal[2], 0);
         assertEquals(1, aggregate.unresolved[2]);
@@ -187,7 +191,9 @@ public class SpotSecondaryStoreTest {
         assertTrue(saved.contains(estimatedRun));
         Fraction roundTrip = SpotSecondaryStore.read(directory).fractions.get(0);
         assertFractionEquals(fraction, roundTrip);
-        assertFractionEquals(original, roundTrip.withoutInterpolatedGaps());
+        assertFractionEquals(original.withInitialIntactState(), roundTrip.withoutInterpolatedGaps());
+        assertEquals(0, roundTrip.withoutInterpolatedGaps().consumed[0], 0);
+        assertTrue(Double.isNaN(original.consumed[0]));
         assertTrue(Double.isNaN(original.consumed[2]));
 
         String compactV2 = saved.replace("SPOT_SECONDARY_MEASUREMENTS,3", "SPOT_SECONDARY_MEASUREMENTS,2")
