@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analyzing spot-feeding experiments with multiSPOTS</title>
+<style>
+body{font-family:"Segoe UI",Calibri,sans-serif;line-height:1.55;color:#1c1c1c;max-width:48rem;margin:2rem auto;padding:0 1.25rem 3rem;background:#fff}
+h1{font-size:1.85rem;line-height:1.25;margin:0 0 1rem}
+h2{font-size:1.35rem;margin:2.1rem 0 0.7rem;padding-bottom:0.2rem;border-bottom:1px solid #ddd}
+h3{font-size:1.12rem;margin:1.6rem 0 0.5rem}
+p{margin:0.7rem 0}
+ul,ol{margin:0.6rem 0 0.9rem;padding-left:1.4rem}
+li{margin:0.28rem 0}
+table{border-collapse:collapse;width:100%;margin:0.8rem 0 1.2rem;font-size:0.95rem}
+th,td{border:1px solid #ccc;padding:0.4rem 0.6rem;vertical-align:top;text-align:left}
+th{background:#f3f3f3}
+code{font-family:Consolas,"Cascadia Mono",monospace;font-size:0.92em;background:#f4f4f4;padding:0.05rem 0.28rem}
+a{color:#0b57d0}
+</style>
+</head>
+<body>
+<h1>Analyzing spot-feeding experiments with multiSPOTS</h1>
+<p>This guide is for people who film flies feeding on small drops of dyed food and want a consumption measurement from the movie. It follows the plugin from the camera images to a reviewed fraction eaten for each drop, and to a total for each solution.</p>
+<p>multiSPOTS is a plugin for <a href="https://icy.bioimageanalysis.org/">Icy</a>. In this assay each cage contains one or several spots: drops of a known solution, usually stained so the drop is visible. A camera photographs the plate for hours. As a fly eats a drop, the stained area shrinks and its color fades. A fly standing on the drop also hides it. multiSPOTS measures the stain that is still visible, then turns that curve into a fraction consumed.</p>
+<p>You do not need to compile anything. Open Icy, start the <strong>multiSPOTS</strong> plugin, and work in the window it opens. The sections of that window are meant to be used from top to bottom.</p>
+<h2>What you get out of one recording</h2>
+<p>For each spot, after review:</p>
+<ul>
+<li>a fraction consumed, from 0 to 1</li>
+<li>0 means the drop was still intact</li>
+<li>1 means the drop was fully eaten</li>
+<li>unknown where the images do not support a decision</li>
+</ul>
+<p>For each group of spots that share a cage, a stimulus, and a concentration:</p>
+<ul>
+<li>the sum of those fractions, in <strong>spot-equivalents</strong></li>
+<li>a sum of 3 means three drops fully eaten, or the same total spread across more drops</li>
+<li>the sum is not divided by the number of drops</li>
+</ul>
+<p>The fraction is not a volume in microlitres. The spot table can store the volume you pipetted (<code>uL</code>). Multiply a spot-equivalent by that volume yourself when every drop in the group had the same volume.</p>
+<p>The curves measured before this step are kept as well. They are the evidence: how strong the stain was at each time. They are not yet the consumption you analyze.</p>
+<p>Fly position and sleep are a separate measurement. They are not required to measure how much of a drop was eaten.</p>
+<h2>Before you open the plugin</h2>
+<p>Prepare one folder per plate (one camera, one recording). Put the frames of that movie in the folder. Name them so that alphabetical order is time order. Names such as <code>Frame_2018-08-09_14-05-00.jpg</code> do that. If the names do not sort in time, every later curve will be scrambled.</p>
+<p>Keep a lab note of:</p>
+<ul>
+<li>strain, sex, age, and how many flies were loaded in each cage</li>
+<li>what was in each spot, and its concentration</li>
+<li>which cages were left empty</li>
+<li>the volume pipetted onto each spot, if you will convert spot-equivalents back to microlitres</li>
+<li>the color of the dye</li>
+<li>whether the lights went off during the recording</li>
+</ul>
+<p>Cages with <strong>N flies</strong> = 0 can be left out of the export. Set that number from the note, not from memory after the movie has been measured.</p>
+<h2>How the window is organized</h2>
+<p>The plugin window is a stack of panels. Open a panel by clicking its title bar. Inside each panel, tabs do one job.</p>
+<table>
+<thead><tr>
+<th>Panel</th>
+<th>What you do there</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>Browse</strong></td>
+<td>Open the movies you want to analyze, and move from one plate to the next</td>
+</tr>
+<tr>
+<td><strong>Experiment</strong></td>
+<td>Strain, sex, stimuli, clock, and a correction if the whole plate drifted</td>
+</tr>
+<tr>
+<td><strong>Define spots</strong></td>
+<td>Draw the cages, find the drops, and record what each drop contains</td>
+</tr>
+<tr>
+<td><strong>Measure: image filters</strong></td>
+<td>Measure how much stain remains inside each circle</td>
+</tr>
+<tr>
+<td><strong>Measure: color distance</strong></td>
+<td>Measure pixels close to a dye color you pick</td>
+</tr>
+<tr>
+<td><strong>Measure: intensity along lines</strong></td>
+<td>Measure the drop along a line, a cross, or its rim</td>
+</tr>
+<tr>
+<td><strong>Calculate spot fractions</strong></td>
+<td>Turn those curves into a fraction consumed, and review the uncertain drops</td>
+</tr>
+<tr>
+<td><strong>Detect flies</strong></td>
+<td>Optional tracking of where the fly was</td>
+</tr>
+<tr>
+<td><strong>Export</strong></td>
+<td>Write Excel or CSV files for statistics</td>
+</tr>
+</tbody></table>
+<p>The list at the top of <strong>Browse</strong> is the experiment you are working on. <strong>&lt;</strong> and <strong>&gt;</strong> step through the list. Anything you detect or save applies to the experiment shown there, unless a control says <strong>ALL</strong> or <strong>all experiments</strong>.</p>
+<h2>A first analysis</h2>
+<p>Do the steps in this order. The fraction is calculated from the curves, and it is saved only when you click <strong>3. Save</strong>. If you measure a curve again, calculate the fraction again.</p>
+<p>For a first plate, measure the image-filter signal and the vertical-line kymograph. Those two are the starting inputs of the fraction calculation. The color-distance, cross, and rim measurements are there when a drop is poorly captured by those two.</p>
+<h3>1. Open the recording</h3>
+<p>In <strong>Browse</strong>:</p>
+<ul>
+<li><strong>Open...</strong> loads a recording you have already started.</li>
+<li><strong>Create...</strong> starts from a folder of camera images. Pick any frame in that folder. The plugin takes the whole folder. It then asks for the results folder. Accept <code>results</code> unless you already use another name.</li>
+<li><strong>Search...</strong> finds experiment folders already on disk and adds them to the list.</li>
+</ul>
+<p><strong>Close</strong> closes every open experiment and clears the list. Use it when you want a clean start. It does not delete files.</p>
+<p><strong>Filter</strong> keeps plates that match a strain, sex, stimulus, or concentration. <strong>Edit</strong> can change those descriptors on many plates at once. Leave both off while you learn one recording.</p>
+<h3>2. Describe the plate</h3>
+<p>Open <strong>Experiment &gt; Infos</strong>. The fields are stored with the experiment and copied into every export.</p>
+<table>
+<thead><tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>Expmt</strong></td>
+<td>The experiment or series name, shared by the plates that belong together</td>
+</tr>
+<tr>
+<td><strong>Exp_ID</strong></td>
+<td>This plate</td>
+</tr>
+<tr>
+<td><strong>Strain</strong>, <strong>Sex</strong></td>
+<td>The animals</td>
+</tr>
+<tr>
+<td><strong>Stim1</strong>, <strong>Conc1</strong></td>
+<td>One solution offered on the plate</td>
+</tr>
+<tr>
+<td><strong>Stim2</strong>, <strong>Conc2</strong></td>
+<td>The other solution, when the plate is a choice</td>
+</tr>
+</tbody></table>
+<p>The lists remember values you have typed before. You can also type a new one. <strong>Get previous</strong> copies the descriptors from the previous plate in the list, which is useful when only the plate identifier changes. Click <strong>Save...</strong>.</p>
+<p>These two stimuli describe the plate. The stimulus of each drop is set later, on the spot itself. A cage can contain more than two drops, and more than two solutions. The spot table is the one the fraction groups use.</p>
+<p><strong>Experiment &gt; Intervals</strong> shows the time between frames. That interval is the clock of the analysis.</p>
+<p><strong>Experiment &gt; Correct drift</strong> is for a plate that slid during the movie. Correct it before finding the spots. A circle that stays fixed while the drop walks out of it will be read as the drop disappearing.</p>
+<p><strong>Experiment &gt; Options</strong> chooses what is drawn, and what opens with the experiment. <strong>spots</strong> and <strong>cages</strong> should stay on while you check the geometry. Leave <strong>spot charts</strong> off until the first measurement exists, or the plugin will open empty charts.</p>
+<h3>3. Draw the cages</h3>
+<p>Open <strong>Define spots &gt; Cages</strong>.</p>
+<ol>
+<li>Click <strong>(1) Create frame over all cages</strong>. A polygon appears. Drag its corners until it surrounds every cage on the plate, with a small margin.</li>
+<li>Set <strong>cols</strong> and <strong>rows</strong> to the plate you used. The boxes start at 6 columns by 8 rows.</li>
+<li>Click <strong>(2) Grid</strong>. A regular grid appears inside the frame.</li>
+<li>Set <strong>pixels spacing</strong> to the wall thickness between cages, then click <strong>(3) Create cages</strong>.</li>
+</ol>
+<p>Look at the image. Each rectangle should sit on one cage. If the grid is shifted, move the frame and create the cages again. Creating them again replaces the previous cages.</p>
+<h3>4. Find the drops</h3>
+<p>Open <strong>Define spots &gt; Detect blobs</strong>.</p>
+<p>The dye has to be brighter, or darker, than the floor of the cage on the chosen view of the image. <strong>Filter</strong> selects that view. The starting choice is <strong>RGB_DIFFS</strong>, with <strong>threshold &gt;</strong>. Click <strong>View</strong> and turn on <strong>overlay</strong>. The overlay should cover the drops and little else. Raise the threshold if the floor is included. Lower it if a pale drop disappears.</p>
+<p><strong>all cages</strong> searches the whole plate. <strong>selected cages</strong> searches only the cages you have selected. Start with one cage.</p>
+<p>Click the detect button. Blobs appear on the drops. Then set:</p>
+<ul>
+<li><strong>pixels</strong>, the diameter of the circle that will be stored for each drop</li>
+<li><strong>max n spots / cage</strong>, so a dirty floor cannot create a crowd of false drops</li>
+</ul>
+<p>Click <strong>Convert to spots</strong>. Each accepted blob becomes a circle of that diameter, centered on the blob.</p>
+<p>Open <strong>Define spots &gt; Edit</strong> and correct the geometry:</p>
+<ul>
+<li>Drag a circle in the image until it covers the drop and a small margin of floor.</li>
+<li><strong>Delete spots</strong> removes false drops.</li>
+<li><strong>Duplicate spot</strong> adds a drop the detector missed. Move the copy onto that drop.</li>
+<li><strong>Contract rois</strong> and <strong>Dilate rois</strong> change every selected circle by one step.</li>
+<li><strong>Clean up spot names</strong> renumbers the spots after deletions. <strong>Clean up names (keep cage)</strong> does the same without changing which cage a spot belongs to.</li>
+<li><strong>Check spot centering...</strong> proposes a shift when the circle is not on the drop across the movie. Inspect the proposal, check the shifts you accept, then <strong>Apply checked shifts</strong>.</li>
+</ul>
+<p>A circle that contains a lot of floor makes the stain look weaker. A circle that clips the drop makes a full drop look partly eaten. Check several cages at the start of the movie and again near the end.</p>
+<h3>5. Record what each cage and each drop contains</h3>
+<p>Open <strong>Define spots &gt; Infos</strong>.</p>
+<p><strong>Edit cages infos...</strong> is one row per cage:</p>
+<table>
+<thead><tr>
+<th>Column</th>
+<th>What to enter</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>N flies</strong></td>
+<td>The number loaded. Use 0 for an empty cage</td>
+</tr>
+<tr>
+<td><strong>Strain</strong>, <strong>Sex</strong>, <strong>Age</strong></td>
+<td>The animals in that cage</td>
+</tr>
+<tr>
+<td><strong>Comment</strong></td>
+<td>Anything you would otherwise keep only in the lab book</td>
+</tr>
+<tr>
+<td><strong>Fly?</strong></td>
+<td>Whether a fly was present</td>
+</tr>
+</tbody></table>
+<p><strong>Cage to all</strong> copies the selected cage onto the other cages. <strong>Cell to all</strong> copies only the selected cell. Use these when a plate is uniform, then fix the cages that differ.</p>
+<p><strong>Edit spots infos...</strong> is one row per drop:</p>
+<table>
+<thead><tr>
+<th>Column</th>
+<th>What to enter</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>IDCage</strong></td>
+<td>The cage this drop belongs to</td>
+</tr>
+<tr>
+<td><strong>Stimulus</strong>, <strong>Concentration</strong></td>
+<td>What was pipetted. Spots with the same three values (cage, stimulus, concentration) are added together later</td>
+</tr>
+<tr>
+<td><strong>uL</strong></td>
+<td>The volume you pipetted, if you want it stored with the drop</td>
+</tr>
+<tr>
+<td><strong>Row</strong>, <strong>Col</strong>, <strong>Pos</strong></td>
+<td>Where the drop sits in the cage</td>
+</tr>
+</tbody></table>
+<p>The plate-level <strong>Stim1</strong> and <strong>Stim2</strong> do not replace this table. Two drops of the same solution in one cage stay two spots. They become one group only at the fraction step, and the group total counts both.</p>
+<p>Open <strong>Define spots &gt; Load/Save</strong> and click <strong>Save...</strong>.</p>
+<h3>6. Measure the stain inside each circle</h3>
+<p>Open <strong>Measure: image filters &gt; Threshold</strong>.</p>
+<p>This measurement asks, at every frame, how much of the circle still looks like stain. The result is a signal in grey values. A full drop gives a high signal. An eaten drop falls. The signal is not microlitres.</p>
+<p>Set <strong>Spots filter</strong> while <strong>View</strong> and <strong>overlay</strong> are on. The starting choice is <strong>RGB_DIFFS</strong> and <strong>threshold &gt;</strong>. The overlay should fill the stained drop and stay off the floor. The threshold starts at 35 on a scale of 0 to 255.</p>
+<p>Set <strong>Flies filter</strong> the same way, on a view where the fly is dark or bright against the cage. The starting choice is <strong>B_RGB</strong> and <strong>threshold &lt;</strong>. <strong>Fly mask ≥ % ROI (sumNoFly)</strong> is the share of the circle the fly may cover before that frame is set aside. It starts at 8%. A fly covering the drop is not consumption. Those frames are removed from the fly-excluded curve.</p>
+<p>Leave <strong>ALL (current to last)</strong> off until one plate looks right. Click <strong>Detect</strong>.</p>
+<p>Three curves are stored for each spot:</p>
+<table>
+<thead><tr>
+<th>Name in the charts</th>
+<th>What it is</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>Normalized grey signal</strong></td>
+<td>The stain inside the circle, including frames where a fly may be standing on it</td>
+</tr>
+<tr>
+<td><strong>Normalized grey signal (fly pixels excluded)</strong></td>
+<td>The same measurement with the fly removed. This is the curve to trust</td>
+</tr>
+<tr>
+<td><strong>Normalized grey signal (median-smoothed)</strong></td>
+<td>The fly-excluded curve after a short smoothing</td>
+</tr>
+</tbody></table>
+<p>Open <strong>Measure: image filters &gt; Charts</strong>, choose the fly-excluded signal, and click the display button. A believable drop starts high and falls when it is eaten. It stays high when it is refused. Frames in which the fly sat on the drop are gaps in the fly-excluded curve, not a fall to zero.</p>
+<p>Open <strong>Measure: image filters &gt; Night / clean</strong> when the lights went off. A black frame would otherwise look like the drop vanished. <strong>Detect black zones from images</strong> finds those stretches. <strong>Clean spot measures</strong> removes them from the curves. <strong>Area monitored</strong> shows the part of the image used to decide that a frame is black.</p>
+<p>Open <strong>Measure: image filters &gt; Load/Save</strong> and click <strong>Save...</strong>.</p>
+<h3>7. Measure the drop along a vertical line</h3>
+<p>Open <strong>Measure: intensity along lines &gt; Kymo</strong>.</p>
+<p>A kymograph here is a time image of a vertical line drawn through each drop. Time runs horizontally. Position along the line runs vertically. A blue or cyan drop is a band in that image. The band gets thinner as the drop is eaten. The fly is a dark row crossing the band.</p>
+<p>Click <strong>Build kymographs</strong>. In the window that opens:</p>
+<ul>
+<li><strong>all</strong> uses the whole movie. <strong>from / to</strong> limits the build to a time range.</li>
+<li><strong>analysis interval</strong> is the time step of the kymograph. Keep it at the camera interval unless you have a reason to skip frames.</li>
+<li><strong>area around ROIs</strong> adds a margin around the line.</li>
+<li>Click <strong>Start</strong>. <strong>ALL series (current to last)</strong> builds every plate from the current one onward. Leave it off for the first plate.</li>
+</ul>
+<p>Then click <strong>Measure</strong>. In that window, <strong>Metric</strong> and its threshold decide which pixels of the line count as stain. Click <strong>View</strong> and <strong>metric (red)</strong> and check that the red mark sits on the dye. <strong>Insect filter (exclude)</strong> drops the rows that are the fly rather than the drop. Leave it on. Click <strong>Measure raw</strong>.</p>
+<p>This stores the observed height of the stain and a color integral, together with a note of the frames the fly covered. It does not yet divide by a baseline. That division is part of the fraction, in the next step.</p>
+<p>Open <strong>Measure: intensity along lines &gt; Charts</strong> to see the raw curves, then <strong>Load/Save</strong> to write the kymograph TIFF files.</p>
+<h3>8. Other ways to measure the same drop</h3>
+<p>Use these when the two measurements above miss the drop you care about. Each one is stored separately. Running it again replaces that method only.</p>
+<p><strong>Measure: color distance &gt; Color detect</strong> counts pixels close to a color you pick. Click <strong>Edit colors…</strong>, pick a pixel in the dye, and set the distance. <strong>View</strong> and <strong>overlay</strong> should cover the drop. <strong>Sample bg (outside ROIs)</strong> records the floor so it can be kept out of the count. A second color can be excluded, which is useful when a reflection has nearly the same color as the dye. The charts then show the selected pixel count and a grey signal with the fly-occupied frames omitted.</p>
+<p><strong>Measure: intensity along lines &gt; Cross</strong> measures an X drawn through the drop on the camera frames. The floor is taken from the tips of the X, outside the circle. <strong>Insect filter (exclude)</strong> leaves out frames dominated by the fly.</p>
+<p><strong>Measure: intensity along lines &gt; Rim</strong> follows the outline of the deposit rather than a line through its middle. <strong>Detect rims (current)</strong> finds that outline. <strong>Show rims</strong> draws it: blue is the dye outline and can be edited, green is the floor outside it. This is the measurement to try when the drop is a ring, or when a line through the center misses the stain.</p>
+<p>A primary curve can be added to the fraction calculation only after it has been measured and saved.</p>
+<h3>9. Turn the curves into a fraction consumed</h3>
+<p>Open <strong>Calculate spot fractions</strong> and click <strong>Calculate / review spot consumption</strong>.</p>
+<p>The calculation reads the curves. It does not change them, and it does not save anything until you click <strong>3. Save</strong>.</p>
+<ol>
+<li>Leave the default inputs selected: the image-filter signal and the blue-deposit kymograph. Add another measurement only after you have looked at it and decided it sees the drop. A second list chooses what is drawn while you review. Displaying a curve does not make it part of the calculation.</li>
+<li>The thresholds start at <strong>Intact ≥ 80%</strong> of the early reference, <strong>Empty ≤ 12%</strong>, and <strong>3</strong> confirmations. A drop still near its own early signal is called intact. A drop that stays near the floor is called empty. <strong>How fractions are determined</strong> explains the rule in the window. These defaults classify intact and empty. A half-eaten drop is not given a calibrated 0.5.</li>
+<li>Click <strong>1. Calculate</strong>. The summary counts the spots, and how many need a decision.</li>
+<li>Set the review list to <strong>Required</strong>. Those are the drops the images did not settle: the two measurements disagree, the drop was hidden at the end, the signal stayed between intact and empty, or the beginning has no usable reference. <strong>Optional</strong> is worth a look. <strong>All spots</strong> shows everything.</li>
+<li>Select a spot and click <strong>2. Review selected</strong>. The window shows the source curves, a zoomable strip of the kymograph, and the proposed fraction. Clicking a time moves the camera to that frame.</li>
+<li>Choose a decision and click <strong>Apply review decision</strong>:</li>
+</ol>
+<table>
+<thead><tr>
+<th>Decision</th>
+<th>Use it when</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>Accept supported proposal</strong></td>
+<td>The proposed intact or empty call matches what you see</td>
+</tr>
+<tr>
+<td><strong>No consumption throughout</strong></td>
+<td>The drop is still there at the end</td>
+</tr>
+<tr>
+<td><strong>Zero before this frame, then fully consumed</strong></td>
+<td>You can point to the frame after which the drop is gone. The frame number starts at 0</td>
+</tr>
+<tr>
+<td><strong>Set plateau level manually</strong></td>
+<td>A remnant stayed, and you want to enter the fraction consumed yourself</td>
+</tr>
+<tr>
+<td><strong>Zero before this frame, then plateau</strong></td>
+<td>The drop was intact, then held a level you set</td>
+</tr>
+<tr>
+<td><strong>Exclude failed deposit</strong></td>
+<td>The drop was never a valid spot: missed the agar, spread into the wall, or was otherwise not a feeding source</td>
+</tr>
+<tr>
+<td><strong>Keep unresolved values unknown</strong></td>
+<td>You cannot tell. The spot stays out of the completed total</td>
+</tr>
+</tbody></table>
+<p><strong>Reason (optional)</strong> can stay empty. For a decision that names a frame, the plugin records that frame. Several spots can take <strong>No consumption throughout</strong> together.</p>
+<ol>
+<li>Click <strong>3. Save</strong>. The file is <code>results/SpotsSecondaryMeasurements.csv</code>. Saving with unresolved spots asks you to confirm that those quantities remain unknown. Unknown is kept unknown. It is not turned into zero.</li>
+</ol>
+<p><strong>Preview review workload</strong> shows how many spots will need a decision before you start. <strong>Manual edit</strong> is for drawing the fraction in intervals yourself. Those edits are written when you click <strong>3. Save</strong> in the calculation window.</p>
+<p>Changing the curves, the selected inputs, or the thresholds invalidates the review. Calculate again, then save again. Closing the window with unsaved decisions asks whether to save them.</p>
+<h3>10. Read the fraction before you export it</h3>
+<p>In the measurement charts, the measure list gains <strong>Fractions</strong> and <strong>Aggregated</strong> after a calculation has been saved.</p>
+<p><strong>Fractions</strong> is one spot. The line is 0 while the drop is intact and 1 after it has been eaten. A gap means the quantity is unknown there, or the fly hid the drop and no neighboring evidence could bridge it. A gap is not a zero.</p>
+<p><strong>Aggregated</strong> is the group total, in spot-equivalents. It is available for the whole experiment and for one cage. The chart shows three related lines: the complete sum, which exists only when every drop in the group has a value; the supported subtotal, which adds the drops that are known; and the bounds around what the unknown drops could still add. Use the complete sum when it exists. Use the subtotal, and say that it is a subtotal, when some drops are unknown.</p>
+<p>A group is defined by cage, stimulus, and concentration. Two cages with the same solution are two groups. Two solutions in one cage are two groups, which is the comparison you want for a choice.</p>
+<h3>11. Export</h3>
+<p>Open <strong>Export &gt; Common options</strong>.</p>
+<ul>
+<li><strong>all experiments</strong> writes every plate currently in the browse list. Uncheck it to export only the plate on screen.</li>
+<li><strong>analysis interval</strong> is the time step of the exported table. An interval close to the camera interval keeps one row per frame. A coarser interval resamples the curves. The plugin does not invent samples finer than the movie.</li>
+<li><strong>all</strong>, or <strong>from / to</strong>, chooses the time range.</li>
+<li><strong>wide matrix (Excel)</strong> is the default. One row is one spot or one group, and time runs across the columns.</li>
+<li><strong>normalized (CSV tables)</strong> writes a folder of tables with one row per observation. This is the form to use in R or Python. The folder name starts with the date and time of the export.</li>
+</ul>
+<p><strong>Export &gt; Spots</strong> writes the primary curves, the grey signals and the line measurements. <strong>(max-t)/max</strong> rescales each curve to the loss from its own maximum: 0 at the strongest signal, rising as the signal falls. That scaling uses whatever the maximum happened to be, including a frame the fly distorted. Prefer the saved fraction for the amount eaten. <strong>discard cages with no fly</strong> drops cages whose <strong>N flies</strong> is 0. <strong>Include saved aggregates (CSV)</strong> adds the group totals to the same CSV package.</p>
+<p><strong>Export &gt; Aggregated spots</strong> is the export of the reviewed calculation.</p>
+<table>
+<thead><tr>
+<th>Option</th>
+<th>What it writes</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>fractions</strong></td>
+<td>One fraction series per spot</td>
+</tr>
+<tr>
+<td><strong>aggregates</strong></td>
+<td>The group totals in spot-equivalents</td>
+</tr>
+<tr>
+<td><strong>keep fraction gaps</strong></td>
+<td>Leaves interpolated cells blank, so a gap stays visible</td>
+</tr>
+<tr>
+<td><strong>discard cages with no fly</strong></td>
+<td>Drops cages with <strong>N flies</strong> = 0</td>
+</tr>
+</tbody></table>
+<p>Click <strong>save</strong> only after <strong>3. Save</strong> in the calculation window. The export reads the saved file.</p>
+<p>In the CSV package, open these first:</p>
+<table>
+<thead><tr>
+<th>File</th>
+<th>One row is</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><code>measure_spot_raw.csv</code></td>
+<td>One spot at one time: the fraction consumed</td>
+</tr>
+<tr>
+<td><code>measure_spotgroup_raw.csv</code></td>
+<td>One group at one time: the sum in spot-equivalents, with the bounds and the count of unresolved drops</td>
+</tr>
+<tr>
+<td><code>measure_spotgroup_pi_raw.csv</code></td>
+<td>The preference index of a cage that has exactly two groups</td>
+</tr>
+<tr>
+<td><code>idexpt.csv</code>, <code>idcage.csv</code>, <code>idspot.csv</code>, <code>idspotgroup.csv</code></td>
+<td>The descriptors, so strain, sex, stimulus, concentration, and fly count can be joined back on</td>
+</tr>
+</tbody></table>
+<p>Times are minutes from the start of the analysis. A blank fraction is an unknown sample. Filling it with zero would say the drop was intact.</p>
+<p>For a cage with exactly two groups, the preference index is (group A − group B) / (group A + group B), using the group sums. The sign depends on which group the file places first. Read the stimulus columns before interpreting the sign. The index is a preference when the two groups are different solutions. When they are the same solution, use the sums and ignore the index.</p>
+<h2>Checks before you trust a plate</h2>
+<p>Go through these on the first plate of a series, and again whenever the dye, the lighting, or the plate geometry changes.</p>
+<ol>
+<li>Every cage rectangle sits on a cage, and every circle sits on a drop at the beginning and at the end of the movie.</li>
+<li><strong>Stimulus</strong>, <strong>Concentration</strong>, and <strong>IDCage</strong> are filled for every spot you intend to analyze. A blank stimulus becomes its own group.</li>
+<li><strong>N flies</strong> is 0 only for cages that were really empty.</li>
+<li>On the image-filter overlay, the stain is selected and the floor is not.</li>
+<li>On the fly-excluded chart, a refused drop stays high and an eaten drop falls. A fly sitting on a drop makes a gap, not a crash to zero.</li>
+<li>On the kymograph, the stain is a band, and the red metric sits on that band.</li>
+<li><strong>Required</strong> review is empty, or each remaining spot has a decision you can defend from the frame it points to.</li>
+<li>The aggregate of a group that you know was untouched stays near 0. The aggregate of a group you saw disappear rises toward the number of drops in that group.</li>
+<li>You saved the spots, the primary curves, and the fraction file after the last edit.</li>
+</ol>
+<h2>When a curve looks wrong</h2>
+<table>
+<thead><tr>
+<th>What you see</th>
+<th>What is usually going on</th>
+<th>What to do</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>The signal falls in every cage at the same moment, including cages with no fly</td>
+<td>The lights went off, or the camera exposure changed</td>
+<td>Run <strong>Night / clean</strong>. If the whole plate shifted, use <strong>Correct drift</strong> and measure again</td>
+</tr>
+<tr>
+<td>The signal crashes for one or two frames and recovers</td>
+<td>A fly stood on the drop</td>
+<td>Use the fly-excluded curve. If those frames remain, raise <strong>Fly mask ≥ % ROI</strong> only after looking at the overlay</td>
+</tr>
+<tr>
+<td>A full drop starts far below the others</td>
+<td>The circle contains mostly floor, the threshold misses the dye, or the drop was already pale at frame 0</td>
+<td>Move or resize the circle. Adjust the threshold with <strong>View</strong> on. A drop that was finished before the first frame can be marked consumed from frame 0</td>
+</tr>
+<tr>
+<td>The drop is gone on the image and the curve stays high</td>
+<td>The threshold is counting the floor, a reflection, or a fecal spot</td>
+<td>Raise the threshold or change the filter. <strong>Compensate (poop deposit)</strong> on the filter <strong>Edit</strong> tab is for a mark left on an eaten spot</td>
+</tr>
+<tr>
+<td>The kymograph band is the fly, not the dye</td>
+<td>The insect filter is off, or its threshold treats the fly as stain</td>
+<td>Turn <strong>Insect filter (exclude)</strong> on and check the magenta overlay</td>
+</tr>
+<tr>
+<td>The fraction stays unknown for a drop you can see</td>
+<td>The two inputs disagree, or the end of the movie hides the drop</td>
+<td>Review it. Accept a proposal, mark it intact, or mark the frame at which it was gone</td>
+</tr>
+<tr>
+<td>An aggregate is lower than the number of eaten drops you counted</td>
+<td>Some drops in the group are unknown, so the complete sum is withheld</td>
+<td>Read the supported subtotal and the unresolved count. Review the missing drops, or report the subtotal as a subtotal</td>
+</tr>
+<tr>
+<td>Two solutions were added into one total</td>
+<td>Their stimulus or concentration strings differ by a space, a comma, or a capital letter</td>
+<td>Make the strings identical in <strong>Edit spots infos...</strong>, then calculate again</td>
+</tr>
+<tr>
+<td>The preference index has the opposite sign from the choice you saw</td>
+<td>The file orders the two groups the other way</td>
+<td>Read the stimulus of each group in <code>idspotgroup.csv</code> and reverse the sign in the analysis, or swap the labels and export again</td>
+</tr>
+</tbody></table>
+<p>After any change to a circle, a threshold, or a kymograph, measure that method again, calculate the fractions again, and export again. Files already on disk keep the previous numbers.</p>
+<h2>Optional: where the flies were</h2>
+<p>Feeding fractions do not require this. The image-filter and kymograph steps already have their own fly masks. Use <strong>Detect flies</strong> when the question is about position, movement, or sleep.</p>
+<ol>
+<li><strong>Background</strong> builds an image of the cage with the flies removed.</li>
+<li><strong>Detect (option 1)</strong> finds flies by a threshold on the camera image. <strong>Detect (option 2)</strong> finds them against the background. <strong>View</strong> shows the detection before you run the whole movie.</li>
+<li><strong>Edit</strong> corrects frames the detector missed.</li>
+<li><strong>Graphs</strong> can show position, distance, alive, and sleep.</li>
+<li>Save from <strong>Load/Save</strong>.</li>
+</ol>
+<p>The distance and sleep results are in the units set for the cage. They do not change the fraction consumed.</p>
+<h2>A practical order for a series</h2>
+<p>Once one plate is convincing:</p>
+<ol>
+<li>Put the whole series in the browse list.</li>
+<li>Check <strong>N flies</strong>, stimulus, and concentration for every plate. <strong>Filter</strong> and <strong>Edit</strong> in <strong>Browse</strong> avoid opening each plate for a one-field change.</li>
+<li>Find the spots on each plate and look at the circles. A series acquired with the same geometry can reuse the spacing and the diameter. It still needs its own circles if the plate was not in the same place in the image.</li>
+<li>Run the image-filter measurement, then the kymograph measurement, with <strong>ALL</strong> only after the thresholds are the ones you kept.</li>
+<li>Calculate the fractions. Review every <strong>Required</strong> spot. Save.</li>
+<li>Export <strong>Aggregated spots</strong> for <strong>all experiments</strong>, in the layout you will analyze.</li>
+</ol>
+<p>Keep the results folder with the movie. The CSV next to the images is what lets you reopen the plate and obtain the same fractions.</p>
+</body>
+</html>

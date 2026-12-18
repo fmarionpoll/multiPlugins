@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analyzing CAFE experiments with multiCAFE</title>
+<style>
+body{font-family:"Segoe UI",Calibri,sans-serif;line-height:1.55;color:#1c1c1c;max-width:48rem;margin:2rem auto;padding:0 1.25rem 3rem;background:#fff}
+h1{font-size:1.85rem;line-height:1.25;margin:0 0 1rem}
+h2{font-size:1.35rem;margin:2.1rem 0 0.7rem;padding-bottom:0.2rem;border-bottom:1px solid #ddd}
+h3{font-size:1.12rem;margin:1.6rem 0 0.5rem}
+p{margin:0.7rem 0}
+ul,ol{margin:0.6rem 0 0.9rem;padding-left:1.4rem}
+li{margin:0.28rem 0}
+table{border-collapse:collapse;width:100%;margin:0.8rem 0 1.2rem;font-size:0.95rem}
+th,td{border:1px solid #ccc;padding:0.4rem 0.6rem;vertical-align:top;text-align:left}
+th{background:#f3f3f3}
+code{font-family:Consolas,"Cascadia Mono",monospace;font-size:0.92em;background:#f4f4f4;padding:0.05rem 0.28rem}
+a{color:#0b57d0}
+</style>
+</head>
+<body>
+<h1>Analyzing CAFE experiments with multiCAFE</h1>
+<p>This guide is for people who run capillary-feeder (CAFE) experiments and want to turn the time-lapse into feeding measurements. It follows the plugin from the camera images to exported volumes, feeding bouts, and preference indexes.</p>
+<p>multiCAFE is a plugin for <a href="https://icy.bioimageanalysis.org/">Icy</a>. In a CAFE assay, flies are held in cages and can drink from glass capillaries filled with a known volume of solution. A camera photographs the row of capillaries for hours. As a fly drinks, the meniscus (the air–liquid boundary) moves. Liquid also disappears by evaporation, including in cages that contain no fly. multiCAFE measures that movement, converts it to microlitres, and uses the empty cages to separate drinking from evaporation.</p>
+<p>You do not need to compile anything. Open Icy, start the <strong>MultiCAFE</strong> plugin, and work in the window it opens. The sections of that window are meant to be used from top to bottom.</p>
+<h2>What you get out of one recording</h2>
+<p>For each capillary:</p>
+<ul>
+<li>the position of the meniscus through time</li>
+<li>that position converted to microlitres, relative to the start of the movie</li>
+<li>the same curve after subtraction of evaporation</li>
+<li>optional marks for individual feeding bouts (gulps)</li>
+</ul>
+<p>For each cage, when the cage has a left and a right capillary:</p>
+<ul>
+<li>the sum of the two sides</li>
+<li>a preference index, (left − right) / (left + right)</li>
+</ul>
+<p>Fly position, distance to the food, and sleep are a separate measurement. They are not required to measure how much was drunk.</p>
+<h2>Before you open the plugin</h2>
+<p>Prepare one folder per box (one camera, one recording). Put the frames of that movie in the folder. Name them so that alphabetical order is time order. Names such as <code>Frame_2018-08-09_14-05-00.jpg</code> do that. If the names do not sort in time, every later curve will be scrambled.</p>
+<p>Keep a lab note of:</p>
+<ul>
+<li>strain, sex, and how many flies were loaded in each cage</li>
+<li>what was in the left capillary and what was in the right capillary, with concentrations</li>
+<li>which cages were left empty, to measure evaporation</li>
+<li>the nominal volume of the capillaries (the plugin assumes 5 &#181;L until you change it)</li>
+<li>whether the lights went off during the recording</li>
+</ul>
+<p>Empty cages are part of the measurement, not a spare. Evaporation is estimated only from capillaries whose fly count is 0. If those cages actually contained a fly, or if a real empty cage is labelled as occupied, the consumption of every cage in that box will be shifted.</p>
+<h2>How the window is organized</h2>
+<p>The plugin window is a stack of panels. Open a panel by clicking its title bar. Inside each panel, tabs do one job.</p>
+<table>
+<thead><tr>
+<th>Panel</th>
+<th>What you do there</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>Browse</strong></td>
+<td>Open the movies you want to analyze, and move from one box to the next</td>
+</tr>
+<tr>
+<td><strong>Experiment</strong></td>
+<td>Strain, sex, stimuli, clock, and a correction if the whole box drifted</td>
+</tr>
+<tr>
+<td><strong>Capillaries</strong></td>
+<td>Where each capillary is, what it contains, and how many pixels equal its volume</td>
+</tr>
+<tr>
+<td><strong>Kymographs</strong></td>
+<td>Build the time image used to follow the meniscus</td>
+</tr>
+<tr>
+<td><strong>Capillary levels</strong></td>
+<td>Find the meniscus, mark gulps, draw the curves, save the measurements</td>
+</tr>
+<tr>
+<td><strong>Fly positions</strong></td>
+<td>Optional tracking of where the fly was</td>
+</tr>
+<tr>
+<td><strong>Export</strong></td>
+<td>Write Excel or CSV files for statistics</td>
+</tr>
+</tbody></table>
+<p>The list at the top of <strong>Browse</strong> is the experiment you are working on. <strong>&lt;</strong> and <strong>&gt;</strong> step through the list. Anything you detect or save applies to the experiment shown there, unless a control says <strong>ALL</strong> or <strong>all experiments</strong>.</p>
+<h2>A first analysis</h2>
+<p>Do the steps in this order. Save at the end of each step. Measuring the meniscus again clears the gulp marks for the capillaries you remeasure, so detect gulps only after the level looks right.</p>
+<h3>1. Open the recording</h3>
+<p>In <strong>Browse</strong>:</p>
+<ul>
+<li><strong>Open...</strong> loads a recording you have already started.</li>
+<li><strong>Create...</strong> starts from a folder of camera images. Pick any frame in that folder. The plugin takes the whole folder. It then asks for the results folder. Accept <code>results</code> unless you already use another name.</li>
+<li><strong>Search...</strong> finds experiment folders already on disk and adds them to the list.</li>
+</ul>
+<p><strong>Close</strong> closes every open experiment and clears the list. Use it when you want a clean start. It does not delete files.</p>
+<p><strong>Filter</strong> keeps boxes that match a strain, sex, stimulus, or concentration. <strong>Edit</strong> can change those descriptors on many boxes at once. Leave both off while you learn one recording.</p>
+<h3>2. Describe the box</h3>
+<p>Open <strong>Experiment &gt; Infos</strong>. The fields are stored with the experiment and copied into every export.</p>
+<table>
+<thead><tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>Expmt</strong></td>
+<td>The experiment or series name, shared by the boxes that belong together</td>
+</tr>
+<tr>
+<td><strong>Exp_ID</strong></td>
+<td>This box</td>
+</tr>
+<tr>
+<td><strong>Strain</strong>, <strong>Sex</strong></td>
+<td>The animals</td>
+</tr>
+<tr>
+<td><strong>Stim1</strong>, <strong>Conc1</strong></td>
+<td>One of the two solutions offered in a choice</td>
+</tr>
+<tr>
+<td><strong>Stim2</strong>, <strong>Conc2</strong></td>
+<td>The other solution</td>
+</tr>
+</tbody></table>
+<p>The lists remember values you have typed before. You can also type a new one. <strong>Get previous</strong> copies the descriptors from the previous box in the list, which is useful when only the box identifier changes. Click <strong>Save...</strong>.</p>
+<p><strong>Experiment &gt; Intervals</strong> shows the time between frames. That interval is the clock of the analysis. Gulps are detected on one sample per frame, so leave the kymograph at the camera interval (downsample &#215;1 in the next build step) if you want feeding bouts.</p>
+<p><strong>Experiment &gt; Options</strong> chooses what is drawn on the image. Useful colors while you check a result:</p>
+<ul>
+<li>green lines: capillaries</li>
+<li>light blue: capillary tips</li>
+<li>fuchsia: cages</li>
+<li>green overlay on a kymograph: meniscus and bottom of the liquid column</li>
+<li>yellow: the frame-to-frame change of the meniscus</li>
+<li>red: gulps</li>
+</ul>
+<h3>3. Mark the capillaries</h3>
+<p>Open <strong>Capillaries &gt; Create caps</strong>.</p>
+<p>The usual layout is <strong>10</strong> cages, <strong>2</strong> capillaries, <strong>1</strong> fly. That is a row of ten two-choice cages. Click <strong>(1) Display frame</strong>. A polygon appears over the image. Drag its corners until the polygon covers the whole row of capillaries, from the first tip to the last, with a little margin. Then click <strong>(2) Generate capillaries from edited frame</strong>.</p>
+<p>The plugin lays two lines on each cage. For the <strong>10</strong> layout it sets <strong>N flies</strong> to 0 on the first cage and the last cage, and to the number you chose on the cages in between. Those two empty cages are the evaporation controls. If your empty cages are elsewhere, change <strong>N flies</strong> in the table described below. Generating again replaces the capillaries, so do this before you have spent time editing them.</p>
+<p><strong>4+(2)</strong> is the other ready-made grouping: an empty cage at each end, and four capillaries in each experimental cage. After generation, check the cage numbers in the table before you trust them.</p>
+<p>Open <strong>Capillaries &gt; Adjust</strong> if the lines sit a little off the glass. <strong>Align</strong> shifts them. <strong>+</strong> and <strong>−</strong> lengthen or shorten them. The line should run along the capillary, through the liquid column you want to measure.</p>
+<p>Open <strong>Capillaries &gt; Infos</strong> and set the scale:</p>
+<ul>
+<li><strong>Volume (&#181;l)</strong> is the nominal fill of the capillary. The spinner starts at 5.</li>
+<li><strong>length (px)</strong> is how many image pixels that full length occupies.</li>
+</ul>
+<p>Microlitres are computed as</p>
+<p>volume lost (&#181;L) = drop of the meniscus (pixels) &#215; volume / length in pixels.</p>
+<p>A wrong volume or a wrong length scales every microlitre number in the box. The shape of the curve, and a preference index, are ratios, so they move less. <strong>Measure cap 0</strong> reads the pixel length of the first capillary. <strong>Set all capillaries</strong> gives that length to every capillary. <strong>Auto-measure lengths...</strong> measures each capillary inside its own line. Use <strong>Show measured limits</strong> to see what was measured. If the capillaries are the same and the image scale is even, one shared length is enough.</p>
+<p>Click <strong>Edit capillaries infos...</strong>. The table is where the biology of each capillary is stored:</p>
+<table>
+<thead><tr>
+<th>Column</th>
+<th>What to check</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>Cage</strong></td>
+<td>Which cage this capillary belongs to</td>
+</tr>
+<tr>
+<td><strong>Side</strong></td>
+<td>Left or right. Preference uses this</td>
+</tr>
+<tr>
+<td><strong>N flies</strong></td>
+<td>0 only for real empty controls</td>
+</tr>
+<tr>
+<td><strong>Volume</strong>, <strong>length_px</strong></td>
+<td>The scale for this capillary</td>
+</tr>
+<tr>
+<td><strong>Stimulus</strong>, <strong>Concentration</strong></td>
+<td>What was loaded in this capillary</td>
+</tr>
+</tbody></table>
+<p>The experiment fields in <strong>Infos</strong> describe the box. This table describes each capillary. They should agree. A two-choice cage has two different stimuli. A no-choice cage has the same stimulus on both sides, and its preference index is then not a preference.</p>
+<p>Open <strong>Capillaries &gt; Load/Save</strong> and click <strong>Save normal CSV</strong>.</p>
+<h3>4. Build the kymographs</h3>
+<p>A kymograph is one image per capillary. The horizontal axis is time. The vertical axis is position along the capillary. The meniscus becomes a line across that image. A drink is a step in that line. Evaporation is a slow drift. This is the image on which the level is measured.</p>
+<p>Open <strong>Kymographs &gt; Build kymos</strong>.</p>
+<ul>
+<li>Leave <strong>downsample</strong> at <strong>&#215;1</strong> if you will detect gulps. A coarser kymograph is fine for a quick look at the level, and gulp detection will skip it.</li>
+<li><strong>all</strong> uses the whole movie. <strong>from / to</strong> limits the analysis to a time range, for example after the flies have settled.</li>
+<li><strong>ALL series (current to last)</strong> builds every experiment from the current one to the end of the list. Leave it off until one box looks right.</li>
+<li>Click <strong>Start</strong>. <strong>STOP</strong> interrupts it.</li>
+</ul>
+<p>The kymographs are written as TIFF files under the results folder, in a subfolder named from the camera interval (<code>bin_</code> followed by the interval in seconds). Open <strong>Kymographs &gt; Intervals</strong> and use <strong>&lt;</strong> and <strong>&gt;</strong> to look through them. You should see a stable edge for the meniscus. Tape, reflections, and the end of the capillary often make extra horizontal lines. Those are the usual places where automatic detection jumps.</p>
+<p>If the whole cage moved during the movie, correct that on the camera images first: <strong>Experiment &gt; Correct drift</strong>. If one kymograph still jumps up and down because the camera vibrated, open <strong>Kymographs &gt; Adjust</strong>, track a fixed edge, preview the alignment, and apply it. Then use <strong>Kymographs &gt; Load/Save &gt; Save...</strong> to write the TIFF. Measure the level only after that save.</p>
+<h3>5. Measure the meniscus</h3>
+<p>Open <strong>Capillary levels &gt; Levels</strong>.</p>
+<p><strong>Method</strong> has two choices:</p>
+<ul>
+<li><strong>Independent columns</strong> looks at each time point on its own. This is the usual starting point.</li>
+<li><strong>Track across time</strong> follows the edge from one frame to the next, and is useful when the edge is faint but continuous. It limits how far the meniscus may move up or down between frames.</li>
+</ul>
+<p><strong>Image</strong> chooses which view of the kymograph is thresholded. The starting choice is <strong>RGB_DIFFS</strong>. <strong>Threshold</strong> sets how strong an edge must be. Click <strong>View</strong> and look at the kymograph: the meniscus should be the edge that the detection will follow, not a tape line or a reflection. Try another image transform if the meniscus is the weak edge and something else is the strong one.</p>
+<p><strong>Detect bottom level</strong> follows the lower end of the liquid column as well as the meniscus. Leave it on. A bottom that drifts for a long time is worth a look in <strong>Capillary levels &gt; Bottom</strong>, using <strong>Review bottom drift…</strong>. A drifting bottom changes the length of the liquid column even when the fly did not drink.</p>
+<p>Leave <strong>Smooth detected curve</strong> off if you want gulps. Smoothing removes short steps, and short steps are the drinks.</p>
+<p><strong>Left</strong> and <strong>Right</strong> choose the sides to measure. The range control runs the current experiment, or the current experiment through the last one in the list. Start with one capillary. When the green line sits on the meniscus for the whole kymograph, run the rest.</p>
+<p>Click the detect button. When it finishes, open <strong>Capillary levels &gt; Load/Save</strong> and click <strong>Save</strong>.</p>
+<p>Two optional repairs, used only when you can see the problem:</p>
+<ul>
+<li><strong>Clean gaps</strong> drops stretches where the image went black, typically lights off. A dark frame would otherwise be read as a jump of the meniscus. <strong>Detect black zones from images</strong> finds those stretches. <strong>Clean capillary measures</strong> removes them from the curves.</li>
+<li><strong>Edit</strong> can cut a bad stretch, crop the start, or add a gulp by hand. <strong>Validate changes</strong> writes the edit into the measurement. <strong>Restore</strong> puts back the curve from before the edit.</li>
+<li><strong>Adjust</strong> shifts, crops, or rescales a curve so that it sits on the kymograph again.</li>
+<li><strong>Refine existing meniscus...</strong> is a second pass, with a preview, for a meniscus that is already roughly right.</li>
+</ul>
+<p><strong>Levels (direct)</strong> measures the meniscus on the camera frames themselves, without a kymograph. Use it when you specifically want that route. The kymograph route above is the one this guide follows, and it is the one gulp detection uses.</p>
+<h3>6. Read the level before you call it consumption</h3>
+<p>Open <strong>Capillary levels &gt; Graphs</strong>. Choose a measure, then <strong>Display results</strong>.</p>
+<table>
+<thead><tr>
+<th>Choice in the list</th>
+<th>What the curve is</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>topraw</strong></td>
+<td>Meniscus, in microlitres, relative to the first frame. Evaporation and drinking are still added together</td>
+</tr>
+<tr>
+<td><strong>toplevel</strong></td>
+<td>The same curve after subtraction of the empty-cage reference. This is the consumption estimate</td>
+</tr>
+<tr>
+<td><strong>bottomlevel</strong></td>
+<td>Lower end of the liquid column</td>
+</tr>
+<tr>
+<td><strong>SUM</strong></td>
+<td>Left plus right consumption of a cage, from the evaporation-corrected levels</td>
+</tr>
+<tr>
+<td><strong>PI</strong></td>
+<td>Preference index (left − right) / (left + right)</td>
+</tr>
+<tr>
+<td><strong>temp_change</strong></td>
+<td>How much the meniscus moved from one frame to the next</td>
+</tr>
+</tbody></table>
+<p>Next to the measure, the evaporation menu chooses how the empty-cage reference is built:</p>
+<ul>
+<li><strong>evap: exponential model</strong> is the default. The plugin averages the capillaries with <strong>N flies</strong> = 0, fits a smooth saturating curve to that average, and subtracts the fitted curve. If the fit fails, it subtracts the average itself.</li>
+<li><strong>evap: mean of no-fly</strong> subtracts that average directly, with no fit.</li>
+</ul>
+<p>Both versions are zeroed at the start of the analysis. A corrected value of 0 at the first frame means &quot;no consumption yet&quot;, not &quot;the capillary was empty&quot;.</p>
+<p><strong>all cages</strong> draws every cage. <strong>cage selected</strong> draws one. <strong>grid</strong> gives one panel per cage. <strong>combined</strong> overlays them. <strong>Axis options</strong> changes the scale of the axes.</p>
+<p>What a believable box looks like:</p>
+<ul>
+<li>empty cages on <strong>topraw</strong> decline smoothly, and they decline together</li>
+<li>those same cages sit near zero on <strong>toplevel</strong></li>
+<li>a drink is a step down on <strong>topraw</strong>, and it remains on <strong>toplevel</strong></li>
+<li>a slow decline shared with the empty cages shrinks or disappears on <strong>toplevel</strong></li>
+</ul>
+<p>If an occupied cage and an empty cage have the same slow slope, most of that slope is evaporation. If an empty cage has sudden steps, it was not empty, or the meniscus detection jumped.</p>
+<h3>7. Mark the feeding bouts</h3>
+<p>A gulp is one drink: a sudden drop of the meniscus that is larger than the jitter of the measurement. The summed gulp volumes and the <strong>toplevel</strong> curve answer related questions, and they will not match pixel for pixel. <strong>toplevel</strong> is the whole corrected decline. Gulps are the drops that passed a threshold. Use <strong>toplevel</strong> for how much was consumed. Use gulps for when the fly drank, and for how large each bout was.</p>
+<p>Open <strong>Capillary levels &gt; Gulps</strong>. The method menu starts on <strong>topraw dY (v2)</strong>, which looks for those drops on the measured meniscus. Keep that method for a first analysis.</p>
+<p><strong>ref curve</strong> and <strong>k</strong> set the threshold. The default reference is <strong>mean + k&#215;SD</strong>, with <strong>k</strong> around 5: a drop must stand out from the variation of the reference by that factor. If noise is being marked in red, raise <strong>k</strong>. If drinks you can see on the kymograph have no red mark, lower <strong>k</strong>. Turn on <strong>Display</strong> while you choose, and look at the kymograph rather than at the number alone.</p>
+<p>Leave <strong>gulps</strong> checked. <strong>temporal change</strong> also stores the frame-to-frame movement. <strong>ALL</strong> runs every experiment in the list. <strong>selected</strong> limits the run to the kymograph on screen.</p>
+<p>Click <strong>Detect</strong>. Red marks should sit on the steps. Then save the levels again from <strong>Capillary levels &gt; Load/Save</strong>.</p>
+<p>Detect gulps only on kymographs built at downsample &#215;1. If the kymograph was downsampled, the plugin skips gulp detection for that experiment and continues with the others.</p>
+<p>Running level detection again deletes the gulp marks of the capillaries you remeasure. Detect the gulps again afterwards.</p>
+<p><strong>XDiffn vs ref (classic)</strong> is the older detection, based on a difference image of the kymograph rather than on the measured meniscus. Use it when you already know you want that method.</p>
+<p>The third menu entry, <strong>topraw vertical correlation</strong>, opens a separate intake review for the capillary currently shown. Intake is its own set of feeding events. It stays separate from the gulp marks. Saving intake does not change gulps. Gulps change only if you explicitly click <strong>Replace gulps</strong>. For a first analysis, stay with <strong>topraw dY (v2)</strong> and skip this window.</p>
+<h3>8. Export the numbers</h3>
+<p>Open <strong>Export &gt; Common options</strong>.</p>
+<ul>
+<li><strong>all experiments</strong> writes every box currently in the browse list. Uncheck it to export only the box on screen.</li>
+<li><strong>analysis interval</strong> is the time step of the exported table. An interval close to the camera interval keeps one row per frame. A coarser interval adds the gulps that fall inside each bin and resamples the level curves. The plugin does not invent samples finer than the movie.</li>
+<li><strong>all</strong>, or <strong>from / to</strong>, chooses the time range.</li>
+<li><strong>wide matrix (Excel)</strong> is the default. One row is one capillary or one cage, and time runs across the columns. This is the convenient form for a quick look and for many spreadsheets.</li>
+<li><strong>normalized (CSV tables)</strong> writes a folder of tables with one row per observation. This is the convenient form for R or Python. The folder name starts with the date and time of the export. The files inside have stable names.</li>
+</ul>
+<p>Then open the tab for the measurement and click <strong>save</strong>.</p>
+<p><strong>Export &gt; Levels</strong></p>
+<table>
+<thead><tr>
+<th>Option</th>
+<th>Include it when</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>top</strong></td>
+<td>You want the meniscus</td>
+</tr>
+<tr>
+<td><strong>subtract evaporation</strong></td>
+<td>You want <strong>toplevel</strong>, the consumption estimate. Choose the same evaporation method you trusted in the graphs</td>
+</tr>
+<tr>
+<td><strong>bottom</strong></td>
+<td>You want the lower end of the column</td>
+</tr>
+<tr>
+<td><strong>temporal change</strong></td>
+<td>You want the frame-to-frame movement</td>
+</tr>
+<tr>
+<td><strong>L+R &amp; pref index</strong></td>
+<td>You want the cage sum and the preference index</td>
+</tr>
+<tr>
+<td><strong>sum/cage</strong></td>
+<td>You want the cage total as its own series</td>
+</tr>
+</tbody></table>
+<p><strong>compute PI only if L+R &gt;</strong> leaves the preference index blank when the fly barely drank. A ratio of two tiny volumes is mostly noise. Set the cutoff in microlitres at a value below which you would not interpret a choice.</p>
+<p><strong>Export &gt; Gulps</strong></p>
+<table>
+<thead><tr>
+<th>Option</th>
+<th>What it adds</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><strong>number/bin</strong></td>
+<td>How many gulps fell in each time bin</td>
+</tr>
+<tr>
+<td><strong>amplitude/bin</strong></td>
+<td>How many microlitres those gulps represent</td>
+</tr>
+<tr>
+<td><strong>intake</strong></td>
+<td>The separate intake events, if you have saved them in the intake review</td>
+</tr>
+<tr>
+<td><strong>L+R &amp; ratio</strong></td>
+<td>Cage summaries in the Excel file</td>
+</tr>
+<tr>
+<td><strong>sum</strong></td>
+<td>Cumulative gulp volume</td>
+</tr>
+<tr>
+<td><strong>Markov chain</strong></td>
+<td>A transition summary. Leave it off unless you have a specific use for it</td>
+</tr>
+</tbody></table>
+<p>In the CSV export, the event files are the ones to open first:</p>
+<table>
+<thead><tr>
+<th>File</th>
+<th>One row is</th>
+</tr></thead>
+<tbody>
+<tr>
+<td><code>gulpevents.csv</code></td>
+<td>One gulp: time, raw volume (<code>gulp_raw_uL</code>), evaporation-corrected volume (<code>gulp_corr_uL</code>), and the running totals</td>
+</tr>
+<tr>
+<td><code>cage_gulpevents.csv</code></td>
+<td>One cage at one time: sum of the two sides, and the preference index of those cumulative volumes</td>
+</tr>
+<tr>
+<td><code>intakeevents.csv</code></td>
+<td>One intake event, with the same raw and corrected volumes, written when <strong>intake</strong> is checked</td>
+</tr>
+<tr>
+<td><code>idexpt.csv</code>, <code>idcage.csv</code>, <code>idcap.csv</code></td>
+<td>The descriptors, so you can join strain, sex, stimulus, and fly count back onto the measurements</td>
+</tr>
+</tbody></table>
+<p>Times are minutes from the start of the analysis. <code>frame_index</code> is the camera frame. A gap in the movie becomes a longer interval between <code>interval_start_min</code> and <code>interval_end_min</code>, rather than a row of invented frames.</p>
+<p>Corrected volumes are blank when no evaporation reference was available. Raw volumes are still filled. A preference index is blank when the two sides sum to zero, because the ratio would be undefined.</p>
+<p>Cage rows are kept only while every capillary of that cage still has a valid measurement. A capillary row stops at its own last valid frame. Do not fill the missing tail with zeros: the recording stopped being usable there, and a zero would look like &quot;the fly stopped drinking&quot;.</p>
+<p><strong>Export &gt; Fly positions</strong> writes the tracking tables. It is empty until you have detected flies, as described below.</p>
+<p><strong>Export &gt; Transfer results</strong> copies a results folder to or from another location. Use it to archive or to move a finished box. It is not a substitute for <strong>save</strong> in the Levels or Gulps tab.</p>
+<h2>Preference, summed in one place</h2>
+<p>For a cage at a given time:</p>
+<p>preference index = (left − right) / (left + right)</p>
+<table>
+<thead><tr>
+<th>Index</th>
+<th>Reading, when the two sides are different solutions</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>Positive</td>
+<td>More consumption on the left</td>
+</tr>
+<tr>
+<td>Negative</td>
+<td>More consumption on the right</td>
+</tr>
+<tr>
+<td>Near 0</td>
+<td>No clear side difference</td>
+</tr>
+<tr>
+<td>Blank</td>
+<td>The sum of the two sides is zero, or below the cutoff you set at export</td>
+</tr>
+</tbody></table>
+<p>The index uses the side stored in the capillary table. If left and right were swapped when the capillaries were generated, the sign of every index in that cage is swapped. Check one cage against the image before you pool a series.</p>
+<p>The index is a preference only when the two capillaries offered different solutions. When both sides contain the same solution, use the sum as a no-choice consumption measurement and ignore the index.</p>
+<h2>Optional: where the flies were</h2>
+<p>Feeding volume does not require this. Use it when the question is about position, movement, or sleep.</p>
+<ol>
+<li>Open <strong>Fly positions &gt; Cages</strong>. Build the cages as a grid, or detect their contours, so that each cage rectangle matches the box on the image.</li>
+<li>Open <strong>Fly positions &gt; Infos</strong> and set the millimetre scale. Distance and sleep are in millimetres, so a wrong scale changes those numbers and does not change the microlitres.</li>
+<li><strong>Detect1</strong> finds flies by a threshold on the image. <strong>Detect2</strong> builds a background with the flies removed, then finds flies against that background. <strong>View</strong> shows the detection before you commit to the whole movie. Size limits reject objects that are too small or too large to be a fly.</li>
+<li><strong>Edit</strong> is for frames the detector missed. <strong>Find next missed point</strong> jumps to a gap. <strong>Add fly</strong>, <strong>Move fly</strong>, and <strong>Delete fly</strong> correct it. <strong>Validate selected ROI</strong> accepts the correction.</li>
+<li><strong>Graphs</strong> can show the vertical position, the distance from the food, whether the fly was alive, and sleep. The alive threshold is the amount of movement below which the fly is called still.</li>
+<li>Save from <strong>Fly positions &gt; Load/Save</strong>, then export from <strong>Export &gt; Fly positions</strong>.</li>
+</ol>
+<p><strong>alive</strong> and <strong>sleep</strong> in the export are decisions from that tracking. They are not read from the capillary levels.</p>
+<h2>Checks before you trust a box</h2>
+<p>Go through these on the first box of a series, and again whenever the image quality changes.</p>
+<ol>
+<li>On the camera image, every green line lies on a capillary, and left and right match the two solutions.</li>
+<li><strong>N flies</strong> is 0 only on cages that were really empty.</li>
+<li>Volume and pixel length match the capillaries you used. The pixel spinner starts at 5, which is not a real calibration.</li>
+<li>On several kymographs, the green meniscus follows the visible edge, including after a drink and across a change of light.</li>
+<li>Empty cages agree with each other on <strong>topraw</strong>, and they sit near zero on <strong>toplevel</strong>.</li>
+<li>Red gulp marks sit on steps you can see, and quiet stretches have none.</li>
+<li>You saved the capillaries, the kymographs, and the levels after the last edit.</li>
+<li>The export used the same evaporation method as the graph you inspected.</li>
+</ol>
+<h2>When a curve looks wrong</h2>
+<table>
+<thead><tr>
+<th>What you see</th>
+<th>What is usually going on</th>
+<th>What to do</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>The meniscus jumps to a horizontal line and stays there</td>
+<td>Tape, a reflection, or the capillary rim is a stronger edge than the meniscus</td>
+<td>In <strong>Levels</strong>, click <strong>View</strong>, change <strong>Image</strong> or <strong>Threshold</strong>, and detect again. <strong>Suppress tape seams</strong> and <strong>Subtract horizontal bands</strong> are there for this case</td>
+</tr>
+<tr>
+<td>The whole curve slowly leaves the meniscus</td>
+<td>The kymograph is vertically shifted, or the track was not allowed to move far enough</td>
+<td><strong>Kymographs &gt; Adjust</strong>, save the TIFF, then detect the level again. Or raise the allowed movement in <strong>Track across time</strong></td>
+</tr>
+<tr>
+<td>Empty cages are not flat after correction</td>
+<td>They were not empty, their <strong>N flies</strong> is wrong, or their meniscus is badly detected</td>
+<td>Fix <strong>N flies</strong> and the empty-cage curves first. Every other cage depends on them</td>
+</tr>
+<tr>
+<td><strong>toplevel</strong> falls steadily in occupied cages and nowhere else</td>
+<td>That is consumption</td>
+<td>Keep it</td>
+</tr>
+<tr>
+<td>Gulps are missing</td>
+<td>The kymograph was downsampled, the curve was smoothed, or <strong>k</strong> is high</td>
+<td>Rebuild at downsample &#215;1, leave <strong>Smooth detected curve</strong> off, lower <strong>k</strong>, detect again</td>
+</tr>
+<tr>
+<td>Gulps appear in empty cages</td>
+<td>The threshold is below the noise, or the meniscus is jumping</td>
+<td>Raise <strong>k</strong>. If the empty-cage meniscus itself is wrong, fix the level before the gulps</td>
+</tr>
+<tr>
+<td>Microlitres are ten times too large or too small</td>
+<td>Volume or pixel length is wrong</td>
+<td>Correct them in <strong>Capillaries &gt; Infos</strong>. The curves do not need to be detected again</td>
+</tr>
+<tr>
+<td>The preference index has the wrong sign</td>
+<td>Left and right are swapped in the capillary table</td>
+<td>Swap <strong>Side</strong>, or swap the stimuli, then export again</td>
+</tr>
+<tr>
+<td>A cage stops earlier than the movie</td>
+<td>One capillary of that cage reached its last valid frame</td>
+<td>The cage sum stops there on purpose. Look at that capillary before extending the analysis</td>
+</tr>
+<tr>
+<td>The end of the movie is nonsense</td>
+<td>The capillary ran dry, a fly died, or the lighting changed</td>
+<td>Crop or cut that stretch in <strong>Edit</strong>, validate, and save</td>
+</tr>
+</tbody></table>
+<p>After any change to the meniscus, detect gulps again and export again. Files already on disk keep the previous numbers.</p>
+<h2>A practical order for a series</h2>
+<p>Once one box is convincing:</p>
+<ol>
+<li>Put the whole series in the browse list.</li>
+<li>Check descriptors and <strong>N flies</strong> for every box. <strong>Filter</strong> and <strong>Edit</strong> in <strong>Browse</strong> avoid opening each box for a one-field change.</li>
+<li>Build kymographs with <strong>ALL series</strong> only after the options are the ones you kept.</li>
+<li>Detect levels on the series, then look at every empty cage and at one occupied cage per box.</li>
+<li>Detect gulps.</li>
+<li>Export <strong>all experiments</strong> once, in the layout you will analyze.</li>
+</ol>
+<p>Keep the results folder with the movie. The CSV and the XML next to the images are what let you reopen the box later and obtain the same curves.</p>
+</body>
+</html>
