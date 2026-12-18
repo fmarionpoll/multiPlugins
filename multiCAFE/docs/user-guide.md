@@ -6,6 +6,8 @@ multiCAFE is a plugin for [Icy](https://icy.bioimageanalysis.org/). In a CAFE as
 
 You do not need to compile anything. Open Icy, start the **MultiCAFE** plugin, and work in the window it opens. The sections of that window are meant to be used from top to bottom.
 
+Pictures of one real analysis are in the [illustrated guide](illustrated-guide.html).
+
 ## What you get out of one recording
 
 For each capillary:

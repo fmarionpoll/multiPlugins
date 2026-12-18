@@ -2,7 +2,7 @@
 
 This repository contains three related [Icy](https://icy.bioimageanalysis.org/) plugins and libraries for analyzing fly behavior and feeding experiments. Common experiment, image-processing, persistence, charting, and export code is shared through `multiTools`.
 
-To measure feeding from a capillary-feeder recording, follow the [multiCAFE user guide](multiCAFE/docs/user-guide.md). It is written for experimenters and goes from the camera images to exported volumes, gulps, and preference indexes.
+To measure feeding from a capillary-feeder recording, follow the [multiCAFE user guide](multiCAFE/docs/user-guide.md). It is written for experimenters and goes from the camera images to exported volumes, gulps, and preference indexes. Pictures from one recording are in the [illustrated guide](multiCAFE/docs/illustrated-guide.html).
 
 To measure feeding from dyed drops, follow the [multiSPOTS user guide](multiSPOTS/docs/user-guide.md). It goes from the camera images to a reviewed fraction consumed for each spot and a total in spot-equivalents.
 
