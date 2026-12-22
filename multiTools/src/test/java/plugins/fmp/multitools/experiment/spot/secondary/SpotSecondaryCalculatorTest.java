@@ -35,6 +35,65 @@ public class SpotSecondaryCalculatorTest {
     static Result calculate(Input... inputs) {
         return SpotSecondaryCalculator.calculate(Arrays.asList(inputs), Arrays.asList(FILTER, KYMO), Settings.defaults(), Collections.emptyMap());
     }
+    private Input matched(int cage, int flies, double low, int end, boolean dipInFilter) {
+        double[] steady = fill(30, 100), dip = steady.clone();
+        Arrays.fill(dip, 12, end, low);
+        Input original = input("cage" + cage, filter(dipInFilter ? dip : steady, new int[30], new double[30]),
+                blue(dipInFilter ? steady : dip, clock(30, 20), fill(30, 1)));
+        original.spot.getProperties().setCageID(cage);
+        original.spot.getProperties().setCageRow(0);
+        original.spot.getProperties().setCageColumn(2);
+        return new Input(original.spot, original.primary, flies);
+    }
+
+    private Input[] withControls(Input target) {
+        Input[] inputs = new Input[6];
+        inputs[0] = target;
+        for (int i = 1; i <= 5; i++) inputs[i] = matched(i, 0, 70 + 10 * i, 15, false);
+        return inputs;
+    }
+
+    @Test public void matchedVariationRelaxesOnlyTheAffectedMethodAndMarksInference() {
+        Input[] inputs = withControls(matched(10, 1, 70, 15, false));
+        Fraction f = calculate(inputs).fractions.get(0);
+        assertEquals(Review.OPTIONAL, f.review);
+        assertTrue(f.explanation.contains("no-fly"));
+        assertEquals(0, f.consumed[13], 0);
+        assertTrue((f.flags[13] & SpotSecondaryMeasurements.INFERRED) != 0);
+        assertEquals(Review.REQUIRED, calculate(withControls(matched(10, 1, 70, 15, true))).fractions.get(0).review);
+        assertEquals(Review.REQUIRED, calculate(withControls(matched(10, 1, 0, 15, false))).fractions.get(0).review);
+        assertEquals(Review.REQUIRED, calculate(withControls(matched(10, 1, 70, 30, false))).fractions.get(0).review);
+    }
+
+    @Test public void nearbyControlSupportedDipsCannotHideAnEmptyCenterLine() {
+        double[] signal = fill(30, 100);
+        signal[12] = signal[14] = 70;
+        signal[13] = 0;
+        Input target = matched(10, 1, 70, 15, false);
+        Map<Source, SpotMethodResult> primary = new LinkedHashMap<>(target.primary);
+        primary.put(KYMO, blue(signal, clock(30, 20), fill(30, 1)));
+        Fraction f = calculate(withControls(new Input(target.spot, primary, 1))).fractions.get(0);
+        assertEquals(Review.REQUIRED, f.review);
+        assertTrue((f.flags[13] & SpotSecondaryMeasurements.CONFLICT) != 0);
+    }
+
+    @Test public void fiveIndependentMatchedControlCagesAreRequiredAndOccupancyChangesFingerprint() {
+        Input[] inputs = withControls(matched(10, 0, 70, 15, false));
+        String original = calculate(inputs).descriptor.inputFingerprint;
+        for (int flies : new int[] {1, -1}) {
+            inputs[5] = matched(5, flies, 120, 15, false);
+            Result result = calculate(inputs);
+            assertFalse(original.equals(result.descriptor.inputFingerprint));
+            assertEquals(Review.REQUIRED, result.fractions.get(0).review);
+        }
+        inputs[5] = matched(5, 0, 120, 15, false);
+        inputs[5].spot.getProperties().setCageColumn(1);
+        assertEquals(Review.REQUIRED, calculate(inputs).fractions.get(0).review);
+        inputs[5].spot.getProperties().setCageColumn(2);
+        inputs[5].spot.getProperties().setCageID(4);
+        assertEquals(Review.REQUIRED, calculate(inputs).fractions.get(0).review);
+    }
+
     @Test public void clearIntactToEmptyTransitionProducesOneSpotConsumed() {
         double[] a = fill(20, 100); Arrays.fill(a, 10, 20, 0);
         Result result = calculate(input("feeding", filter(a, new int[20], new double[20]), blue(a, clock(20, 20), fill(20, 1))));

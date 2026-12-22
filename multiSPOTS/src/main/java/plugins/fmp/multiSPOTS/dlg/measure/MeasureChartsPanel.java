@@ -687,6 +687,12 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
 
 	private void finishDisplay(Experiment exp, boolean experimentView, CageChartGrid grid,
 			Map<Integer, ChartPanel> charts, Dimension chartPx, String band, String empty, String described) {
+		if (exp.getCages() != null) charts.forEach((id, panel) -> {
+			Cage metadata = exp.getCages().getCageFromID(id);
+			if (metadata != null && metadata.getProperties() != null)
+				plugins.fmp.multitools.tools.chart.plot.CageChartPlotFactory.setXYPlotBackGroundAccordingToNFlies(
+						panel.getChart().getXYPlot(), metadata.getProperties().getCageNFlies());
+		});
 		displayedCharts.clear();
 		displayedCharts.addAll(charts.values());
 		if (charts.isEmpty()) {

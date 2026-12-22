@@ -86,23 +86,59 @@ public final class SpotSecondaryCalculator {
         if (clock.isEmpty()) throw new IllegalArgumentException("No selected primary measurements available; acquire measurements first");
         double[] times = clock.stream().mapToDouble(Double::doubleValue).toArray();
         Map<Source, Map<Double, Double>> drift = commonDrift(curves.values());
+        List<Input> controls = new ArrayList<>();
+        for (Input candidate : inputs) if (candidate.cageFlies == 0 && !candidate.spot.isConsumedBeforeRecording()
+                && candidate.spot.getProperties().getConsumptionEvent() == null) controls.add(candidate);
         Map<String, Fraction> automatic = new LinkedHashMap<>();
         for (Input input : inputs) {
             String spot = input.spot.getName();
-            automatic.put(spot, infer(input, curves.get(spot), descriptor, times, drift));
+            Map<Source, List<Curve>> peers = new HashMap<>();
+            Set<Integer> counted = new HashSet<>();
+            for (Input candidate : controls) {
+                if (!input.matchesControlPosition(candidate) || !counted.add(candidate.spot.getProperties().getCageID())) continue;
+                for (Curve curve : curves.get(candidate.spot.getName())) if (curve.reference > 0)
+                    peers.computeIfAbsent(curve.source, key -> new ArrayList<>()).add(curve);
+            }
+            automatic.put(spot, infer(input, curves.get(spot), descriptor, times, drift, peers));
         }
         return new Prepared(descriptor, automatic);
     }
+
+    // Compare normalized signals on the same clock, with the same common drift correction.
+    private static boolean withinControlVariation(List<Curve> peers, double time, double ratio, double drift, double intact) {
+        if (peers == null || peers.size() < 5 || ratio < .75 * intact || !(drift > 0)) return false;
+        List<Double> values = new ArrayList<>();
+        for (Curve peer : peers) {
+            int i = Arrays.binarySearch(peer.times, time);
+            if (i < 0 || peer.hardInvalid(i) || peer.weak(i)) continue;
+            values.add(peer.raw[i] / peer.reference / drift);
+        }
+        if (values.size() < 5) return false;
+        double median = quantile(values, .5);
+        if (median < intact) return false;
+        values.replaceAll(value -> Math.abs(value - median));
+        double robustSpread = 1.4826 * quantile(values, .5);
+        return ratio >= median - 3 * robustSpread;
+    }
+
+    private static boolean nearbyAgreement(int t, int[] evidence, boolean[] weak, long[] masks, int radius) {
+        for (int i = Math.max(0, t - radius); i <= Math.min(evidence.length - 1, t + radius); i++)
+            if (evidence[i] == PRESENT && !weak[i] && (masks[i] & masks[t]) == masks[t]) return true;
+        return false;
+    }
+
     private static Fraction infer(Input input, List<Curve> curves, Descriptor descriptor, double[] times,
-            Map<Source, Map<Double, Double>> drift) {
+            Map<Source, Map<Double, Double>> drift, Map<Source, List<Curve>> peers) {
         int n = times.length; int[] evidence = new int[n], flags = new int[n]; long[] masks = new long[n];
         boolean requireWholeSpot = descriptor.sources.stream().anyMatch(SpotSecondaryCalculator::isWholeSpot);
         boolean[] weak = new boolean[n], lineOnlyEmpty = new boolean[n], centerClearWithRoiSignal = new boolean[n];
         boolean novelColor = false;
+        boolean[] controlCandidate = new boolean[n], emptyConflict = new boolean[n];
         StringBuilder references = new StringBuilder();
         for (Curve c : curves) references.append(c.source.id()).append(" reference=").append(c.reference).append("; ");
         for (int t = 0; t < n; t++) {
             boolean present = false, empty = false, partial = false, weakPresent = false;
+            boolean allPartialWithinControls = true;
             boolean roiEmpty = false, roiSignal = false, centerEmpty = false;
             for (Curve c : curves) {
                 // Exact native timestamps only: no nearest-frame conversion or invented bin precision.
@@ -131,6 +167,8 @@ public final class SpotSecondaryCalculator {
                         centerEmpty |= c.source.method == SpotMeasurementMethod.VERTICAL_LINE;
                     } else {
                         partial = true;
+                        allPartialWithinControls &= withinControlVariation(peers.get(c.source), times[t], ratio,
+                                factor, descriptor.settings.intactRatio);
                         roiSignal |= wholeSpot;
                     }
                 }
@@ -142,18 +180,32 @@ public final class SpotSecondaryCalculator {
             else if (present || weakPresent) { evidence[t] = PRESENT; weak[t] = !present; }
             lineOnlyEmpty[t] = empty && !roiEmpty && evidence[t] == NONE;
             centerClearWithRoiSignal[t] = centerEmpty && roiSignal;
+            controlCandidate[t] = present && partial && !empty && allPartialWithinControls;
+            emptyConflict[t] = empty && evidence[t] == DISAGREEMENT;
         }
+        // Only original agreement may support a dip. Inferred points cannot extend the window.
+        int controlSupported = 0;
+        for (int t = 0; t < n; t++) if (controlCandidate[t]
+                && nearbyAgreement(t, evidence, weak, masks, descriptor.settings.confirmations)) {
+            flags[t] |= INFERRED;
+            controlSupported++;
+        }
+        for (int t = 0; t < n; t++) if ((flags[t] & INFERRED) != 0) evidence[t] = PRESENT;
         int transientDisagreements = 0;
         for (int t = 0; t < n; t++) if (evidence[t] == DISAGREEMENT) {
             long involved = masks[t]; int before = t - 1, after = t + 1;
             // Both participating inputs must reconverge. Other sources' intervening
             // timestamps cannot turn a persistent disagreement into isolated spikes.
-            while (before >= 0 && !(evidence[before] == PRESENT && !weak[before] && (masks[before] & involved) == involved)) before--;
-            while (after < n && !(evidence[after] == PRESENT && !weak[after] && (masks[after] & involved) == involved)) after++;
+            while (before >= 0 && !(evidence[before] == PRESENT && flags[before] == 0 && !weak[before] && (masks[before] & involved) == involved)) before--;
+            while (after < n && !(evidence[after] == PRESENT && flags[after] == 0 && !weak[after] && (masks[after] & involved) == involved)) after++;
             if (before < 0 || after == n) continue;
             int disagreements = 0;
-            for (int i = before + 1; i < after; i++)
-                if (evidence[i] == DISAGREEMENT && (masks[i] & involved) == involved) disagreements++;
+            for (int i = before + 1; i < after; i++) {
+                // Retain the original disagreement count for empty readings, including nearby
+                // mild dips already inferred or bridged. Controls must never hide an empty conflict.
+                boolean disputed = evidence[i] == DISAGREEMENT || (emptyConflict[t] && (flags[i] & INFERRED) != 0);
+                if (disputed && (masks[i] & involved) == involved) disagreements++;
+            }
             if (disagreements < descriptor.settings.confirmations) {
                 evidence[t] = NONE; flags[t] |= INFERRED; transientDisagreements++;
             }
@@ -167,7 +219,11 @@ public final class SpotSecondaryCalculator {
             if (evidence[t] == PRESENT) {
                 everPresent = true; lastPresent = t; emptyRun = 0;
                 if (firstEmpty >= 0) { contradiction = true; flags[t] |= CONFLICT; }
-                else { values[t] = 0; upper[t] = 0; flags[t] |= weak[t] ? INFERRED | PARTIAL_VISIBILITY : OBSERVED; }
+                else {
+                    values[t] = 0; upper[t] = 0;
+                    if (weak[t]) flags[t] |= INFERRED | PARTIAL_VISIBILITY;
+                    else if (flags[t] == 0) flags[t] = OBSERVED;
+                }
             } else if (evidence[t] == EMPTY && everPresent) {
                 if (emptyRun++ == 0) runStart = t;
                 if (emptyRun >= descriptor.settings.confirmations && firstEmpty < 0) firstEmpty = runStart;
@@ -239,6 +295,7 @@ public final class SpotSecondaryCalculator {
         if (firstEmpty >= 0 && !requireWholeSpot) {
             explanation += "Full consumption is inferred from the sampled lines. Deposit may remain outside those lines. ";
         }
+        if (controlSupported > 0) explanation += controlSupported + " samples were consistent with variation in matched no-fly cages and nearby intact agreement. ";
         if (transientDisagreements > 0) explanation += "Brief input disagreement was bridged only after the participating sources returned to the same intact state. ";
         if (unavailableReference) explanation += "An input without a usable intact reference did not contribute state evidence. ";
         explanation += references;
@@ -359,6 +416,8 @@ public final class SpotSecondaryCalculator {
             for (Source source : sources) hash.update(source.id().getBytes(StandardCharsets.UTF_8));
             List<Input> sorted = new ArrayList<>(inputs); sorted.sort(Comparator.comparing(in -> in.spot.getName()));
             for (Input input : sorted) {
+                hash.update((input.cageFlies + ":" + input.spot.getProperties().getCageRow() + ":"
+                        + input.spot.getProperties().getCageColumn() + ":").getBytes(StandardCharsets.UTF_8));
                 hash.update((input.spot.getName() + ":" + input.spot.getProperties().getCageID() + ":" + input.spot.getProperties().getStimulus()
                         + ":" + input.spot.getProperties().getConcentration() + ":" + input.spot.isConsumedBeforeRecording()
                         + ":" + (input.spot.getProperties().getConsumptionEvent() == null ? "" : input.spot.getProperties().getConsumptionEvent().describe())).getBytes(StandardCharsets.UTF_8));

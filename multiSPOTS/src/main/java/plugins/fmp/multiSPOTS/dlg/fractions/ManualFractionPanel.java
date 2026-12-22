@@ -65,6 +65,10 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 final class ManualFractionPanel extends JPanel {
 	private static final long serialVersionUID = 1L;
 	private static final int INTERVAL_LEVELS_DATASET = 2;
+	private static final int CONTROL_DATASET = 3;
+	private static final Color CONTROL_COLOR = new Color(0, 105, 121);
+	private NoFlyControls controls = NoFlyControls.NONE;
+	private final JCheckBox showControls = new JCheckBox("No-fly median", true);
 	private static final int FRACTION_AXIS = 2;
 	private final DefaultTableModel rows = new DefaultTableModel(
 			new String[] { "First camera frame", "Last camera frame (inclusive)", "Fraction consumed" }, 0);
@@ -191,6 +195,15 @@ final class ManualFractionPanel extends JPanel {
 		JPanel measurementControls = measurementChart.referenceControls();
 		measurementControls.add(new JLabel("Measurement"), 0);
 		measurementControls.add(measurement, 1);
+		showControls.setForeground(CONTROL_COLOR);
+		showControls.setEnabled(false);
+		showControls.setToolTipText("Dashed line: median of other zero-fly cages at the same row, column, stimulus and concentration. "
+				+ "Signals are scaled to the selected spot's initial reference. Display only.");
+		showControls.addItemListener(e -> {
+			if (signalPlot != null && signalPlot.getRenderer(CONTROL_DATASET) != null)
+				signalPlot.getRenderer(CONTROL_DATASET).setDefaultSeriesVisible(showControls.isSelected());
+		});
+		measurementControls.add(showControls);
 		measurementControls.add(new JLabel("Select a row to set its level"));
 		JPanel measurementPanel = new JPanel(new BorderLayout());
 		measurementPanel.add(measurementControls, BorderLayout.NORTH);
@@ -681,7 +694,12 @@ final class ManualFractionPanel extends JPanel {
 		showMeasurement();
 	}
 
+	void setControls(NoFlyControls controls) {
+		this.controls = controls;
+	}
+
 	private void showMeasurement() {
+		showControls.setEnabled(false);
 		Source source = (Source) measurement.getSelectedItem();
 		if (source == null || measurementInput == null) {
 			signalPlot = null;
@@ -690,6 +708,20 @@ final class ManualFractionPanel extends JPanel {
 		} else {
 			SpotMethodResult data = measurementInput.primary.get(source);
 			signalPlot = SpotSecondaryCharts.measurementPlot(source, data, source.toString());
+			int flies = controls.flyCount(measurementInput.spot.getProperties().getCageID());
+			plugins.fmp.multitools.tools.chart.plot.CageChartPlotFactory.setXYPlotBackGroundAccordingToNFlies(signalPlot, flies);
+			double reference = SpotSecondaryCalculator.initialReference(source, data);
+			XYSeries comparison = controls.median(measurementInput, source, reference);
+			if (comparison != null) {
+				XYLineAndShapeRenderer renderer = new XYLineAndShapeRenderer(true, false);
+				renderer.setSeriesPaint(0, CONTROL_COLOR);
+				renderer.setSeriesStroke(0, new BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND,
+						10f, new float[] { 7f, 4f }, 0f));
+				renderer.setDefaultSeriesVisible(showControls.isSelected());
+				signalPlot.setDataset(CONTROL_DATASET, new XYSeriesCollection(comparison));
+				signalPlot.setRenderer(CONTROL_DATASET, renderer);
+				showControls.setEnabled(true);
+			}
 			XYLineAndShapeRenderer levels = new XYLineAndShapeRenderer(true, false);
 			levels.setSeriesPaint(0, Color.RED);
 			levels.setSeriesStroke(0, new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
@@ -704,7 +736,6 @@ final class ManualFractionPanel extends JPanel {
 				if (event.getType() == ChartProgressEvent.DRAWING_FINISHED) kymograph.repaint();
 			});
 			measurementChart.setChart(chart);
-			double reference = SpotSecondaryCalculator.initialReference(source, data);
 			measurementChart.setReferences(spot, Collections.singletonMap(signalPlot,
 					new PlateauEvidenceChartPanel.Reference(source, reference)));
 		}

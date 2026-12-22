@@ -128,7 +128,18 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			return false;
 		}
 	};
-	private final JTable reviewTable = new JTable(tableModel);
+	private NoFlyControls controls = NoFlyControls.NONE;
+	private final JTable reviewTable = new JTable(tableModel) {
+		private static final long serialVersionUID = 1L;
+		@Override public Component prepareRenderer(javax.swing.table.TableCellRenderer renderer, int row, int column) {
+			Component cell = super.prepareRenderer(renderer, row, column);
+			if (!isRowSelected(row)) {
+				int id = (Integer) getModel().getValueAt(convertRowIndexToModel(row), 1);
+				cell.setBackground(controls.flyCount(id) == 0 ? Color.LIGHT_GRAY : getBackground());
+			}
+			return cell;
+		}
+	};
 	private final JComboBox<DecisionKind> decisionKind = new JComboBox<>(DecisionKind.values());
 	private final JSpinner frame = new JSpinner(new SpinnerNumberModel(0, 0, Integer.MAX_VALUE, 1));
 	private final JLabel frameLabel = new JLabel("First consumed camera frame (T starts at 0)");
@@ -266,6 +277,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 
 		reviewTable.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
 		reviewTable.setAutoCreateRowSorter(true);
+		reviewTable.setToolTipText("Grey rows indicate cages recorded with zero flies.");
 		reviewTable.getRowSorter().addRowSorterListener(e -> {
 			if (!refreshingRows) publishBrowsableSpots();
 		});
@@ -653,6 +665,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		requestKymograph(null);
 		calibrations.clear();
 		manualFraction.clear();
+		controls = NoFlyControls.NONE;
+		manualFraction.setControls(controls);
 		aggregateChart.setChart(null);
 		aggregateChart.getChartRenderingInfo().clear();
 		result = null;
@@ -1722,6 +1736,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 
 	private void setLoadedInputs(SpotSecondaryInputLoader.Loaded inputs) {
 		loaded = inputs;
+		controls = new NoFlyControls(experiment, inputs == null ? Collections.emptyList() : inputs.inputs);
+		manualFraction.setControls(controls);
 		if (inputs == null) {
 			recordedCameraClock = new double[0];
 			return;

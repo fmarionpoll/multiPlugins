@@ -15,6 +15,8 @@ import icy.image.IcyBufferedImage;
 import plugins.fmp.multitools.experiment.Experiment;
 import plugins.fmp.multitools.experiment.timebase.FrameTimeScale;
 import plugins.fmp.multitools.experiment.cage.Cage;
+import plugins.fmp.multitools.experiment.cages.Cages;
+import plugins.fmp.multitools.experiment.cages.CagesPersistence;
 import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.experiment.spots.*;
 import plugins.fmp.multitools.experiment.spot.measurement.*;
@@ -167,6 +169,12 @@ public final class SpotSecondaryInputLoader {
         if (!spots.hasLoadedDescriptions()) throw new IOException("Spot descriptions are unavailable");
         SpotConsumptionEventsCsv.load(spots, results.resolve("SpotsDescription.csv"));
         if (!descriptionsHash.equals(sha256(descriptions))) throw new IOException("Spot descriptions changed while loading");
+        // Use the same persisted cage properties in interactive, preview and unattended calculations.
+        Path cageFile = results.resolve("CagesDescription.csv");
+        String cageHash = Files.isRegularFile(cageFile) ? sha256(cageFile) : null;
+        Cages cages = new Cages();
+        boolean haveCages = cageHash != null && CagesPersistence.Persistence.loadDescription(cages, results.toString(), false);
+        if (cageHash != null && !cageHash.equals(sha256(cageFile))) throw new IOException("Cage descriptions changed while loading");
         Map<SpotMeasurementMethod, Map<String, Map<SpotMeasurementMethod, SpotMethodResult>>> files = new EnumMap<>(SpotMeasurementMethod.class);
         Map<SpotMeasurementMethod, Map<String, String>> metadata = new EnumMap<>(SpotMeasurementMethod.class);
         for (Source source : requested) if (!source.equals(KYMO)) {
@@ -177,6 +185,7 @@ public final class SpotSecondaryInputLoader {
                 if (before != null) {
                     if (!before.equals(sha256(file))) throw new IOException("Primary measurements changed while loading: " + file);
                     Map<String, String> provenance = new TreeMap<>(); provenance.put("artifact:" + file.toAbsolutePath(), before);
+                    if (haveCages) provenance.put("artifact:" + cageFile.toAbsolutePath(), cageHash);
                     provenance.put("artifact:" + descriptions.toAbsolutePath(), descriptionsHash); metadata.put(source.method, provenance);
                 }
             }
@@ -196,7 +205,7 @@ public final class SpotSecondaryInputLoader {
             if (bin == null || !Files.isDirectory(bin)) warnings.add("No kymograph bin is available");
             else try (java.util.stream.Stream<Path> paths = Files.list(bin)) {
                 for (Path path : (Iterable<Path>) paths.filter(p -> p.getFileName().toString().matches("kymocage_.*\\.tiff?" )).sorted()::iterator) {
-                    Cage cage = KymocageCageResolver.resolveCageFromKymographPath(path.toString(), exp.getCages());
+                    Cage cage = KymocageCageResolver.resolveCageFromKymographPath(path.toString(), haveCages ? cages : exp.getCages());
                     if (cage == null) { warnings.add("Cannot associate " + path.getFileName() + " with a cage"); continue; }
                     String hash = sha256(path);
                     IcyBufferedImage image = new SequenceLoaderService().imageIORead(path.toString());
@@ -204,6 +213,7 @@ public final class SpotSecondaryInputLoader {
                     if (!hash.equals(sha256(path))) throw new IOException("Kymograph changed while loading: " + path);
                     String base = path.getFileName().toString().replaceFirst("\\.tiff?$", "");
                     Map<String, String> provenance = new TreeMap<>(); provenance.put("artifact:" + path.toAbsolutePath(), hash);
+                    if (haveCages) provenance.put("artifact:" + cageFile.toAbsolutePath(), cageHash);
                     provenance.put("artifact:" + descriptions.toAbsolutePath(), descriptionsHash);
                     for (String file : Arrays.asList(CageKymographTimeline.FILENAME, CageKymographStripLayoutCsv.FILENAME)) {
                         Path artifact = bin.resolve(file);
@@ -228,7 +238,10 @@ public final class SpotSecondaryInputLoader {
             }
         }
         List<Input> inputs = new ArrayList<>();
-        for (Spot spot : spots.getSpotList()) inputs.add(new Input(spot, primary.get(spot.getName())));
+        for (Spot spot : spots.getSpotList()) {
+            Cage cage = haveCages ? cages.getCageFromID(spot.getProperties().getCageID()) : null;
+            inputs.add(new Input(spot, primary.get(spot.getName()), cage == null ? -1 : cage.getProperties().getCageNFlies()));
+        }
         return new Loaded(inputs, strips, warnings, requested);
     }
     private static SpotMethodResult withMetadata(SpotMethodResult r, Map<String, String> metadata) {

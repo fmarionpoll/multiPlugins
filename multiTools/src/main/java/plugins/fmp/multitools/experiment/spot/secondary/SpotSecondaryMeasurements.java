@@ -8,7 +8,7 @@ import plugins.fmp.multitools.experiment.spot.measurement.*;
 /** One common secondary representation, independent of the number or identity of primary inputs. */
 public final class SpotSecondaryMeasurements {
     private SpotSecondaryMeasurements() { }
-    public static final String POLICY = "deposit-state-v3";
+    public static final String POLICY = "deposit-state-v4";
     public static final int OBSERVED = 1, INFERRED = 2, USER = 4, UNKNOWN = 8, CONFLICT = 16, PARTIAL_VISIBILITY = 32;
     /** A point estimate added to a gap in the reviewed fraction. */
     public static final int INTERPOLATED = 64;
@@ -127,8 +127,21 @@ public final class SpotSecondaryMeasurements {
     public static final class Input {
         public final Spot spot;
         public final Map<Source, SpotMethodResult> primary;
+        public final int cageFlies;
         public Input(Spot spot, Map<Source, SpotMethodResult> primary) {
+            this(spot, primary, -1);
+        }
+        public Input(Spot spot, Map<Source, SpotMethodResult> primary, int cageFlies) {
             this.spot = Objects.requireNonNull(spot); this.primary = Collections.unmodifiableMap(new LinkedHashMap<>(primary));
+            this.cageFlies = cageFlies;
+        }
+        public boolean matchesControlPosition(Input other) {
+            plugins.fmp.multitools.experiment.spot.SpotProperties a = spot.getProperties(), b = other.spot.getProperties();
+            return a.getCageID() >= 0 && b.getCageID() >= 0 && a.getCageID() != b.getCageID()
+                    && a.getCageRow() >= 0 && a.getCageRow() == b.getCageRow()
+                    && a.getCageColumn() >= 0 && a.getCageColumn() == b.getCageColumn()
+                    && Objects.equals(a.getStimulus(), b.getStimulus())
+                    && Objects.equals(a.getConcentration(), b.getConcentration());
         }
     }
     public static final class Fraction {
