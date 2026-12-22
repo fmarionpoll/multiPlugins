@@ -13,6 +13,7 @@ import javax.imageio.ImageReadParam;
 import javax.imageio.stream.ImageInputStream;
 import icy.image.IcyBufferedImage;
 import plugins.fmp.multitools.experiment.Experiment;
+import plugins.fmp.multitools.experiment.timebase.FrameTimeScale;
 import plugins.fmp.multitools.experiment.cage.Cage;
 import plugins.fmp.multitools.experiment.spot.Spot;
 import plugins.fmp.multitools.experiment.spots.*;
@@ -74,6 +75,89 @@ public final class SpotSecondaryInputLoader {
                 throw new IOException("Kymograph changed since calculation: " + path.getFileName());
             }
             return image;
+        }
+    }
+
+    public static final class SamplingMismatch extends IOException {
+        private static final long serialVersionUID = 1L;
+        private SamplingMismatch(String message) { super(message); }
+    }
+
+    // Older builds sometimes kept the previous bin name even when writing one column per camera frame.
+    public static Path matchingBin(Path results, Collection<Source> sources) throws IOException {
+        if (sources.stream().noneMatch(s -> s.method.isKymographDerived())) return null;
+        FrameTimeScale camera = FrameTimeScale.load(results.toString());
+        if (camera == null || camera.isEmpty())
+            throw new SamplingMismatch("Cannot verify camera sampling. Missing or invalid " + results.resolve(FrameTimeScale.FILENAME));
+        long interval = camera.medianDeltaMs();
+        Path best = null;
+        long bestDistance = Long.MAX_VALUE;
+        List<String> problems = new ArrayList<>();
+        try (DirectoryStream<Path> bins = Files.newDirectoryStream(results, "bin_*")) {
+            for (Path bin : bins) {
+                if (!Files.isDirectory(bin)) continue;
+                String name = bin.getFileName().toString();
+                try {
+                    double[] times = columnTimes(bin, camera.size());
+                    for (int i = 0; i < times.length; i++) {
+                        if (times[i] != camera.getRelativeMs(i) / 1000.0)
+                            throw new IOException("Column " + i + " is at " + times[i] + " s, expected "
+                                    + camera.getRelativeMs(i) / 1000.0 + " s.");
+                    }
+                    if (sources.contains(KYMO)) {
+                        if (!Files.isRegularFile(bin.resolve(CageKymographStripLayoutCsv.FILENAME)))
+                            throw new IOException("Missing " + CageKymographStripLayoutCsv.FILENAME);
+                        try (java.util.stream.Stream<Path> files = Files.list(bin)) {
+                            if (files.noneMatch(p -> p.getFileName().toString().matches("kymocage_.*\\.tiff?")))
+                                throw new IOException("No cage kymographs");
+                        }
+                    }
+                    if (sources.stream().anyMatch(s -> s.method.isKymographDerived() && !s.equals(KYMO)
+                            && !Files.isRegularFile(bin.resolve(s.method.fileName()))))
+                        throw new IOException("Missing vertical line measurements");
+                } catch (IOException failure) {
+                    problems.add(name + " - " + failure.getMessage().split("\\R", 2)[0]);
+                    continue;
+                }
+                long distance = Long.MAX_VALUE;
+                try {
+                    distance = Math.abs(Integer.parseInt(name.substring(4)) * 1000L - interval);
+                } catch (NumberFormatException ignored) {
+                    // A nonnumeric suffix cannot help break a tie between identical clocks.
+                }
+                if (best == null || distance < bestDistance || (distance == bestDistance && bin.compareTo(best) < 0)) {
+                    best = bin;
+                    bestDistance = distance;
+                }
+            }
+        }
+        if (best == null) throw new SamplingMismatch("No kymograph bin matches the original camera sampling ("
+                + camera.size() + " frames).\n" + results + "\n" + String.join("\n", problems)
+                + "\nRun Build kymographs with one column per camera frame and no subsampling.");
+        return best;
+    }
+
+    // Older vertical measurements may still have a nominal time grid even after rebuilding the TIFFs.
+    public static void verifySampling(Path results, List<Source> sources, Loaded loaded) throws SamplingMismatch {
+        if (sources.stream().noneMatch(s -> s.method.isKymographDerived())) return;
+        FrameTimeScale camera = FrameTimeScale.load(results.toString());
+        if (camera == null || camera.isEmpty()) throw new SamplingMismatch("Cannot verify " + results.resolve(FrameTimeScale.FILENAME));
+        for (Source source : sources) {
+            if (!source.method.isKymographDerived()) continue;
+            boolean present = false;
+            for (Input input : loaded.inputs) {
+                SpotMethodResult data = input.primary.get(source);
+                if (data == null) continue;
+                present = true;
+                double[] times = data.getTimesSeconds();
+                if (times.length != camera.size())
+                    throw new SamplingMismatch(source + " has " + times.length + " samples for " + camera.size() + " camera frames.");
+                for (int i = 0; i < times.length; i++) {
+                    if (Math.abs(times[i] - camera.getRelativeMs(i) / 1000.0) > 0.0005 || !Double.isFinite(times[i]))
+                        throw new SamplingMismatch(source + " differs from the camera at frame " + i + ". Recompute the measurements.");
+                }
+            }
+            if (!present) throw new SamplingMismatch("No usable measurements matching camera sampling for " + source);
         }
     }
 
@@ -151,18 +235,40 @@ public final class SpotSecondaryInputLoader {
         Map<String, String> parameters = new LinkedHashMap<>(r.getParameters()); if (metadata != null) parameters.putAll(metadata);
         return new SpotMethodResult(r.getMethod(), r.getTimesSeconds(), r.getFlyEvidence(), r.getFlyEvidenceUnit(), parameters, r.getQuantities().values());
     }
-    private static double[] columnTimes(Path bin, int width) throws IOException {
+    static double[] columnTimes(Path bin, int width) throws IOException {
         // Never silently substitute a nominal minute grid for the recorded source-camera clock.
-        List<String> lines = Files.readAllLines(bin.resolve(CageKymographTimeline.FILENAME));
-        if (lines.size() != width + 1 || !lines.get(0).equals("column;elapsed_ms")) throw new IOException("Kymograph column clock does not match image width");
+        Path file = bin.resolve(CageKymographTimeline.FILENAME);
+        List<String> lines;
+        try {
+            lines = Files.readAllLines(file);
+        } catch (NoSuchFileException e) {
+            throw new IOException(timestampError(file, "Missing kymograph column timestamps."), e);
+        } catch (IOException e) {
+            throw new IOException("Cannot read kymograph column timestamps.\n" + file + "\n" + e.getMessage(), e);
+        }
+        if (lines.isEmpty() || !lines.get(0).equals("column;elapsed_ms"))
+            throw new IOException(timestampError(file, "Invalid kymograph timestamp header."));
+        if (lines.size() != width + 1)
+            throw new IOException(timestampError(file, "Expected " + width + " kymograph timestamps but found " + (lines.size() - 1) + "."));
         double[] times = new double[width];
         for (int i = 0; i < width; i++) {
             String[] fields = lines.get(i + 1).split(";");
-            if (fields.length != 2 || Integer.parseInt(fields[0]) != i) throw new IOException("Invalid kymograph column clock");
-            times[i] = Long.parseLong(fields[1]) / 1000.0;
-            if (times[i] < 0 || i > 0 && times[i] <= times[i - 1]) throw new IOException("Kymograph clock is not increasing");
+            try {
+                if (fields.length != 2 || Integer.parseInt(fields[0]) != i)
+                    throw new IOException(timestampError(file, "Invalid kymograph column index on line " + (i + 2) + "."));
+                times[i] = Long.parseLong(fields[1]) / 1000.0;
+            } catch (NumberFormatException e) {
+                throw new IOException(timestampError(file, "Invalid number on line " + (i + 2) + "."), e);
+            }
+            if (times[i] < 0 || i > 0 && times[i] <= times[i - 1])
+                throw new IOException(timestampError(file, "Kymograph timestamps must be nonnegative and strictly increasing. Check line " + (i + 2) + "."));
         }
         return times;
+    }
+    private static String timestampError(Path file, String reason) {
+        return reason + "\n" + file.toAbsolutePath()
+                + "\n\nRun Build kymographs for this experiment and bin, then calculate again."
+                + "\nTo use the image filter alone, select only Image filter - filtered signal in both lists.";
     }
     private static String sha256(Path path) throws IOException {
         try {

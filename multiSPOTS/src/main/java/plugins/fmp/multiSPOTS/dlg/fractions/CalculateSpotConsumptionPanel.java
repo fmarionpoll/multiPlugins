@@ -34,6 +34,7 @@ import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -112,6 +113,9 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	final JComboBox<String> reviewFilter = new JComboBox<>(
 			new String[] { "Required", "Optional", "All spots", "Manual plateaus", "Reviewed spots", "Partial proposals" });
 	final JButton calculate = new JButton("1. Calculate");
+	private final JButton batch = new JButton("Calculate and save ALL series (current to last)");
+	private final JButton stopBatch = new JButton("Stop after current experiment");
+	private volatile boolean stopRequested;
 	final JButton inspect = new JButton("2. Review selected");
 	final JButton save = new JButton("3. Save");
 
@@ -252,6 +256,11 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		topPanel.add(sourceListsPanel);
 		topPanel.add(thresholdPanel);
 		topPanel.add(workflowPanel);
+		JPanel batchPanel = new JPanel(flowLayout);
+		batchPanel.add(batch);
+		batchPanel.add(stopBatch);
+		stopBatch.setVisible(false);
+		topPanel.add(batchPanel);
 		topPanel.add(statusPanel);
 		add(topPanel, BorderLayout.NORTH);
 
@@ -328,6 +337,11 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		preview.addActionListener(e -> previewWorkload());
 		proposePartial.addActionListener(e -> previewPartialProposals());
 		calculate.addActionListener(e -> calculateNow());
+		batch.addActionListener(e -> calculateSeries());
+		stopBatch.addActionListener(e -> {
+			stopRequested = true;
+			stopBatch.setEnabled(false);
+		});
 		inspect.addActionListener(e -> showEvidence());
 		save.addActionListener(e -> saveNow(null));
 		aggregates.addActionListener(e -> showAggregates());
@@ -487,7 +501,6 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			return;
 		}
 		Path results = Paths.get(directory);
-		Path bin = selectedBin(selected, results);
 		List<Source> displayed = evidenceInputs.getSelectedValuesList();
 		savedReviewStatus.setText("Loading saved consumption...");
 		savedAnalysisLookup = new SwingWorker<Runnable, Void>() {
@@ -502,15 +515,18 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				Set<Source> requested = new LinkedHashSet<>(saved.descriptor.sources);
 				requested.addAll(displayed);
 				SpotSecondaryInputLoader.Loaded input;
+				Path bin;
 				String warning;
 				try {
+					bin = calculationBin(results, saved.descriptor.sources, requested);
 					input = SpotSecondaryInputLoader.load(selected, results, bin, new ArrayList<>(requested));
+					SpotSecondaryInputLoader.verifySampling(results, saved.descriptor.sources, input);
 					String fingerprint = SpotSecondaryCalculator.fingerprint(input.inputs, saved.descriptor.sources,
 							saved.descriptor.settings);
 					warning = saved.descriptor.inputFingerprint.equals(fingerprint) ? null
 							: "Primary inputs or calculation rules changed. Click 1. Calculate before editing.";
 				} catch (Exception failure) {
-					return () -> installSavedAnalysis(selected, results, bin, saved, null,
+					return () -> installSavedAnalysis(selected, results, null, saved, null,
 							"Could not load primary evidence. " + failure.getMessage());
 				}
 				return () -> installSavedAnalysis(selected, results, bin, saved, input, warning);
@@ -668,6 +684,79 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		refreshActions();
 	}
 
+	private Settings currentSettings() throws java.text.ParseException {
+		intactPercent.commitEdit();
+		emptyPercent.commitEdit();
+		confirmations.commitEdit();
+		return new Settings(((Number) intactPercent.getValue()).doubleValue() / 100,
+				((Number) emptyPercent.getValue()).doubleValue() / 100,
+				((Number) confirmations.getValue()).intValue());
+	}
+
+	private void calculateSeries() {
+		if (busy || savedAnalysisLookup != null || parent == null) return;
+		if (reviewDirty || hasPendingManualIntervals()) {
+			JOptionPane.showMessageDialog(this, "Save your review edits before starting the batch.");
+			return;
+		}
+		try {
+			Settings settings = currentSettings();
+			List<Source> sources = new ArrayList<>(calculationInputs.getSelectedValuesList());
+			if (sources.isEmpty()) throw new IllegalArgumentException("Select at least one calculation input");
+			int first = parent.expListComboLazy.getSelectedIndex();
+			if (first < 0) throw new IllegalArgumentException("Open an experiment first");
+			List<Path> directories = new ArrayList<>();
+			for (int i = first; i < parent.expListComboLazy.getItemCount(); i++) {
+				Experiment exp = parent.expListComboLazy.getItemAtNoLoad(i);
+				String directory = exp == null ? null : exp.getResultsDirectory();
+				directories.add(directory == null || directory.trim().isEmpty() ? null : Paths.get(directory));
+			}
+			Path current = directories.get(0);
+			if (current == null) throw new IllegalArgumentException("No results directory for the selected experiment");
+			JCheckBox replace = new JCheckBox("Recalculate and replace existing results, retaining saved reviews and calibrations");
+			String message = "Calculate and save " + directories.size() + " experiments starting at #" + (first + 1)
+					+ "?\nInputs: " + sources + "\nIntact " + intactPercent.getValue() + "%, empty "
+					+ emptyPercent.getValue() + "%, confirmations " + settings.confirmations
+					+ (sources.stream().anyMatch(s -> s.method.isKymographDerived())
+							? "\nOnly bins matching every camera timestamp will be used. Experiments without a match will be skipped." : "")
+					+ "\nSpots requiring review will be saved and flagged. Changed evidence may require reconfirmation."
+					+ "\nExisting results will be skipped unless you choose to replace them.";
+			Object[] options = { message, replace };
+			if (JOptionPane.showConfirmDialog(this, options, "Calculate and save series",
+					JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+			boolean overwrite = replace.isSelected();
+			stopRequested = false;
+			stopBatch.setVisible(true);
+			stopBatch.setEnabled(true);
+			task("Starting batch...", () -> {
+				SpotConsumptionBatch.Report report = SpotConsumptionBatch.run(directories, sources, settings,
+						overwrite, () -> stopRequested, progress -> SwingUtilities.invokeLater(() -> summary.setText(progress)));
+				return () -> {
+					stopBatch.setVisible(false);
+					Experiment selected = selectedExperiment();
+					if (report.firstSaved && selected != null && selected.getResultsDirectory() != null
+							&& current.equals(Paths.get(selected.getResultsDirectory()))
+							&& !reviewDirty && !hasPendingManualIntervals()) {
+						clearState("Loading batch results...");
+						loadSavedAnalysis(selected);
+					} else summary.setText(report.summary());
+					JTextArea details = new JTextArea(report.details.toString(), 16, 76);
+					details.setEditable(false);
+					details.setLineWrap(true);
+					details.setWrapStyleWord(true);
+					details.setCaretPosition(0);
+					JOptionPane.showMessageDialog(this, new Object[] { report.summary(), new JScrollPane(details) },
+							"Spot consumption batch", report.failed == 0 ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE);
+				};
+			}, failure -> {
+				stopBatch.setVisible(false);
+				showCalculationFailure(failure);
+			});
+		} catch (Exception failure) {
+			showCalculationFailure(failure);
+		}
+	}
+
 	private void calculateNow() {
 		calculateNow(null);
 	}
@@ -685,11 +774,9 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				"Recalculate", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
 			return;
 		}
-		Consumer<Throwable> failed = keepWorkingConfirmed ? this::showSaveFailure : this::error;
+		Consumer<Throwable> failed = keepWorkingConfirmed ? this::showSaveFailure : this::showCalculationFailure;
 		try {
-			intactPercent.commitEdit();
-			emptyPercent.commitEdit();
-			confirmations.commitEdit();
+			Settings settings = currentSettings();
 			Experiment exp = parent.expListComboLazy.getSelectedItem();
 			if (exp == null || exp.getResultsDirectory() == null) {
 				throw new IllegalArgumentException("Open an experiment first");
@@ -698,14 +785,10 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			if (selected.isEmpty()) {
 				throw new IllegalArgumentException("Select at least one calculation input");
 			}
-			Settings settings = new Settings(((Number) intactPercent.getValue()).doubleValue() / 100,
-					((Number) emptyPercent.getValue()).doubleValue() / 100,
-					((Number) confirmations.getValue()).intValue());
 			Path results = Paths.get(exp.getResultsDirectory());
 			if (keepWorkingConfirmed && !Objects.equals(resultsDirectory, results)) {
 				throw new IllegalStateException("Select the original experiment before saving these review decisions.");
 			}
-			Path bin = selectedBin(exp, results);
 			Set<Source> requested = new LinkedHashSet<>(selected);
 			requested.addAll(evidenceInputs.getSelectedValuesList());
 			Map<String, Decision> working = new LinkedHashMap<>(decisions);
@@ -713,8 +796,10 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			Map<String, Map<Source, Calibration>> workingCalibrations = new LinkedHashMap<>();
 			calibrations.forEach((spot, levels) -> workingCalibrations.put(spot, new LinkedHashMap<>(levels)));
 			task("Calculating from primary evidence...", () -> {
+				Path bin = calculationBin(results, selected, requested);
 				SpotSecondaryInputLoader.Loaded input = SpotSecondaryInputLoader.load(exp, results, bin,
 						new ArrayList<>(requested));
+				SpotSecondaryInputLoader.verifySampling(results, selected, input);
 				Result saved = reuseWorking ? null : SpotSecondaryStore.read(results);
 				String onDiskFingerprint = reuseWorking ? savedInputFingerprint
 						: saved == null ? null : saved.descriptor.inputFingerprint;
@@ -724,17 +809,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 					history = saved.decisionHistory;
 					saved.calibrations.forEach((spot, levels) -> workingCalibrations.put(spot, new LinkedHashMap<>(levels)));
 				}
-				Set<String> availableSpots = new LinkedHashSet<>();
-				for (Input spotInput : input.inputs) {
-					availableSpots.add(spotInput.spot.getName());
-					Map<Source, Calibration> levels = workingCalibrations.computeIfAbsent(spotInput.spot.getName(),
-							key -> new LinkedHashMap<>());
-					spotInput.primary.forEach((source, data) -> {
-						double hmax = SpotSecondaryCalculator.initialReference(source, data);
-						if (Double.isFinite(hmax) && hmax > 0) levels.putIfAbsent(source, new Calibration(0, hmax));
-					});
-				}
-				workingCalibrations.keySet().retainAll(availableSpots);
+				SpotConsumptionBatch.initializeCalibrations(input.inputs, workingCalibrations);
 				Prepared calculation = SpotSecondaryCalculator.prepare(input.inputs, selected, settings);
 				Result calculated = calculation.result(working, history);
 				return () -> {
@@ -778,16 +853,16 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		}
 	}
 
-	private Path selectedBin(Experiment exp, Path results) {
-		String bin = parent.expListComboLazy.expListBinSubDirectory;
-		if (bin == null || bin.isEmpty()) {
-			bin = exp.getKymosBinFullDirectory();
-		}
-		if (bin == null || bin.isEmpty()) {
+	private static Path calculationBin(Path results, List<Source> selected, Set<Source> requested) throws java.io.IOException {
+		if (selected.stream().anyMatch(s -> s.method.isKymographDerived()))
+			return SpotSecondaryInputLoader.matchingBin(results, selected);
+		try {
+			return SpotSecondaryInputLoader.matchingBin(results, requested);
+		} catch (SpotSecondaryInputLoader.SamplingMismatch missingDisplayEvidence) {
+			// Display-only selections must not prevent an image-only calculation.
+			requested.removeIf(s -> s.method.isKymographDerived());
 			return null;
 		}
-		Path path = Paths.get(bin);
-		return path.isAbsolute() ? path : results.resolve(path);
 	}
 
 	private void previewWorkload() {
@@ -903,7 +978,9 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			tableModel.addRow(new Object[] { fraction.spot, fraction.cage, fraction.review, finalConsumed(fraction), note });
 		}
 		publishBrowsableSpots();
-		summary.setText(result.fractions.size() + " spots | " + required + " required | " + optional + " optional | "
+		summary.setText((binDirectory != null && usedSources.stream().anyMatch(s -> s.method.isKymographDerived())
+				? binDirectory.getFileName() + " | " : "")
+				+ result.fractions.size() + " spots | " + required + " required | " + optional + " optional | "
 				+ (awaitingConfirmation == 0 ? "" : awaitingConfirmation + " prior decisions to confirm | ")
 				+ (partialProposals.isEmpty() ? "" : partialProposals.size() + " partial proposals | ")
 				+ saveStatus() + " | " + result.descriptor.policy
@@ -1456,6 +1533,19 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 				JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION;
 	}
 
+	private void showCalculationFailure(Throwable failure) {
+		String reason = failure.getMessage();
+		if (reason == null || reason.trim().isEmpty()) reason = failure.toString();
+		summary.setText("Calculation failed. " + reason.split("\\R", 2)[0]);
+		JTextArea details = new JTextArea(reason, 9, 55);
+		details.setEditable(false);
+		details.setLineWrap(true);
+		details.setWrapStyleWord(true);
+		details.setCaretPosition(0);
+		JOptionPane.showMessageDialog(this, new JScrollPane(details),
+				"Spot consumption calculation failed", JOptionPane.ERROR_MESSAGE);
+	}
+
 	private void showSaveFailure(Throwable failure) {
 		showSaveFailure(failure.getMessage() == null ? failure.toString() : failure.getMessage());
 	}
@@ -1475,8 +1565,9 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			Set<Source> requested = new LinkedHashSet<>(loaded.requestedSources);
 			requested.addAll(displayed);
 			task("Loading display evidence; calculation is unchanged...", () -> {
+				Path bin = SpotSecondaryInputLoader.matchingBin(resultsDirectory, requested);
 				SpotSecondaryInputLoader.Loaded more = SpotSecondaryInputLoader.load(experiment, resultsDirectory,
-						binDirectory, new ArrayList<>(requested));
+						bin, new ArrayList<>(requested));
 				return () -> {
 					setLoadedInputs(more);
 					openEvidenceFrame();
@@ -1820,6 +1911,10 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 
 	private void refreshActions() {
 		calculate.setEnabled(!busy && savedAnalysisLookup == null);
+		batch.setEnabled(calculate.isEnabled());
+		intactPercent.setEnabled(!busy);
+		emptyPercent.setEnabled(!busy);
+		confirmations.setEnabled(!busy);
 		decisionHistory.setEnabled(!busy && result != null);
 		preview.setEnabled(!busy && result != null && reviewInputsCurrent
 				&& usedSources.equals(calculationInputs.getSelectedValuesList()));
