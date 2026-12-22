@@ -8,7 +8,31 @@ Choose a mode and click **Check spot centering...**.
   with the original deposit visible. A late crescent may give a biased center.
 - **Whole recording** reads each valid camera frame once during analysis. The graph shows the
   centroid offset from the existing ellipse in pixels. Positive X is right and
-  positive Y is down. Gaps are rejected observations. T starts at zero.
+  positive Y is down. T starts at zero. The purple trace shows the selected
+  blue area in pixels. Below 40 pixels the centroid disappears but the area
+  remains visible, including zero. A gap in both traces indicates an unreliable
+  image (dark obstruction, clipped deposit or unavailable search window).
+  A zero means no matching blue pixels were detected. It does not by itself
+  establish consumption.
+
+## Which pixels contribute
+
+The search square extends beyond the ellipse to find miscentered deposits.
+The detector groups horizontally, vertically and diagonally touching blue
+pixels. Initially it chooses the group with the most pixels inside the ellipse,
+including the group's extension outside. Groups with fewer than ten pixels
+inside must have at least half their area inside. Only the selected pixels
+contribute to the centroid, ROI and strip scores and search-border check.
+More than three selected pixels on the search border invalidate the frame.
+
+After T = 60 the tracker looks for a stable footprint using up to the last
+seven accepted observations. It requires at least four observations and
+at least 20 pixels present in a strict majority. Until that succeeds it
+continues using the ellipse. Once established, the footprint stays fixed.
+Fragments with at least half their area in the footprint count in full.
+For other groups only pixels overlapping the footprint count. This limits
+the effect of new flecks but cannot separate material deposited directly
+on the original spot. Late camera movement can also reduce the measured area.
 
 Each spot opens at the analyzed image or, for a whole recording, the usable
 image with the lowest base ellipse coverage or strip score. Use the horizontal
@@ -23,7 +47,7 @@ shift and checked spots unchanged.
 The table shows the fifth percentile followed by the minimum in parentheses,
 before and after correction. The two minima can come from different images.
 The percentile uses the sorted sample at zero-based index floor(N/20).
-ROI is the fraction of detected
+ROI is the fraction of selected
 blue pixels inside the ellipse. Strip compares the seven-pixel vertical band
 with the strongest seven adjacent columns in the search window. This preview
 assumes a kymograph disk radius of three pixels.

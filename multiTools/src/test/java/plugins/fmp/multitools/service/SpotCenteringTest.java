@@ -59,6 +59,54 @@ public class SpotCenteringTest {
         assertTrue(t.result().canApply);
     }
 
+    @Test public void clippedNeighbourDoesNotChangeScoresOrRejectTheDeposit() {
+        SpotCentering clean = track(), noisy = track();
+        int[] image = disk(3, 6);
+        clean.observe(0, SIDE, SIDE, image);
+        for (int y = 35; y < 45; y++) Arrays.fill(image, y * SIDE + 20, y * SIDE + 28, BLUE);
+        noisy.observe(0, SIDE, SIDE, image);
+        assertEquals(1, noisy.result().usable);
+        assertEquals(3, noisy.offsets(true)[0], 0);
+        assertEquals(clean.result().coverage, noisy.result().coverage, 0);
+        assertEquals(clean.result().strip, noisy.result().strip, 0);
+        assertArrayEquals(clean.areas(), noisy.areas(), 0);
+    }
+
+    @Test public void areaSeparatesSmallRemnantsAbsenceAndObstruction() {
+        SpotCentering t = track();
+        t.observe(0, SIDE, SIDE, disk(0, 3));
+        t.observe(1, SIDE, SIDE, disk(0, 0));
+        t.observe(2, SIDE, SIDE, new int[SIDE * SIDE]);
+        assertArrayEquals(new double[] { 32, 0, Double.NaN }, t.areas(), 0);
+        assertEquals(0, t.result().usable);
+    }
+
+    @Test public void displacedFlecksCannotRestoreACentroidAfterLoss() {
+        SpotCentering t = track();
+        for (int i = 0; i <= 60; i++) t.observe(i, SIDE, SIDE, disk(-3, 4));
+        t.observe(61, SIDE, SIDE, disk(0, 0));
+        t.observe(62, SIDE, SIDE, disk(7, 4));
+        t.observe(63, SIDE, SIDE, disk(16, 4));
+        t.observe(64, SIDE, SIDE, disk(1, 5));
+        assertEquals(61, t.result().usable);
+        assertEquals(0, t.areas()[62], 0);
+        assertEquals(0, t.areas()[63], 0);
+        assertTrue(t.areas()[64] > 0 && t.areas()[64] < SpotCentering.MIN_AREA);
+    }
+
+    @Test public void separatedRemnantsInsideTheFootprintStillCountTogether() {
+        SpotCentering t = track();
+        for (int i = 0; i <= 60; i++) t.observe(i, SIDE, SIDE, disk(0, 7));
+        int[] image = disk(0, 0);
+        for (int y = 37; y < 43; y++) {
+            Arrays.fill(image, y * SIDE + 35, y * SIDE + 39, BLUE);
+            Arrays.fill(image, y * SIDE + 41, y * SIDE + 45, BLUE);
+        }
+        t.observe(61, SIDE, SIDE, image);
+        assertEquals(48, t.areas()[61], 0);
+        assertEquals(0, t.offsets(true)[61], 0);
+    }
+
     @Test public void laterMotionCanVetoButCannotRedefineTheInitialCenter() {
         SpotCentering t = track();
         for (int i = 0; i < 20; i++) t.observe(i, SIDE, SIDE, disk(i < 7 ? 6 : -6, 9));

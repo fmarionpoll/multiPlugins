@@ -253,7 +253,7 @@ final class SpotCenteringDialog {
                 view.isCellEditable(row, col)
                         ? checkbox.getTableCellRendererComponent(view, value, selected, focused, row, col)
                         : unavailable.getTableCellRendererComponent(view, "-", selected, focused, row, col));
-        table.setPreferredScrollableViewportSize(new Dimension(960, 200));
+        table.setPreferredScrollableViewportSize(new Dimension(960, 144));
         table.getColumnModel().getColumn(0).setPreferredWidth(48);
         table.getColumnModel().getColumn(1).setPreferredWidth(150);
         table.getColumnModel().getColumn(2).setPreferredWidth(210);
@@ -499,32 +499,45 @@ final class SpotCenteringDialog {
             if (Double.isFinite(x[i]))
                 limit = Math.max(limit, (int) Math.ceil(Math.max(Math.abs(x[i]), Math.abs(y[i]))));
         }
-        BufferedImage plot = new BufferedImage(740, 112, BufferedImage.TYPE_INT_RGB);
+        double[] area = track.areas();
+        int peak = 1;
+        for (double value : area) if (Double.isFinite(value)) peak = Math.max(peak, (int) value);
+        BufferedImage plot = new BufferedImage(740, 168, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = plot.createGraphics();
         try {
             g.setColor(Color.WHITE);
-            g.fillRect(0, 0, 740, 112);
+            g.fillRect(0, 0, 740, 168);
             g.setColor(Color.DARK_GRAY);
-            g.drawString("Centroid relative to ROI (px)     Gaps = no clear deposit", 8, 15);
+            g.drawString("Centroid relative to ROI (px)     Minimum area " + SpotCentering.MIN_AREA + " px", 8, 15);
             g.drawString("+" + limit, 8, 35);
             g.drawString("0", 8, 61);
             g.drawString("-" + limit, 8, 89);
-            g.drawString("T = 0", 36, 106);
-            g.drawString("T = " + (x.length - 1), 650, 106);
+            g.drawString("T = 0", 36, 163);
+            g.drawString("T = " + (x.length - 1), 650, 163);
+            g.drawString(Integer.toString(peak), 4, 115);
+            g.drawString("0", 8, 149);
+            g.drawString("Area gaps = unreliable frame", 500, 101);
             g.setColor(Color.LIGHT_GRAY);
             g.drawLine(36, 57, 724, 57);
+            g.drawLine(36, 145, 724, 145);
             if (shift > 0 && shift < x.length) {
                 int boundary = 36 + (int) Math.round(688.0 * shift / (x.length - 1));
                 g.setColor(new Color(0, 130, 70));
-                g.drawLine(boundary, 24, boundary, 90);
+                g.drawLine(boundary, 24, boundary, 145);
                 g.drawString("Shift T = " + shift, 370, 15);
             }
             int cursor = 36 + (int) Math.round(688.0 * currentT / (x.length - 1));
             g.setColor(Color.GRAY);
-            g.drawLine(cursor, 24, cursor, 90);
-            for (double[] values : new double[][] { x, y }) {
-                g.setColor(values == x ? new Color(0, 94, 151) : new Color(183, 65, 0));
-                g.drawString(values == x ? "X (right)" : "Y (down)", values == x ? 505 : 620, 15);
+            g.drawLine(cursor, 24, cursor, 145);
+            for (double[] values : new double[][] { x, y, area }) {
+                if (values == area) {
+                    g.setColor(new Color(108, 48, 148));
+                    String reading = Double.isFinite(area[currentT]) ? (int) area[currentT] + " pixels" : "unavailable";
+                    g.drawString("Blue deposit area at T = " + currentT + "  (" + reading + ")", 36, 101);
+                } else {
+                    g.setColor(values == x ? new Color(0, 94, 151) : new Color(183, 65, 0));
+                    g.drawString(values == x ? "X (right)" : "Y (down)", values == x ? 505 : 620, 15);
+                }
                 int lastX = -1, lastY = 0;
                 for (int t = 0; t < values.length; t++) {
                     if (!Double.isFinite(values[t])) {
@@ -532,7 +545,8 @@ final class SpotCenteringDialog {
                         continue;
                     }
                     int px = 36 + (int) Math.round(688.0 * t / (values.length - 1));
-                    int py = 57 - (int) Math.round(28 * values[t] / limit);
+                    int py = values == area ? 145 - (int) Math.round(36 * values[t] / peak)
+                            : 57 - (int) Math.round(28 * values[t] / limit);
                     if (lastX >= 0) g.drawLine(lastX, lastY, px, py);
                     else g.fillRect(px, py, 2, 2);
                     lastX = px;

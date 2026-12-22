@@ -10,7 +10,7 @@ import java.util.List;
 /** Measures an elliptical spot without changing the ROI or following a shrinking deposit. */
 public final class SpotCentering {
     private static final int MAX_SHIFT = 8;
-    private static final int MIN_AREA = 40;
+    public static final int MIN_AREA = 40;
     private static final double REQUIRED_COVERAGE = .98;
     private static final double REQUIRED_STRIP = .85;
     private static final int STRIP_RADIUS = 3;
@@ -18,6 +18,9 @@ public final class SpotCentering {
     public final Rectangle2D bounds;
     public final int left, top, size;
     private final List<Sample> samples = new ArrayList<>();
+    private final List<Integer> areas = new ArrayList<>();
+    private final int[] queue;
+    private BitSet footprint;
     private int frames;
     private BufferedImage preview;
     private int previewT;
@@ -75,6 +78,7 @@ public final class SpotCentering {
         bounds = (Rectangle2D) ellipse.clone();
         int radius = (int) Math.ceil(Math.max(bounds.getWidth(), bounds.getHeight()) / 2) + MAX_SHIFT;
         size = 2 * radius + 1;
+        queue = new int[size * size];
         left = (int) Math.floor(bounds.getCenterX()) - radius;
         top = (int) Math.floor(bounds.getCenterY()) - radius;
     }
@@ -82,11 +86,12 @@ public final class SpotCentering {
     /** RGB values are packed as 0xRRGGBB. Retain one thumbnail and compact masks only. */
     public void observe(int t, int width, int height, int[] rgb) {
         frames++;
+        areas.add(null);
         if (left < 0 || top < 0 || left + size > width || top + size > height) return;
         Sample sample = new Sample();
         sample.frame = frames - 1;
-        int dark = 0, border = 0, count = 0;
-        int[] columns = new int[size];
+        int dark = 0;
+        BitSet candidates = new BitSet();
         for (int y = 0; y < size; y++) {
             for (int x = 0; x < size; x++) {
                 int pixel = rgb[(top + y) * width + left + x];
@@ -95,17 +100,26 @@ public final class SpotCentering {
                 double dy = top + y + .5 - bounds.getCenterY();
                 if (b < 50 && inside(dx, dy)) dark++;
                 if (r + g + b < 90 || g + b - 2 * r <= 30) continue;
-                if (x == 0 || y == 0 || x == size - 1 || y == size - 1) border++;
-                columns[x]++;
-                sample.blue.set(y * size + x);
-                sample.dx += dx;
-                sample.dy += dy;
-                count++;
+                candidates.set(y * size + x);
             }
         }
         if (preview == null) capture(t, rgb, width);
-        if (count < MIN_AREA || border > 3 || dark > .08 * Math.PI * bounds.getWidth() * bounds.getHeight() / 4)
-            return;
+        if (dark > .08 * Math.PI * bounds.getWidth() * bounds.getHeight() / 4) return;
+        // Allow shared camera motion to settle before locking the spatial reference.
+        if (sample.frame > MOTION_LIMIT && footprint == null) lockFootprint();
+        selectDeposit(candidates, sample.blue);
+        int count = sample.blue.cardinality(), border = 0;
+        int[] columns = new int[size];
+        for (int p = sample.blue.nextSetBit(0); p >= 0; p = sample.blue.nextSetBit(p + 1)) {
+            int x = p % size, y = p / size;
+            if (x == 0 || y == 0 || x == size - 1 || y == size - 1) border++;
+            columns[x]++;
+            sample.dx += left + x + .5 - bounds.getCenterX();
+            sample.dy += top + y + .5 - bounds.getCenterY();
+        }
+        if (border > 3) return;
+        areas.set(sample.frame, count);
+        if (count < MIN_AREA) return;
         sample.dx /= count;
         sample.dy /= count;
         int sum = 0;
@@ -120,6 +134,65 @@ public final class SpotCentering {
             worstQuality = quality;
             capture(t, rgb, width);
         }
+    }
+
+    private static final int MOTION_LIMIT = 60;
+
+    private void lockFootprint() {
+        if (samples.size() < 4) return;
+        int n = Math.min(7, samples.size());
+        int[] votes = new int[size * size];
+        for (int i = samples.size() - n; i < samples.size(); i++) {
+            BitSet mask = samples.get(i).blue;
+            for (int p = mask.nextSetBit(0); p >= 0; p = mask.nextSetBit(p + 1)) votes[p]++;
+        }
+        BitSet stable = new BitSet();
+        for (int p = 0; p < votes.length; p++)
+            if (votes[p] > n / 2) stable.set(p);
+        if (stable.cardinality() >= MIN_AREA / 2) footprint = stable;
+    }
+
+    // Flood-fill before checking the search border. A clipped neighbour must not veto the deposit.
+    private void selectDeposit(BitSet pending, BitSet selected) {
+        int best = 0;
+        for (int seed = pending.nextSetBit(0); seed >= 0; seed = pending.nextSetBit(seed + 1)) {
+            queue[0] = seed;
+            pending.clear(seed);
+            int end = 1, overlap = 0;
+            for (int j = 0; j < end; j++) {
+                int p = queue[j], x = p % size, y = p / size;
+                if (footprint == null ? inside(left + x + .5 - bounds.getCenterX(),
+                        top + y + .5 - bounds.getCenterY()) : footprint.get(p)) overlap++;
+                for (int v = Math.max(0, y - 1); v <= Math.min(size - 1, y + 1); v++)
+                    for (int u = Math.max(0, x - 1); u <= Math.min(size - 1, x + 1); u++) {
+                        int neighbour = v * size + u;
+                        if (pending.get(neighbour)) {
+                            pending.clear(neighbour);
+                            queue[end++] = neighbour;
+                        }
+                    }
+            }
+            if (footprint == null) {
+                // Keep the entire best component, including any genuinely off-centre portion.
+                if (overlap <= best || (overlap < MIN_AREA / 4 && 2 * overlap < end)) continue;
+                selected.clear();
+                best = overlap;
+            } else if (2 * overlap < end) {
+                // A displaced fleck may graze the original footprint. Retain only shared pixels.
+                for (int j = 0; j < end; j++)
+                    if (footprint.get(queue[j])) selected.set(queue[j]);
+                continue;
+            }
+            for (int j = 0; j < end; j++) selected.set(queue[j]);
+        }
+    }
+
+    /** Blue area in pixels, including small remnants and clear zeroes. Gaps are unreliable frames. */
+    public double[] areas() {
+        double[] values = new double[frames];
+        for (int i = 0; i < frames; i++)
+            values[i] = areas.get(i) == null ? Double.NaN : areas.get(i);
+        return values;
     }
 
     private void capture(int t, int[] rgb, int width) {
@@ -164,7 +237,7 @@ public final class SpotCentering {
     private static final Motion STILL = new Motion(0, 0, 0, 0);
 
     public static int motionWindowEnd(int frames) {
-        return Math.min(60, frames / 3);
+        return Math.min(MOTION_LIMIT, frames / 3);
     }
 
     // Subtract each deposit's own initial offset before pooling camera motion.
