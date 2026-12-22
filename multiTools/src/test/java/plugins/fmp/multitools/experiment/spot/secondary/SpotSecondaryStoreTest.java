@@ -14,6 +14,22 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryMeasurement
 
 public class SpotSecondaryStoreTest {
     @Rule public TemporaryFolder folder = new TemporaryFolder();
+    @Test public void controlLossIsSavedAsQualityInformationAndZeroFeeding() throws Exception {
+        double[] signal = fill(20, 100);
+        Arrays.fill(signal, 10, 20, 0);
+        Input measured = input("control", filter(signal, new int[20], new double[20]),
+                blue(signal, clock(20, 20), fill(20, 1)));
+        Result result = calculate(new Input(measured.spot, measured.primary, 0));
+        Path directory = folder.getRoot().toPath();
+        SpotSecondaryStore.write(directory, result);
+        Result loaded = SpotSecondaryStore.read(directory);
+        Fraction f = loaded.fractions.get(0);
+        assertEquals(Review.CONTROL_ANOMALY, f.review);
+        assertTrue(f.explanation.contains("Apparent deposit loss"));
+        assertArrayEquals(new double[20], f.consumed, 0);
+        assertEquals(0, loaded.aggregates.get(0).consumed[19], 0);
+        assertEquals(1, calculate(measured).fractions.get(0).consumed[19], 0);
+    }
     @Test public void commonTypesDescriptorsMasksAndDecisionsRoundTripWithoutPrimaryWrites() throws Exception {
         Path directory = folder.getRoot().toPath();
         Path primary = directory.resolve("SpotsPrimaryFilter.csv"), descriptions = directory.resolve("SpotsDescription.csv");

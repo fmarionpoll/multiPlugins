@@ -87,8 +87,7 @@ public final class SpotSecondaryCalculator {
         double[] times = clock.stream().mapToDouble(Double::doubleValue).toArray();
         Map<Source, Map<Double, Double>> drift = commonDrift(curves.values());
         List<Input> controls = new ArrayList<>();
-        for (Input candidate : inputs) if (candidate.cageFlies == 0 && !candidate.spot.isConsumedBeforeRecording()
-                && candidate.spot.getProperties().getConsumptionEvent() == null) controls.add(candidate);
+        for (Input candidate : inputs) if (candidate.isNoFlyControl()) controls.add(candidate);
         Map<String, Fraction> automatic = new LinkedHashMap<>();
         for (Input input : inputs) {
             String spot = input.spot.getName();
@@ -273,6 +272,28 @@ public final class SpotSecondaryCalculator {
         }
         required |= quantityUnknownAtEnd;
         boolean unavailableReference = curves.stream().anyMatch(c -> !(c.reference > 0));
+        if (input.isNoFlyControl()) {
+            // Optical changes are useful QC, but a recorded absence of flies rules out feeding.
+            // Keep the original curves for peer comparisons and apply human decisions afterwards.
+            boolean missing = !everPresent || unavailableReference || curves.size() != descriptor.sources.size();
+            Review quality = firstEmpty >= 0 || missing ? Review.CONTROL_ANOMALY
+                    : contradiction || quantityUnknownAtEnd || novelColor ? Review.OPTIONAL : Review.RESOLVED;
+            String reason = "No-fly control. Automatic consumption is zero from cage occupancy. ";
+            if (firstEmpty >= 0) reason += String.format(Locale.ROOT,
+                    "Apparent deposit loss at %.2f min. Check the recording and cage properties. ", times[firstEmpty] / 60);
+            if (missing) reason += "Missing measurement or unusable intact reference. ";
+            if (contradiction) reason += "Conflicting optical measurements. ";
+            if (quantityUnknownAtEnd) reason += "Final deposit level uncertain. ";
+            if (novelColor) reason += "New color outside the original footprint. ";
+            Arrays.fill(values, 0);
+            Arrays.fill(lower, 0);
+            Arrays.fill(upper, 0);
+            Arrays.fill(flags, INFERRED);
+            Arrays.fill(masks, 0L);
+            return new Fraction(input.spot.getName(), input.spot.getProperties().getCageID(),
+                    input.spot.getProperties().getStimulus(), input.spot.getProperties().getConcentration(),
+                    descriptor.id, quality, false, reason + references, times, values, lower, upper, flags, masks);
+        }
         Review review = required ? Review.REQUIRED : inferred || novelColor || unavailableReference ? Review.OPTIONAL : Review.RESOLVED;
         String explanation = !everPresent ? "No usable intact reference: inspect initial masking, failed deposit or prior consumption. "
                 : contradiction ? "Clear primary evidence disagrees, or color reappears after confirmed loss; inspect masking or new material. "

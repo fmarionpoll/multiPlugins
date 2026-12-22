@@ -6,6 +6,7 @@ public final class SpotSecondaryPolicy {
     public static String description() {
         return "Policy: " + SpotSecondaryMeasurements.POLICY + "\n\n"
                 + "1. Inputs are primary measurements on their own recorded clocks. Calculation inputs and displayed evidence are independent selections.\n"
+                + "A cage recorded with zero flies has zero automatic feeding throughout the recording. Its signals still inform the comparison with other cages. Conflicting readings are optional. Apparent losses and missing or unusable measurements appear under Control anomalies without requiring a feeding decision. Unknown fly counts use the normal calculation. Explicit observations and review decisions retain their usual handling.\n"
                 + "2. The first iteration detects intact and empty states. It does not claim calibrated partial consumption.\n"
                 + "3. Each input has its own early positive reference. Clear empty beginnings require review, never a later invented deposit reference.\n"
                 + "4. For blue/cyan kymographs, an initial spatial footprint separates blue material from dark insect rows. Ring-shaped footprints are allowed.\n"

@@ -105,13 +105,14 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 	private static final int MANUAL_PLATEAUS_FILTER = 3;
 	private static final int REVIEWED_SPOTS_FILTER = 4;
 	private static final int PARTIAL_PROPOSALS_FILTER = 5;
+	private static final int CONTROL_ANOMALIES_FILTER = 6;
 
 	private static final String TIP_REASON = "Optional: add the basis for your review decision.";
 
 	final JList<Source> calculationInputs = new JList<>(catalog());
 	final JList<Source> evidenceInputs = new JList<>(catalog());
 	final JComboBox<String> reviewFilter = new JComboBox<>(
-			new String[] { "Required", "Optional", "All spots", "Manual plateaus", "Reviewed spots", "Partial proposals" });
+			new String[] { "Required", "Optional", "All spots", "Manual plateaus", "Reviewed spots", "Partial proposals", "Control anomalies" });
 	final JButton calculate = new JButton("1. Calculate");
 	private final JButton batch = new JButton("Calculate and save ALL series (current to last)");
 	private final JButton stopBatch = new JButton("Stop after current experiment");
@@ -973,6 +974,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		}
 		int required = 0;
 		int optional = 0;
+		int anomalies = 0;
 		int awaitingConfirmation = 0;
 		for (Fraction fraction : result.fractions) {
 			if (fraction.review == Review.REQUIRED) {
@@ -981,6 +983,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			if (fraction.review == Review.OPTIONAL) {
 				optional++;
 			}
+			if (fraction.review == Review.CONTROL_ANOMALY) anomalies++;
 			if (awaitsConfirmation(decisions.get(fraction.spot))) {
 				awaitingConfirmation++;
 			}
@@ -995,6 +998,7 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 		summary.setText((binDirectory != null && usedSources.stream().anyMatch(s -> s.method.isKymographDerived())
 				? binDirectory.getFileName() + " | " : "")
 				+ result.fractions.size() + " spots | " + required + " required | " + optional + " optional | "
+				+ (anomalies == 0 ? "" : anomalies + " control anomalies | ")
 				+ (awaitingConfirmation == 0 ? "" : awaitingConfirmation + " prior decisions to confirm | ")
 				+ (partialProposals.isEmpty() ? "" : partialProposals.size() + " partial proposals | ")
 				+ saveStatus() + " | " + result.descriptor.policy
@@ -1039,6 +1043,8 @@ public final class CalculateSpotConsumptionPanel extends JPanel implements Seque
 			return fraction.review == Review.REQUIRED;
 		case OPTIONAL_FILTER:
 			return fraction.review == Review.OPTIONAL;
+		case CONTROL_ANOMALIES_FILTER:
+			return fraction.review == Review.CONTROL_ANOMALY;
 		case MANUAL_PLATEAUS_FILTER:
 			Decision decision = decisions.get(fraction.spot);
 			return decision != null && decision.kind == DecisionKind.MANUAL_PLATEAU;

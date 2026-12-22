@@ -8,11 +8,11 @@ import plugins.fmp.multitools.experiment.spot.measurement.*;
 /** One common secondary representation, independent of the number or identity of primary inputs. */
 public final class SpotSecondaryMeasurements {
     private SpotSecondaryMeasurements() { }
-    public static final String POLICY = "deposit-state-v4";
+    public static final String POLICY = "deposit-state-v5";
     public static final int OBSERVED = 1, INFERRED = 2, USER = 4, UNKNOWN = 8, CONFLICT = 16, PARTIAL_VISIBILITY = 32;
     /** A point estimate added to a gap in the reviewed fraction. */
     public static final int INTERPOLATED = 64;
-    public enum Review { REQUIRED, OPTIONAL, RESOLVED }
+    public enum Review { REQUIRED, OPTIONAL, RESOLVED, CONTROL_ANOMALY }
     public enum DecisionKind { ACCEPT, INTACT, CONSUMED_FROM, EXCLUDE, KEEP_UNKNOWN, MANUAL_PLATEAU, MANUAL_INTERVALS }
 
     public static final class Source {
@@ -134,6 +134,10 @@ public final class SpotSecondaryMeasurements {
         public Input(Spot spot, Map<Source, SpotMethodResult> primary, int cageFlies) {
             this.spot = Objects.requireNonNull(spot); this.primary = Collections.unmodifiableMap(new LinkedHashMap<>(primary));
             this.cageFlies = cageFlies;
+        }
+        public boolean isNoFlyControl() {
+            return cageFlies == 0 && spot.getProperties().getCageID() >= 0
+                    && !spot.isConsumedBeforeRecording() && spot.getProperties().getConsumptionEvent() == null;
         }
         public boolean matchesControlPosition(Input other) {
             plugins.fmp.multitools.experiment.spot.SpotProperties a = spot.getProperties(), b = other.spot.getProperties();

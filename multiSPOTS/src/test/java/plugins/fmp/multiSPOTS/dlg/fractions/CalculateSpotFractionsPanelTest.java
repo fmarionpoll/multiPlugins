@@ -52,6 +52,27 @@ public class CalculateSpotFractionsPanelTest {
         assertTrue(Double.isNaN(fraction.consumed[1]));
     }
 
+    @Test public void savedControlAnomaliesHaveTheirOwnNonblockingFilter() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            CalculateSpotConsumptionPanel panel = new CalculateSpotConsumptionPanel();
+            Descriptor descriptor = new Descriptor("saved", "policy", "inputs",
+                    Collections.singletonList(SpotSecondaryInputLoader.FILTER), Settings.defaults());
+            Fraction control = new Fraction("Control", 1, "Food", "", descriptor.id, Review.CONTROL_ANOMALY,
+                    false, "No-fly control", new double[] {0, 60}, new double[2], new double[2], new double[2],
+                    new int[] {2, 2}, new long[2]);
+            Result saved = new Result(descriptor, Collections.singletonList(control), Collections.emptyMap());
+            panel.installSavedAnalysis(new Experiment(), Paths.get("results"), null, saved,
+                    null, "Primary evidence unavailable");
+            JTable rows = descendants(panel, JTable.class).get(0);
+            panel.reviewFilter.setSelectedItem("Required");
+            assertEquals(0, rows.getRowCount());
+            panel.reviewFilter.setSelectedItem("Control anomalies");
+            assertEquals(1, rows.getRowCount());
+            assertEquals("Control", rows.getValueAt(0, 0));
+            assertEquals(0, ((Number) rows.getValueAt(0, 3)).doubleValue(), 0);
+        });
+    }
+
     @Test public void openingSavedAnalysisShowsResolvedSpotsAndRestoresItsRecipe() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             CalculateSpotConsumptionPanel panel = new CalculateSpotConsumptionPanel();

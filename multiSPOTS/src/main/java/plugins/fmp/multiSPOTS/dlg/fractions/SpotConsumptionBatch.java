@@ -28,13 +28,14 @@ import plugins.fmp.multitools.experiment.spot.secondary.SpotSecondaryStore;
 final class SpotConsumptionBatch {
 	static final class Report {
 		int saved, skipped, failed, remaining;
-		long required;
+		long required, anomalies;
 		boolean firstSaved;
 		final StringBuilder details = new StringBuilder();
 
 		String summary() {
 			return saved + " saved, " + skipped + " skipped, " + failed + " failed, " + remaining
-					+ " unprocessed. " + required + " saved spots require review.";
+					+ " unprocessed. " + required + " saved spots require review."
+					+ (anomalies == 0 ? "" : " " + anomalies + " control anomalies (informational).");
 		}
 	}
 
@@ -57,11 +58,16 @@ final class SpotConsumptionBatch {
 				Path bin = SpotSecondaryInputLoader.matchingBin(directory, sources);
 				if (bin != null)
 					report.details.append("Bin: ").append(bin.getFileName()).append("\n");
-				long required = calculateAndSave(directory, bin, sources, settings, overwrite);
+				Result result = calculateAndSave(directory, bin, sources, settings, overwrite);
+				long required = result.fractions.stream().filter(f -> f.review == Review.REQUIRED).count();
+				long anomalies = result.fractions.stream().filter(f -> f.review == Review.CONTROL_ANOMALY).count();
 				report.saved++;
 				if (i == 0) report.firstSaved = true;
 				report.required += required;
-				report.details.append("Saved, ").append(required).append(" spots require review\n");
+				report.anomalies += anomalies;
+				report.details.append("Saved, ").append(required).append(" spots require review");
+				if (anomalies > 0) report.details.append(", ").append(anomalies).append(" control anomalies");
+				report.details.append("\n");
 			} catch (SpotSecondaryInputLoader.SamplingMismatch mismatch) {
 				report.skipped++;
 				report.details.append("Skipped: ").append(mismatch.getMessage()).append("\n");
@@ -74,7 +80,7 @@ final class SpotConsumptionBatch {
 		return report;
 	}
 
-	private static long calculateAndSave(Path directory, Path bin, List<Source> sources, Settings settings,
+	private static Result calculateAndSave(Path directory, Path bin, List<Source> sources, Settings settings,
 			boolean overwrite) throws IOException {
 		Experiment exp = new Experiment(directory.toString());
 		if (sources.contains(SpotSecondaryInputLoader.KYMO)
@@ -102,7 +108,7 @@ final class SpotConsumptionBatch {
 			throw new IOException("Spot names changed. Review saved decisions and calibrations before replacing results.");
 		SpotSecondaryStore.write(directory, new Result(result.descriptor, result.fractions, result.decisions,
 				result.decisionHistory, calibrations));
-		return result.fractions.stream().filter(f -> f.review == Review.REQUIRED).count();
+		return result;
 	}
 
 	static void initializeCalibrations(List<Input> inputs, Map<String, Map<Source, Calibration>> calibrations) {

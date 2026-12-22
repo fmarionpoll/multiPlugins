@@ -77,8 +77,36 @@ public class SpotSecondaryCalculatorTest {
         assertTrue((f.flags[13] & SpotSecondaryMeasurements.CONFLICT) != 0);
     }
 
+    @Test public void zeroFliesSeparatesOpticalDisagreementFromFeeding() {
+        Input target = matched(10, 0, 50, 30, false);
+        Result result = calculate(target);
+        Fraction f = result.fractions.get(0);
+        assertEquals(Review.OPTIONAL, f.review);
+        assertTrue(f.explanation.contains("No-fly control"));
+        assertArrayEquals(new double[30], f.consumed, 0);
+        assertArrayEquals(f.consumed, f.lower, 0);
+        assertArrayEquals(f.consumed, f.upper, 0);
+        assertArrayEquals(f.consumed, result.aggregates.get(0).consumed, 0);
+        assertTrue(Arrays.stream(f.flags).allMatch(flag -> flag == SpotSecondaryMeasurements.INFERRED));
+        assertTrue(Arrays.stream(f.sourceMasks).allMatch(mask -> mask == 0));
+        assertEquals(Review.RESOLVED, calculate(matched(10, 0, 100, 30, false)).fractions.get(0).review);
+        for (int flies : new int[] {1, -1})
+            assertEquals(Review.REQUIRED, calculate(new Input(target.spot, target.primary, flies)).fractions.get(0).review);
+    }
+
+    @Test public void controlsRespectExplicitObservationsAndReviewDecisions() {
+        Input target = matched(10, 0, 100, 30, false);
+        Result result = calculate(target);
+        Decision decision = new Decision(DecisionKind.CONSUMED_FROM, 100, "Verified", result.descriptor.inputFingerprint);
+        Result edited = SpotSecondaryCalculator.calculate(Collections.singletonList(target), Arrays.asList(FILTER, KYMO),
+                Settings.defaults(), Collections.singletonMap(target.spot.getName(), decision));
+        assertEquals(1, edited.fractions.get(0).consumed[29], 0);
+        target.spot.getProperties().setConsumedBeforeRecording(true);
+        assertEquals(1, calculate(target).fractions.get(0).consumed[0], 0);
+    }
+
     @Test public void fiveIndependentMatchedControlCagesAreRequiredAndOccupancyChangesFingerprint() {
-        Input[] inputs = withControls(matched(10, 0, 70, 15, false));
+        Input[] inputs = withControls(matched(10, 1, 70, 15, false));
         String original = calculate(inputs).descriptor.inputFingerprint;
         for (int flies : new int[] {1, -1}) {
             inputs[5] = matched(5, flies, 120, 15, false);
