@@ -120,10 +120,17 @@ public final class SpotSecondaryCharts {
         }
         XYSeriesCollection data = new XYSeriesCollection(raw); data.addSeries(valid);
         XYLineAndShapeRenderer renderer = isolatedPointRenderer(data);
-        renderer.setSeriesPaint(0, Color.LIGHT_GRAY); renderer.setSeriesPaint(1, Color.ORANGE.darker());
+        renderer.setSeriesPaint(0, Color.LIGHT_GRAY);
+        renderer.setSeriesPaint(1, new Color(22, 78, 185));
+        renderer.setSeriesStroke(1, new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         renderer.setDefaultToolTipGenerator((d, s, i) -> source.id() + "; " + times[i] + " s; raw " + values[i] + "; flags " + flags[i]);
         XYPlot plot = new XYPlot(data, null, new EvidenceAxis(source.quantity.replace('_', ' ')
                 + "\n(" + q.getUnit().replace('_', ' ') + ")"), renderer);
+        // Draw usable samples on top of the raw trace and leave room for a sustained zero.
+        plot.setSeriesRenderingOrder(SeriesRenderingOrder.FORWARD);
+        NumberAxis signalAxis = (NumberAxis) plot.getRangeAxis();
+        signalAxis.setAutoRangeStickyZero(false);
+        signalAxis.setLowerMargin(.05);
         XYSeries fly = new XYSeries("Insect evidence", false); double[] insect = result.getFlyEvidence();
         for (int i = 0; i < insect.length; i++) fly.add(times[i] / 60, Double.isFinite(insect[i]) ? Double.valueOf(insect[i]) : null);
         XYLineAndShapeRenderer flyRenderer = new XYLineAndShapeRenderer(true, false);

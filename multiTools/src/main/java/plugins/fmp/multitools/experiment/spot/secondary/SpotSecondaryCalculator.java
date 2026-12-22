@@ -126,10 +126,50 @@ public final class SpotSecondaryCalculator {
         return false;
     }
 
+    // Evaluate only after the normal loss detector has fixed the first empty sample.
+    // A masked column may separate clear observations but cannot provide agreement.
+    private static int transitionDisagreement(int[] evidence, long[] intact, long[] empty, long[] masks,
+            int lastIntact, int firstEmpty, int confirmedAt, int confirmations) {
+        if (lastIntact < 0 || firstEmpty < 0 || firstEmpty - lastIntact > 2L * confirmations
+                || confirmedAt - firstEmpty >= 2L * confirmations) return -1;
+        int first = -1, count = 0;
+        long involved = 0;
+        for (int i = lastIntact + 1; i < firstEmpty; i++) {
+            if (evidence[i] != DISAGREEMENT) continue;
+            if (first < 0) first = i;
+            involved |= masks[i];
+            count++;
+        }
+        if (first < 0 || count >= confirmations || firstEmpty - first > confirmations
+                || (intact[lastIntact] & involved) != involved) return -1;
+        for (int i = firstEmpty; i <= confirmedAt; i++)
+            if (evidence[i] == EMPTY && (empty[i] & involved) != involved) return -1;
+        return first;
+    }
+
+    private static String conflictDescription(int t, double[] times, List<Curve> curves, Descriptor descriptor,
+            Map<Source, Map<Double, Double>> drift, long mask, boolean centerEmpty, boolean reappeared) {
+        String intro = reappeared ? "signal returned after confirmed loss"
+                : centerEmpty ? "the center line looked empty, while the full spot still showed deposit signal"
+                : "measurements disagreed";
+        StringJoiner readings = new StringJoiner(", ");
+        for (Curve curve : curves) {
+            if ((mask & (1L << descriptor.sources.indexOf(curve.source))) == 0) continue;
+            int i = Arrays.binarySearch(curve.times, times[t]);
+            double factor = drift.getOrDefault(curve.source, Collections.emptyMap()).getOrDefault(times[t], 1.0);
+            double ratio = curve.raw[i] / curve.reference / factor;
+            String state = ratio >= descriptor.settings.intactRatio ? "intact"
+                    : ratio <= descriptor.settings.emptyRatio ? "empty" : "partial";
+            readings.add(String.format(Locale.ROOT, "%s %.1f%% (%s)", curve.source, ratio * 100, state));
+        }
+        return String.format(Locale.ROOT, "At %.2f min %s. Drift-corrected readings: %s. ", times[t] / 60, intro, readings);
+    }
+
     private static Fraction infer(Input input, List<Curve> curves, Descriptor descriptor, double[] times,
             Map<Source, Map<Double, Double>> drift, Map<Source, List<Curve>> peers) {
         int n = times.length; int[] evidence = new int[n], flags = new int[n]; long[] masks = new long[n];
         boolean requireWholeSpot = descriptor.sources.stream().anyMatch(SpotSecondaryCalculator::isWholeSpot);
+        long[] clearIntact = new long[n], clearEmpty = new long[n];
         boolean[] weak = new boolean[n], lineOnlyEmpty = new boolean[n], centerClearWithRoiSignal = new boolean[n];
         boolean novelColor = false;
         boolean[] controlCandidate = new boolean[n], emptyConflict = new boolean[n];
@@ -153,6 +193,7 @@ public final class SpotSecondaryCalculator {
                 boolean obscured = c.weak(i);
                 boolean wholeSpot = isWholeSpot(c.source);
                 if (ratio >= descriptor.settings.intactRatio) {
+                    if (!obscured) clearIntact[t] |= bit;
                     masks[t] |= bit; if (obscured) weakPresent = true; else present = true;
                     roiSignal |= wholeSpot && !obscured;
                 } else if (obscured || c.visibility == null && (!Double.isFinite(c.fly[i]) || c.fly[i] > 0)) {
@@ -161,6 +202,7 @@ public final class SpotSecondaryCalculator {
                 } else {
                     masks[t] |= bit;
                     if (ratio <= descriptor.settings.emptyRatio) {
+                        clearEmpty[t] |= bit;
                         empty = true;
                         roiEmpty |= wholeSpot;
                         centerEmpty |= c.source.method == SpotMeasurementMethod.VERTICAL_LINE;
@@ -212,27 +254,47 @@ public final class SpotSecondaryCalculator {
         double[] values = new double[n], lower = new double[n], upper = new double[n];
         Arrays.fill(values, Double.NaN); Arrays.fill(upper, 1);
         int lastPresent = -1, firstEmpty = -1, emptyRun = 0, runStart = -1;
-        boolean everPresent = false, contradiction = false;
-        double centerConflictTime = Double.NaN;
+        boolean everPresent = false;
+        int lastIntact = -1, confirmedAt = -1;
         for (int t = 0; t < n; t++) {
             if (evidence[t] == PRESENT) {
                 everPresent = true; lastPresent = t; emptyRun = 0;
-                if (firstEmpty >= 0) { contradiction = true; flags[t] |= CONFLICT; }
+                if (firstEmpty >= 0) flags[t] |= CONFLICT;
                 else {
+                    if (clearIntact[t] != 0 && flags[t] == 0) lastIntact = t;
                     values[t] = 0; upper[t] = 0;
                     if (weak[t]) flags[t] |= INFERRED | PARTIAL_VISIBILITY;
                     else if (flags[t] == 0) flags[t] = OBSERVED;
                 }
             } else if (evidence[t] == EMPTY && everPresent) {
                 if (emptyRun++ == 0) runStart = t;
-                if (emptyRun >= descriptor.settings.confirmations && firstEmpty < 0) firstEmpty = runStart;
-            } else if (evidence[t] != NONE) emptyRun = 0;
-            if (evidence[t] == DISAGREEMENT) {
-                contradiction = true; flags[t] |= CONFLICT;
-                if (centerClearWithRoiSignal[t] && !Double.isFinite(centerConflictTime)) {
-                    centerConflictTime = times[t];
+                if (emptyRun >= descriptor.settings.confirmations && firstEmpty < 0) {
+                    firstEmpty = runStart;
+                    confirmedAt = t;
                 }
+            } else if (evidence[t] != NONE) emptyRun = 0;
+        }
+        int transition = transitionDisagreement(evidence, clearIntact, clearEmpty, masks,
+                lastIntact, firstEmpty, confirmedAt, descriptor.settings.confirmations);
+        int firstConflict = -1, reappearance = -1, conflicts = 0;
+        for (int t = 0; t < n; t++) {
+            if (evidence[t] == DISAGREEMENT) {
+                if (transition >= 0 && t >= transition && t < firstEmpty) continue;
+                flags[t] |= CONFLICT;
             }
+            if ((flags[t] & CONFLICT) == 0) continue;
+            if (firstConflict < 0) firstConflict = t;
+            if (evidence[t] == PRESENT && reappearance < 0) reappearance = t;
+            conflicts++;
+        }
+        boolean contradiction = firstConflict >= 0;
+        String conflict = "";
+        if (contradiction) {
+            conflict = conflictDescription(firstConflict, times, curves, descriptor, drift, masks[firstConflict],
+                    centerClearWithRoiSignal[firstConflict], firstConflict == reappearance);
+            if (conflicts > 1) conflict += conflicts + " conflicting samples in total. ";
+            if (reappearance > firstConflict) conflict += String.format(Locale.ROOT,
+                    "Signal returned after confirmed loss at %.2f min. ", times[reappearance] / 60);
         }
         if (firstEmpty >= 0) for (int t = firstEmpty; t < n; t++) {
             values[t] = lower[t] = upper[t] = 1;
@@ -250,27 +312,12 @@ public final class SpotSecondaryCalculator {
                 }
             left = t;
         }
-        // Different native clocks can finish one sampling interval apart. Carry only that
-        // sampling-scale edge, not an arbitrarily hidden ending.
-        double cadence = 0;
-        for (Curve c : curves) if (c.times.length > 1) {
-            List<Double> steps = new ArrayList<>(); for (int i = 1; i < c.times.length; i++) steps.add(c.times[i] - c.times[i - 1]);
-            cadence = Math.max(cadence, quantile(steps, .5));
-        }
-        if (left >= 0 && values[left] == 0 && times[n - 1] - times[left] <= cadence)
-            for (int t = left + 1; t < n; t++) {
-                if (lineOnlyEmpty[t]) break;
-                if (evidence[t] == NONE && (flags[t] & CONFLICT) == 0) {
-                    values[t] = lower[t] = upper[t] = 0; flags[t] |= INFERRED; masks[t] = masks[left];
-                }
-            }
         boolean required = !everPresent || contradiction || curves.size() != descriptor.sources.size();
         boolean inferred = false, quantityUnknownAtEnd = n > 0 && !Double.isFinite(values[n - 1]);
         for (int t = 0; t < n; t++) {
             if (!Double.isFinite(values[t])) flags[t] |= UNKNOWN;
             inferred |= (flags[t] & (INFERRED | UNKNOWN)) != 0;
         }
-        required |= quantityUnknownAtEnd;
         boolean unavailableReference = curves.stream().anyMatch(c -> !(c.reference > 0));
         if (input.isNoFlyControl()) {
             // Optical changes are useful QC, but a recorded absence of flies rules out feeding.
@@ -282,7 +329,7 @@ public final class SpotSecondaryCalculator {
             if (firstEmpty >= 0) reason += String.format(Locale.ROOT,
                     "Apparent deposit loss at %.2f min. Check the recording and cage properties. ", times[firstEmpty] / 60);
             if (missing) reason += "Missing measurement or unusable intact reference. ";
-            if (contradiction) reason += "Conflicting optical measurements. ";
+            if (contradiction) reason += conflict;
             if (quantityUnknownAtEnd) reason += "Final deposit level uncertain. ";
             if (novelColor) reason += "New color outside the original footprint. ";
             Arrays.fill(values, 0);
@@ -296,14 +343,16 @@ public final class SpotSecondaryCalculator {
         }
         Review review = required ? Review.REQUIRED : inferred || novelColor || unavailableReference ? Review.OPTIONAL : Review.RESOLVED;
         String explanation = !everPresent ? "No usable intact reference: inspect initial masking, failed deposit or prior consumption. "
-                : contradiction ? "Clear primary evidence disagrees, or color reappears after confirmed loss; inspect masking or new material. "
-                : quantityUnknownAtEnd ? "The ending is unobserved or partly consumed; final quantity requires review. "
+                : contradiction ? conflict
+                : quantityUnknownAtEnd ? "The final observations do not establish a new fraction. "
                 : firstEmpty >= 0 ? "Persistent loss after an intact observation; the consumed state continues through later masking. Transition timing can remain bounded. "
                 : "No persistent deposit loss; matching intact evidence bridges masking intervals. ";
-        if (Double.isFinite(centerConflictTime)) {
-            explanation = String.format(Locale.ROOT,
-                    "At %.2f min the center line looked empty, while the full spot still showed deposit signal. ",
-                    centerConflictTime / 60) + "Review the full spot for material off the center line. ";
+        if (!everPresent && contradiction) explanation += conflict;
+        if (transition >= 0) explanation += String.format(Locale.ROOT,
+                "Brief disagreement at %.2f min during consumption. Both states are supported, with empty readings from %.2f min. ",
+                times[transition] / 60, times[firstEmpty] / 60);
+        if (contradiction && centerClearWithRoiSignal[firstConflict]) {
+            explanation += "Review the full spot for material off the center line. ";
         } else if (quantityUnknownAtEnd && firstEmpty < 0) {
             for (int t = lastPresent + 1; t < n; t++) {
                 if (lineOnlyEmpty[t]) {
@@ -335,7 +384,7 @@ public final class SpotSecondaryCalculator {
     }
 
     private static Fraction applyDecision(Fraction baseline, Descriptor descriptor, Decision decision) {
-        if (decision == null) return baseline.withInitialIntactState();
+        if (decision == null) return baseline.withInitialIntactState().withLastKnownEnding();
         double[] times = baseline.times;
         int n = times.length;
         double[] values = baseline.consumed.clone(), lower = baseline.lower.clone(), upper = baseline.upper.clone();
@@ -381,7 +430,8 @@ public final class SpotSecondaryCalculator {
         }
         explanation = "User decision: " + decision.reason + ". " + explanation;
         return new Fraction(baseline.spot, baseline.cage, baseline.stimulus, baseline.concentration, baseline.descriptorId,
-                review, excluded, explanation, times, values, lower, upper, flags, masks).withInitialIntactState();
+                review, excluded, explanation, times, values, lower, upper, flags, masks)
+                .withInitialIntactState().withLastKnownEnding();
     }
     private static boolean isWholeSpot(Source source) {
         return source.method == SpotMeasurementMethod.FILTER || source.method == SpotMeasurementMethod.COLOR;

@@ -31,6 +31,18 @@ public class CalculateSpotFractionsPanelTest {
         icy.preferences.IcyPreferences.init();
     }
 
+    @Test public void measurementTraceStaysVisibleAtZeroAndAboveTheRawSeries() {
+        Source source = SpotSecondaryInputLoader.FILTER;
+        SpotMethodResult data = new SpotMethodResult(source.method, new double[] {0, 20, 40}, new double[3],
+                "pixels", Collections.emptyMap(), Collections.singletonList(new SpotMeasuredQuantity(
+                        source.quantity, "intensity", new double[] {25, 0, 0}, new int[3])));
+        XYPlot plot = SpotSecondaryCharts.measurementPlot(source, data, source.toString());
+        assertEquals(org.jfree.chart.plot.SeriesRenderingOrder.FORWARD, plot.getSeriesRenderingOrder());
+        assertTrue(plot.getRangeAxis().getLowerBound() < 0);
+        assertTrue(((java.awt.BasicStroke) plot.getRenderer().getSeriesStroke(1)).getLineWidth() >= 2);
+        assertEquals(0, plot.getDataset().getYValue(1, 2), 0);
+    }
+
     @Test public void chartsInterpolateReviewGapsOnlyBetweenKnownSamples() {
         Descriptor descriptor = new Descriptor("active", "policy", "inputs",
                 Collections.singletonList(SpotSecondaryInputLoader.FILTER), Settings.defaults());

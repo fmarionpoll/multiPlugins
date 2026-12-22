@@ -66,7 +66,7 @@ final class ManualFractionPanel extends JPanel {
 	private static final long serialVersionUID = 1L;
 	private static final int INTERVAL_LEVELS_DATASET = 2;
 	private static final int CONTROL_DATASET = 3;
-	private static final Color CONTROL_COLOR = new Color(0, 105, 121);
+	private static final Color CONTROL_COLOR = new Color(75, 135, 125);
 	private NoFlyControls controls = NoFlyControls.NONE;
 	private final JCheckBox showControls = new JCheckBox("No-fly median", true);
 	private static final int FRACTION_AXIS = 2;
@@ -714,9 +714,9 @@ final class ManualFractionPanel extends JPanel {
 			XYSeries comparison = controls.median(measurementInput, source, reference);
 			if (comparison != null) {
 				XYLineAndShapeRenderer renderer = new XYLineAndShapeRenderer(true, false);
-				renderer.setSeriesPaint(0, CONTROL_COLOR);
-				renderer.setSeriesStroke(0, new BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND,
-						10f, new float[] { 7f, 4f }, 0f));
+				renderer.setSeriesPaint(0, new Color(75, 135, 125, 165));
+				renderer.setSeriesStroke(0, new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND,
+						10f, new float[] { 6f, 5f }, 0f));
 				renderer.setDefaultSeriesVisible(showControls.isSelected());
 				signalPlot.setDataset(CONTROL_DATASET, new XYSeriesCollection(comparison));
 				signalPlot.setRenderer(CONTROL_DATASET, renderer);

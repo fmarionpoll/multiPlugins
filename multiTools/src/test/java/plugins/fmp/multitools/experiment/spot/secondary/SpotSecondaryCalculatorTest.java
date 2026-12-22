@@ -149,8 +149,9 @@ public class SpotSecondaryCalculatorTest {
         Arrays.fill(fly, 10, 20, 30);
         Fraction f = calculate(input("masked full spot", filter(a, flags, fly),
                 blue(a, clock(20, 20), fill(20, 1)))).fractions.get(0);
-        assertEquals(Review.REQUIRED, f.review);
-        assertTrue(Double.isNaN(f.consumed[19]));
+        assertEquals(Review.OPTIONAL, f.review);
+        assertEquals(0, f.consumed[19], 0);
+        assertEquals(SpotSecondaryMeasurements.INFERRED, f.flags[19]);
         assertTrue(f.explanation.contains("requires a clear full-spot measurement"));
     }
     @Test public void aLineOnlyCalculationCanInferFullConsumption() {
@@ -223,7 +224,7 @@ public class SpotSecondaryCalculatorTest {
         assertEquals(1, f.consumed[19], 0); assertEquals(Review.OPTIONAL, f.review);
         assertEquals(1, r.aggregates.get(0).unresolved[7]); assertTrue(Double.isNaN(r.aggregates.get(0).consumed[7]));
     }
-    @Test public void conflictingClearInputsAndFullyHiddenEndingNeedReview() {
+    @Test public void clearConflictRequiresReviewButHiddenEndingCarriesTheLastValue() {
         double[] a = fill(20, 100); Arrays.fill(a, 10, 20, 0);
         Fraction conflict = calculate(input("conflict", filter(a, new int[20], new double[20]), blue(fill(20, 100), clock(20, 20), fill(20, 1)))).fractions.get(0);
         assertEquals(Review.REQUIRED, conflict.review); assertTrue(Double.isNaN(conflict.consumed[19]));
@@ -231,7 +232,35 @@ public class SpotSecondaryCalculatorTest {
         double[] hidden = fill(20, 50); Arrays.fill(hidden, 0, 5, 100);
         Result r = SpotSecondaryCalculator.calculate(Collections.singletonList(input("hidden ending", filter(hidden, flags, fly), null)),
                 Collections.singletonList(FILTER), Settings.defaults(), Collections.emptyMap());
-        assertEquals(Review.REQUIRED, r.fractions.get(0).review); assertTrue(Double.isNaN(r.fractions.get(0).consumed[19]));
+        Fraction carried = r.fractions.get(0);
+        assertEquals(Review.OPTIONAL, carried.review);
+        assertTrue(carried.explanation.contains("Carried forward"));
+        for (int i = 5; i < 20; i++) {
+            assertEquals(0, carried.consumed[i], 0);
+            assertEquals(SpotSecondaryMeasurements.INFERRED, carried.flags[i]);
+            assertEquals(carried.sourceMasks[4], carried.sourceMasks[i]);
+        }
+        assertEquals(0, r.aggregates.get(0).consumed[19], 0);
+    }
+    @Test public void undefinedEndingUsesTheLastReviewedFractionAndDoesNotMutateTheBaseline() {
+        double[] signal = fill(20, 100);
+        Arrays.fill(signal, 8, 20, 40);
+        Input spot = input("partial", filter(signal, new int[20], new double[20]), null);
+        SpotSecondaryCalculator.Prepared prepared = SpotSecondaryCalculator.prepare(
+                Collections.singletonList(spot), Collections.singletonList(FILTER), Settings.defaults());
+        Result base = prepared.result(Collections.emptyMap(), Collections.emptyList());
+        assertEquals(Review.OPTIONAL, base.fractions.get(0).review);
+        Decision manual = new Decision(Collections.singletonList(new ManualInterval(160, 200, .4)), "Observed",
+                base.descriptor.inputFingerprint);
+        Fraction reviewed = prepared.reviewSpot("partial", manual);
+        assertEquals(Review.OPTIONAL, reviewed.review);
+        assertEquals(SpotSecondaryMeasurements.USER, reviewed.flags[10]);
+        assertEquals(SpotSecondaryMeasurements.INFERRED, reviewed.flags[11]);
+        assertEquals(.4, reviewed.consumed[19], 0);
+        assertEquals(.4, reviewed.lower[19], 0);
+        assertEquals(.4, reviewed.upper[19], 0);
+        assertEquals(.4, reviewed.withoutInterpolatedGaps().consumed[19], 0);
+        assertEquals(0, prepared.reviewSpot("partial", null).consumed[19], 0);
     }
     @Test public void initialAbsenceDoesNotBecomeAReferenceToLaterContamination() {
         double[] a = new double[20]; Arrays.fill(a, 10, 20, 100);
@@ -301,6 +330,47 @@ public class SpotSecondaryCalculatorTest {
         assertSame(base.fractions.get(1), applied.fractions.get(1));
         assertArrayEquals(secondPreview.sourceMasks, applied.fractions.get(0).sourceMasks);
         assertEquals(.75, applied.aggregates.get(0).consumed[19], 0);
+    }
+
+    @Test public void disagreementThenMaskedFrameThenConfirmedLossKeepsTransitionTimingUnknown() {
+        double[] full = fill(20, 100), center = full.clone(), fly = new double[20];
+        full[8] = 85; center[8] = 74;
+        Arrays.fill(full, 9, 20, 0); Arrays.fill(center, 9, 20, 0);
+        fly[9] = 77;
+        Fraction f = calculate(input("transition", filter(full, new int[20], fly),
+                blue(center, clock(20, 20), fill(20, 1)))).fractions.get(0);
+        assertEquals(Review.OPTIONAL, f.review);
+        assertEquals(0, f.consumed[7], 0);
+        assertTrue(Double.isNaN(f.consumed[8]));
+        assertEquals(0, f.flags[8] & SpotSecondaryMeasurements.CONFLICT);
+        assertTrue(Double.isNaN(f.consumed[9]));
+        assertEquals(1, f.consumed[10], 0);
+        assertTrue(f.explanation.contains("2.67 min"));
+        assertTrue(f.explanation.contains("3.33 min"));
+        full[16] = center[16] = 100;
+        Fraction reappeared = calculate(input("reappeared", filter(full, new int[20], fly),
+                blue(center, clock(20, 20), fill(20, 1)))).fractions.get(0);
+        assertEquals(Review.REQUIRED, reappeared.review);
+        assertTrue(reappeared.explanation.contains("5.33 min"));
+        assertTrue(reappeared.explanation.contains("returned after confirmed loss"));
+    }
+
+    @Test public void persistentOrUnconfirmedTransitionDisagreementRemainsRequired() {
+        double[] full = fill(20, 100), center = full.clone(), visible = fill(20, 1);
+        Arrays.fill(center, 7, 10, 60);
+        Arrays.fill(center, 10, 20, 0); Arrays.fill(full, 10, 20, 0);
+        Fraction f = calculate(input("persistent", filter(full, new int[20], new double[20]),
+                blue(center, clock(20, 20), visible))).fractions.get(0);
+        assertEquals(Review.REQUIRED, f.review);
+        assertTrue(f.explanation.contains("2.33 min"));
+        assertTrue(f.explanation.contains("100.0% (intact)"));
+        assertTrue(f.explanation.contains("60.0% (partial)"));
+        center[7] = center[8] = 100;
+        Arrays.fill(visible, 10, 20, 0);
+        Fraction masked = calculate(input("missing confirmation", filter(full, new int[20], new double[20]),
+                blue(center, clock(20, 20), visible))).fractions.get(0);
+        assertEquals(Review.REQUIRED, masked.review);
+        assertTrue((masked.flags[9] & SpotSecondaryMeasurements.CONFLICT) != 0);
     }
 
     @Test public void briefDisagreementRequiresTheSameSourcesToReconverge() {

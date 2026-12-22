@@ -74,14 +74,16 @@ are not calibrated measurements of partial consumption.
   visible and saved in the method descriptor. Lower signals with insect evidence
   are masking evidence rather than automatic consumption.
 - Matching supported states bridge masking intervals without a duration cutoff.
-  Brief disagreements can be bridged only when the participating sources return
-  to the same intact state. Persistent disagreement requires review.
+  Brief disagreements can be bridged when the participating sources return
+  to the same intact state or jointly confirm a transition to empty.
+  Persistent disagreement requires review.
 - Different states on either side of masking bound a possible feeding interval.
   The review calculation tracks this uncertainty. Once loss is confirmed, the
   consumed state continues across later masking. Later clear contradictory color is flagged.
-- A completely hidden ending, persistent intermediate quantity, absent selected
-  input or unusable initial reference can require review. Estimated visibility
-  or uncertain transition timing with known final quantity is optional review.
+- An undefined ending carries the last established fraction through the final
+  sample, including a fraction set by a manual interval. This is inferred and
+  review is optional. A missing input, unusable initial state or independent
+  conflict can still require review. No fraction is invented if none was known.
 
 Source clocks are kept at their exact recorded timestamps. No nearest-bin matching
 or invented time precision is used. Kymograph evidence requires the saved strip
@@ -96,8 +98,9 @@ observed/inferred/user/unknown/conflict flags, consumed value and lower/upper bo
 Fractions are filled by linear interpolation in elapsed time between known samples
 when they are displayed, saved, or loaded for export. The estimates respect the
 saved bounds and carry the interpolation flag (64).
-Unbracketed gaps, gaps between manually assigned intervals, conflicting evidence
-and samples explicitly kept unknown remain blank.
+Trailing estimates use the inferred flag and survive export with gaps retained.
+Gaps between manually assigned intervals, conflicting evidence and samples
+explicitly kept unknown remain blank.
 Group aggregates are derived from the member fractions. The estimated sum requires
 a value for every member, and the supported subtotal and unresolved count still use
 the original uncertainty bounds. Use the primary measurements to inspect masked samples.
@@ -138,7 +141,7 @@ include the same saved aggregates when exporting primary measurements to CSV.
 ## First-iteration limits and verification
 
 Blue/cyan spatial evidence requires RGB8 images and a detectable initial footprint.
-Other colors, calibration of partial consumption, fully hidden endings, and new
+Other colors, calibration of partial consumption, and new
 material overlapping the original footprint need further work or explicit review.
 Thresholds are initial defaults for evaluation, not a validated general classifier.
 

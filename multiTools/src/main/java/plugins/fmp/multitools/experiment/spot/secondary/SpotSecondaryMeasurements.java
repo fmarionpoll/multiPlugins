@@ -8,7 +8,7 @@ import plugins.fmp.multitools.experiment.spot.measurement.*;
 /** One common secondary representation, independent of the number or identity of primary inputs. */
 public final class SpotSecondaryMeasurements {
     private SpotSecondaryMeasurements() { }
-    public static final String POLICY = "deposit-state-v5";
+    public static final String POLICY = "deposit-state-v7";
     public static final int OBSERVED = 1, INFERRED = 2, USER = 4, UNKNOWN = 8, CONFLICT = 16, PARTIAL_VISIBILITY = 32;
     /** A point estimate added to a gap in the reviewed fraction. */
     public static final int INTERPOLATED = 64;
@@ -193,6 +193,31 @@ public final class SpotSecondaryMeasurements {
                 filled.consumed[i] = filled.upper[i] = 0;
                 filled.flags[i] = (flags[i] & ~UNKNOWN) | INFERRED;
                 filled.sourceMasks[i] = sourceMasks[first];
+            }
+            return filled;
+        }
+
+        // Apply after review edits so an interval can supply the last fraction, and an
+        // explicit KEEP_UNKNOWN can prevent filling. Interior gaps are handled separately.
+        Fraction withLastKnownEnding() {
+            if (excluded) return this;
+            int last = consumed.length - 1;
+            while (last >= 0 && !Double.isFinite(consumed[last])) {
+                if ((flags[last] & (USER | CONFLICT)) != 0) return this;
+                last--;
+            }
+            if (last < 0 || last == consumed.length - 1) return this;
+            String note = String.format(Locale.ROOT,
+                    "Carried forward %.2f%% consumed from %.2f min through the undefined ending. ",
+                    consumed[last] * 100, times[last] / 60);
+            Fraction filled = new Fraction(spot, cage, stimulus, concentration, descriptorId, review, excluded,
+                    note + explanation, times, consumed, lower, upper, flags, sourceMasks);
+            for (int i = last + 1; i < consumed.length; i++) {
+                filled.consumed[i] = consumed[last];
+                filled.lower[i] = lower[last];
+                filled.upper[i] = upper[last];
+                filled.flags[i] = INFERRED;
+                filled.sourceMasks[i] = sourceMasks[last];
             }
             return filled;
         }
