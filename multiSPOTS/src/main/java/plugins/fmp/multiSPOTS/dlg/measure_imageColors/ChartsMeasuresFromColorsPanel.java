@@ -30,6 +30,9 @@ public class ChartsMeasuresFromColorsPanel extends JPanel {
     public void showSpot(Experiment exp, SpotMeasurementMethod method, String quantity, Spot spot) {
         if (charts != null) charts.showSpot(exp, method, quantity, spot);
     }
+    public void followSingleSpot(Experiment exp, Spot spot) {
+        if (charts != null) charts.followSingleSpot(exp, spot);
+    }
     public boolean focusOpenChartOnSpot(Experiment exp, Spot spot) {
         return charts != null && charts.focusOpenChartOnSpot(exp, spot);
     }

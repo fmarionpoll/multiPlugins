@@ -7,6 +7,8 @@ import java.awt.Dimension;
 import java.awt.Dialog;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.geom.Ellipse2D;
@@ -19,6 +21,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import javax.swing.*;
 import javax.swing.table.AbstractTableModel;
@@ -96,7 +99,8 @@ final class SpotCenteringDialog {
         }
     }
 
-    static void open(Component owner, Experiment exp, List<Spot> selected, boolean whole, BooleanSupplier current) {
+    static void open(Component owner, Experiment exp, List<Spot> selected, boolean whole, BooleanSupplier current,
+            Consumer<Spot> onSpotSelected) {
         SequenceCamData cam = exp.getSeqCamData();
         Sequence seq = cam.getSequence();
         Viewer viewer = seq.getFirstViewer();
@@ -203,7 +207,11 @@ final class SpotCenteringDialog {
                 boolean useFiles = whole || (seq.getSizeT() == 1 && cam.getImageLoader().getNTotalFrames() > 1);
                 int frames = whole ? count : (useFiles ? cam.getImageLoader().getNTotalFrames() : seq.getSizeT());
                 Preview preview = new Preview(cam, seq, useFiles, frames, first, sameCamera);
-                review(owner, rows, label, preview, () -> applyShifts(owner, exp, seq, rows, sameCamera));
+                review(owner, rows, label, preview, () -> applyShifts(owner, exp, seq, rows, sameCamera), row -> {
+                    if (sameCamera.getAsBoolean() && exp.getSpots() != null
+                            && exp.getSpots().findSpotByName(row.name) == row.spot)
+                        onSpotSelected.accept(row.spot);
+                });
             }
         };
         worker.addPropertyChangeListener(e -> {
@@ -272,7 +280,8 @@ final class SpotCenteringDialog {
         }
     }
 
-    private static void review(Component owner, List<Row> rows, String scope, Preview preview, Runnable onApply) {
+    private static void review(Component owner, List<Row> rows, String scope, Preview preview, Runnable onApply,
+            Consumer<Row> onSelection) {
         ReviewModel model = new ReviewModel(rows);
         JTable table = new JTable(model);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -341,11 +350,23 @@ final class SpotCenteringDialog {
                 table.scrollRectToVisible(table.getCellRect(table.getSelectedRow(), 0, true));
             refresh.run();
         });
+        Runnable syncSelection = () -> {
+            int selected = table.getSelectedRow();
+            Row row = selected < 0 ? null : rows.get(table.convertRowIndexToModel(selected));
+            preview.select(row);
+            if (row != null) onSelection.accept(row);
+        };
         table.getSelectionModel().addListSelectionListener(e -> {
             if (e.getValueIsAdjusting()) return;
             refresh.run();
-            int selected = table.getSelectedRow();
-            preview.select(selected < 0 ? null : rows.get(table.convertRowIndexToModel(selected)));
+            syncSelection.run();
+        });
+        // A chart may have opened or changed spots since the current row was selected.
+        table.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e) && table.rowAtPoint(e.getPoint()) == table.getSelectedRow())
+                    syncSelection.run();
+            }
         });
         table.setRowSelectionInterval(0, 0);
         JPanel panel = new JPanel(new BorderLayout(0, 6));

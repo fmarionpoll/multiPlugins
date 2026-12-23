@@ -1487,6 +1487,12 @@ public class MeasureChartsPanel extends JPanel implements SequenceListener, View
 		return spotChoice.getSelectedItem() == spot;
 	}
 
+	/** Follow a centering selection without replacing a cage or experiment overview. */
+	public void followSingleSpot(Experiment exp, Spot spot) {
+		if (scope.getSelectedIndex() == 2 && spotChoice.getSelectedItem() != spot)
+			focusOpenChartOnSpot(exp, spot);
+	}
+
 	boolean chooseSingleSpot(Experiment exp, Spot spot) {
 		if (exp == null || spot == null)
 			return false;

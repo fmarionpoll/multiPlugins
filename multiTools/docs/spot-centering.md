@@ -6,7 +6,10 @@ Choose a mode and click **Check spot centering...**.
 
 You can change graph selections and use the rest of multiSPOTS during
 analysis and review. The review keeps the spot selection from the start
-of the check. Closing the progress window cancels analysis. Closing the
+of the check. Selecting a review row updates open **Single spot measure**
+windows for that experiment, keeping each selected measurement. Click the
+same row again to update a chart opened later. Cage and experiment views
+stay unchanged. Closing the progress window cancels analysis. Closing the
 review discards unchecked and checked proposals without moving any spots.
 If the camera or checked spot definitions have changed, rerun the check
 before applying shifts.

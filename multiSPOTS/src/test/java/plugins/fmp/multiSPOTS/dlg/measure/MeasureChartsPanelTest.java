@@ -222,6 +222,35 @@ public class MeasureChartsPanelTest {
             });
         } finally { sequence.close(); }
     }
+    @Test public void centeringSelectionFollowsAcrossCagesOnlyInSingleSpotView() throws Exception {
+        Experiment exp = new Experiment();
+        Sequence sequence = new Sequence();
+        try {
+            Spot first = named(exp, sequence, "spot_a", 1, "yeast", "10 mM");
+            Spot second = named(exp, sequence, "spot_b", 2, "sucrose", "70 mM");
+            SwingUtilities.invokeAndWait(() -> {
+                // Exercise the real pickers without creating a visible Icy frame.
+                MeasureChartsPanel panel = new MeasureChartsPanel(null, Family.LINES) {
+                    @Override public boolean focusOpenChartOnSpot(Experiment experiment, Spot spot) {
+                        return chooseSingleSpot(experiment, spot);
+                    }
+                };
+                assertTrue(panel.selectSpotView(exp, SpotMeasurementMethod.VERTICAL_LINE, "green_height", first));
+                Object measure = panel.measure.getSelectedItem();
+                panel.followSingleSpot(exp, second);
+                assertSame(second, panel.spotChoice.getSelectedItem());
+                assertEquals(Integer.valueOf(2), panel.cage.getSelectedItem());
+                assertSame(measure, panel.measure.getSelectedItem());
+                for (int scope : new int[] { 1, 0 }) {
+                    panel.scope.setSelectedIndex(scope);
+                    panel.followSingleSpot(exp, first);
+                    assertEquals(scope, panel.scope.getSelectedIndex());
+                }
+                panel.closeAllCharts();
+            });
+        } finally { sequence.close(); }
+    }
+
     @Test public void kymographPickSelectsThatSpotWhenTheChartIsAlreadyOpen() throws Exception {
         Experiment exp = new Experiment(); Sequence sequence = new Sequence();
         try {

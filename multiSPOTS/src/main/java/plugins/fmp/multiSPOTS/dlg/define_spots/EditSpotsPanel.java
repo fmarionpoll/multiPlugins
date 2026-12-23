@@ -113,7 +113,8 @@ public class EditSpotsPanel extends JPanel {
 			}
 			List<Spot> selected = collectSelectedSpots(exp);
 			SpotCenteringDialog.open(this, exp, selected, centerScope.getSelectedIndex() == 1,
-					() -> parent0.expListComboLazy.getSelectedItem() == exp);
+					() -> parent0.expListComboLazy.getSelectedItem() == exp,
+					spot -> parent0.onCenteringSpotSelected(exp, spot));
 		});
 
 		deleteSelectedSpotsButton.addActionListener(e -> {

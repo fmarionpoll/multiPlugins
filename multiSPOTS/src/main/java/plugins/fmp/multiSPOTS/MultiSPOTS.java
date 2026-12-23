@@ -77,6 +77,15 @@ public class MultiSPOTS extends PluginActionable {
 		focusOpenMeasureChartsOnSpot(exp, spot);
 	}
 
+	public void onCenteringSpotSelected(Experiment exp, Spot spot) {
+		if (dlgMeasure != null && dlgMeasure.chartsPanel != null)
+			dlgMeasure.chartsPanel.followSingleSpot(exp, spot);
+		if (dlgMeasureColor != null && dlgMeasureColor.chartsColorPanel != null)
+			dlgMeasureColor.chartsColorPanel.followSingleSpot(exp, spot);
+		if (dlgKymos != null && dlgKymos.tabKymoGraph != null)
+			dlgKymos.tabKymoGraph.followSingleSpot(exp, spot);
+	}
+
 	private void focusOpenMeasureChartsOnSpot(Experiment exp, Spot spot) {
 		if (dlgMeasure != null && dlgMeasure.chartsPanel != null)
 			dlgMeasure.chartsPanel.focusOpenChartOnSpot(exp, spot);
