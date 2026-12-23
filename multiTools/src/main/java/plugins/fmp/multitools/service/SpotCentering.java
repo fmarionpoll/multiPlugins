@@ -11,6 +11,7 @@ import java.util.List;
 public final class SpotCentering {
     private static final int MAX_SHIFT = 8;
     public static final int MIN_AREA = 40;
+    private static final int EMPTY_CONFIRMATIONS = 3;
     private static final double REQUIRED_COVERAGE = .98;
     private static final double REQUIRED_STRIP = .85;
     private static final int STRIP_RADIUS = 3;
@@ -18,6 +19,10 @@ public final class SpotCentering {
     public final Rectangle2D bounds;
     public final int left, top, size;
     private final List<Sample> samples = new ArrayList<>();
+    private final List<Sample> additional = new ArrayList<>();
+    private final BitSet openingBlue = new BitSet();
+    private int emptyRun;
+    private int disappearance = -1;
     private final List<Integer> areas = new ArrayList<>();
     private final int[] queue;
     private BitSet footprint;
@@ -35,10 +40,47 @@ public final class SpotCentering {
 
     /** A missing observation leaves a gap in the trajectory. */
     public double[] offsets(boolean horizontal) {
+        return offsets(samples, horizontal);
+    }
+
+    public double[] additionalOffsets(boolean horizontal) {
+        return offsets(additional, horizontal);
+    }
+
+    public double[] additionalAreas() {
         double[] values = new double[frames];
         Arrays.fill(values, Double.NaN);
-        for (Sample sample : samples)
-            values[sample.frame] = horizontal ? sample.dx : sample.dy;
+        for (Sample sample : additional) values[sample.frame] = sample.blue.cardinality();
+        return values;
+    }
+
+    public BitSet additionalPixels(int frame) {
+        for (Sample sample : additional)
+            if (sample.frame == frame) return (BitSet) sample.blue.clone();
+        return new BitSet();
+    }
+
+    /** Zero-based confirmation frame, or -1 while the original is still being tracked. */
+    public int disappearanceFrame() {
+        return disappearance;
+    }
+
+    boolean lastFrameReliable() {
+        return frames > 0 && areas.get(frames - 1) != null;
+    }
+
+    BitSet lastCentroidMask() {
+        if (samples.isEmpty()) return null;
+        Sample last = samples.get(samples.size() - 1);
+        return last.frame == frames - 1 ? (BitSet) last.blue.clone() : null;
+    }
+
+    private double[] offsets(List<Sample> observations, boolean horizontal) {
+        double[] values = new double[frames];
+        Arrays.fill(values, Double.NaN);
+        for (Sample sample : observations)
+            if (sample.blue.cardinality() >= MIN_AREA)
+                values[sample.frame] = horizontal ? sample.dx : sample.dy;
         return values;
     }
 
@@ -107,7 +149,9 @@ public final class SpotCentering {
         if (dark > .08 * Math.PI * bounds.getWidth() * bounds.getHeight() / 4) return;
         // Allow shared camera motion to settle before locking the spatial reference.
         if (sample.frame > MOTION_LIMIT && footprint == null) lockFootprint();
-        selectDeposit(candidates, sample.blue);
+        if (sample.frame <= MOTION_LIMIT) openingBlue.or(candidates);
+        BitSet extra = new BitSet();
+        selectDeposit(candidates, sample.blue, extra);
         int count = sample.blue.cardinality(), border = 0;
         int[] columns = new int[size];
         for (int p = sample.blue.nextSetBit(0); p >= 0; p = sample.blue.nextSetBit(p + 1)) {
@@ -118,6 +162,12 @@ public final class SpotCentering {
             sample.dy += top + y + .5 - bounds.getCenterY();
         }
         if (border > 3) return;
+        // Only reliable zeroes count. A small remnant interrupts the run, an obstruction pauses it.
+        if (disappearance < 0 && samples.size() >= EMPTY_CONFIRMATIONS) {
+            emptyRun = count == 0 ? emptyRun + 1 : 0;
+            if (emptyRun == EMPTY_CONFIRMATIONS) disappearance = sample.frame;
+        }
+        if (!extra.isEmpty()) recordAdditional(sample.frame, extra);
         areas.set(sample.frame, count);
         if (count < MIN_AREA) return;
         sample.dx /= count;
@@ -153,7 +203,7 @@ public final class SpotCentering {
     }
 
     // Flood-fill before checking the search border. A clipped neighbour must not veto the deposit.
-    private void selectDeposit(BitSet pending, BitSet selected) {
+    private void selectDeposit(BitSet pending, BitSet selected, BitSet extra) {
         int best = 0;
         for (int seed = pending.nextSetBit(0); seed >= 0; seed = pending.nextSetBit(seed + 1)) {
             queue[0] = seed;
@@ -172,6 +222,12 @@ public final class SpotCentering {
                         }
                     }
             }
+            if (disappearance >= 0) {
+                // Once lost, even a new component in exactly the same place is separate.
+                if (end >= MIN_AREA && (overlap > 0 || newlyVisible(end)))
+                    keepLargest(extra, end);
+                continue;
+            }
             if (footprint == null) {
                 // Keep the entire best component, including any genuinely off-centre portion.
                 if (overlap <= best || (overlap < MIN_AREA / 4 && 2 * overlap < end)) continue;
@@ -179,12 +235,42 @@ public final class SpotCentering {
                 best = overlap;
             } else if (2 * overlap < end) {
                 // A displaced fleck may graze the original footprint. Retain only shared pixels.
-                for (int j = 0; j < end; j++)
+                int outside = 0;
+                for (int j = 0; j < end; j++) {
                     if (footprint.get(queue[j])) selected.set(queue[j]);
+                    else queue[outside++] = queue[j];
+                }
+                if (end >= MIN_AREA && newlyVisible(outside)) keepLargest(extra, outside);
                 continue;
             }
             for (int j = 0; j < end; j++) selected.set(queue[j]);
         }
+    }
+
+    private boolean newlyVisible(int count) {
+        int fresh = 0;
+        for (int j = 0; j < count; j++) if (!openingBlue.get(queue[j])) fresh++;
+        return 2 * fresh > count;
+    }
+
+    private void keepLargest(BitSet extra, int count) {
+        if (count <= extra.cardinality()) return;
+        extra.clear();
+        for (int j = 0; j < count; j++) extra.set(queue[j]);
+    }
+
+    // Display the visible portion even at the border. Never feed these observations into alignment.
+    private void recordAdditional(int frame, BitSet pixels) {
+        Sample other = new Sample();
+        other.frame = frame;
+        other.blue.or(pixels);
+        for (int p = pixels.nextSetBit(0); p >= 0; p = pixels.nextSetBit(p + 1)) {
+            other.dx += left + p % size + .5 - bounds.getCenterX();
+            other.dy += top + p / size + .5 - bounds.getCenterY();
+        }
+        other.dx /= pixels.cardinality();
+        other.dy /= pixels.cardinality();
+        additional.add(other);
     }
 
     /** Blue area in pixels, including small remnants and clear zeroes. Gaps are unreliable frames. */

@@ -81,17 +81,64 @@ public class SpotCenteringTest {
         assertEquals(0, t.result().usable);
     }
 
-    @Test public void displacedFlecksCannotRestoreACentroidAfterLoss() {
+    @Test public void displacedFlecksAreSeparateWhileTheFootprintIsStillTracked() {
         SpotCentering t = track();
         for (int i = 0; i <= 60; i++) t.observe(i, SIDE, SIDE, disk(-3, 4));
-        t.observe(61, SIDE, SIDE, disk(0, 0));
+        t.observe(61, SIDE, SIDE, disk(-3, 3));
         t.observe(62, SIDE, SIDE, disk(7, 4));
         t.observe(63, SIDE, SIDE, disk(16, 4));
         t.observe(64, SIDE, SIDE, disk(1, 5));
         assertEquals(61, t.result().usable);
         assertEquals(0, t.areas()[62], 0);
         assertEquals(0, t.areas()[63], 0);
+        assertEquals(7, t.additionalOffsets(true)[62], 0);
+        assertEquals(16, t.additionalOffsets(true)[63], 0);
         assertTrue(t.areas()[64] > 0 && t.areas()[64] < SpotCentering.MIN_AREA);
+        assertEquals(-1, t.disappearanceFrame());
+    }
+
+    @Test public void confirmedLossSeparatesEvenAnIdenticalReappearance() {
+        SpotCentering t = track();
+        for (int i = 0; i < 7; i++) t.observe(i, SIDE, SIDE, disk(3, 6));
+        SpotCentering.Result initial = t.result();
+        t.observe(7, SIDE, SIDE, disk(0, 0));
+        t.observe(8, SIDE, SIDE, new int[SIDE * SIDE]);
+        t.observe(9, SIDE, SIDE, disk(0, 0));
+        assertEquals(-1, t.disappearanceFrame());
+        t.observe(10, SIDE, SIDE, disk(0, 0));
+        t.observe(11, SIDE, SIDE, disk(3, 6));
+        assertEquals(10, t.disappearanceFrame());
+        assertTrue(Double.isNaN(t.areas()[8]));
+        assertEquals(0, t.areas()[11], 0);
+        assertTrue(Double.isNaN(t.offsets(true)[11]));
+        assertEquals(3, t.additionalOffsets(true)[11], 0);
+        assertEquals(t.areas()[0], t.additionalAreas()[11], 0);
+        assertEquals(t.areas()[0], t.additionalPixels(11).cardinality(), 0);
+        assertEquals(initial.usable, t.result().usable);
+        assertEquals(initial.coverage, t.result().coverage, 0);
+    }
+
+    @Test public void openingBlanksAndShortInterruptionsDoNotEndTracking() {
+        SpotCentering t = track();
+        for (int i = 0; i < 4; i++) t.observe(i, SIDE, SIDE, disk(0, 0));
+        for (int i = 4; i < 9; i++) t.observe(i, SIDE, SIDE, disk(0, 5));
+        for (int i = 9; i < 14; i++) t.observe(i, SIDE, SIDE, disk(0, i == 11 ? 2 : 0));
+        t.observe(14, SIDE, SIDE, disk(0, 5));
+        assertEquals(-1, t.disappearanceFrame());
+        assertEquals(0, t.offsets(true)[14], 0);
+        assertTrue(Double.isNaN(t.additionalAreas()[14]));
+    }
+
+    @Test public void newlyVisibleNeighbourCanCoexistWithTheOriginal() {
+        SpotCentering t = track();
+        for (int i = 0; i <= 60; i++) t.observe(i, SIDE, SIDE, disk(0, 5));
+        int[] image = disk(0, 5);
+        for (int y = 35; y < 45; y++) Arrays.fill(image, y * SIDE + 20, y * SIDE + 28, BLUE);
+        t.observe(61, SIDE, SIDE, image);
+        assertEquals(0, t.offsets(true)[61], 0);
+        assertEquals(80, t.additionalAreas()[61], 0);
+        assertEquals(-16, t.additionalOffsets(true)[61], 0);
+        assertEquals(62, t.result().usable);
     }
 
     @Test public void separatedRemnantsInsideTheFootprintStillCountTogether() {
@@ -163,6 +210,65 @@ public class SpotCenteringTest {
         assertEquals(1, r.shiftedCoverage, 0);
         assertTrue(r.minShiftedCoverage < .98);
         assertEquals(0, r.start);
+    }
+
+    @Test public void opticalContrastsKeepTheOpeningFootprintAfterFadingAndObstruction() {
+        SpotCentering t = track();
+        SpotCenteringSignals signals = new SpotCenteringSignals(t, 11, 0, 0, 0);
+        for (int i = 0; i < 11; i++) {
+            int[] image = disk(0, 5);
+            if (i == 7) {
+                for (int p = 0; p < image.length; p++)
+                    if (image[p] == BLUE) image[p] = 0x5599AA; // Halfway to the grey background.
+            }
+            if (i == 8) Arrays.fill(image, 0xAAAAAA);
+            if (i == 9) Arrays.fill(image, 0);
+            if (i == 10) {
+                // A coloured substrate invalidates the background, even with a usable centroid.
+                for (int p = 0; p < image.length; p++)
+                    if (image[p] != BLUE) image[p] = 0xEE8888;
+            }
+            t.observe(i, SIDE, SIDE, image);
+            signals.observe(i, SIDE, image);
+        }
+        assertEquals(80, signals.footprint(0).cardinality());
+        assertEquals(signals.footprint(0), signals.footprint(8));
+        assertFalse(signals.background(0).intersects(signals.footprint(0)));
+        assertTrue(signals.background(0).cardinality() >= 50);
+        for (double[] values : new double[][] { signals.greyPercent(), signals.rgbPercent() }) {
+            assertEquals(100, values[0], 1e-8);
+            assertEquals(50, values[7], 1e-8);
+            assertEquals(0, values[8], 1e-8);
+            assertTrue(Double.isNaN(values[9]));
+            assertTrue(Double.isNaN(values[10]));
+        }
+    }
+
+    @Test public void savedTranslationMovesBothOpticalRegions() {
+        SpotCentering t = track();
+        SpotCenteringSignals signals = new SpotCenteringSignals(t, 10, 4, 5, 0);
+        for (int i = 0; i < 10; i++) {
+            int[] image = disk(i < 4 ? 0 : 5, 5);
+            t.observe(i, SIDE, SIDE, image);
+            signals.observe(i, SIDE, image);
+        }
+        assertEquals(signals.footprint(0).nextSetBit(0) + 5, signals.footprint(4).nextSetBit(0));
+        assertEquals(signals.background(0).nextSetBit(0) + 5, signals.background(4).nextSetBit(0));
+        assertEquals(100, signals.greyPercent()[4], 1e-8);
+        assertEquals(100, signals.rgbPercent()[9], 1e-8);
+    }
+
+    @Test public void missingOpeningDepositCannotBeReplacedByALateFleck() {
+        SpotCentering t = track();
+        SpotCenteringSignals signals = new SpotCenteringSignals(t, 40, 0, 0, 0);
+        for (int i = 0; i < 40; i++) {
+            int[] image = disk(0, i < 30 ? 0 : 5);
+            t.observe(i, SIDE, SIDE, image);
+            signals.observe(i, SIDE, image);
+        }
+        assertTrue(signals.footprint(39).isEmpty());
+        assertTrue(Double.isNaN(signals.greyPercent()[39]));
+        assertTrue(Double.isNaN(signals.rgbPercent()[39]));
     }
 
     @Test public void crossCanReturnToItsOriginalPixelsAfterCalibration() {
